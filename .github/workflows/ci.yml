@@ -23,7 +23,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # make fmt leaves no diff, make lint, make test-scripts (the release gate's tests) and make lint-workflows (zizmor).
+  # make fmt leaves no diff, make lint, make test-scripts (the release gate's tests and the Trivy ignore file's
+  # check) and make lint-workflows (zizmor).
   lint:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
