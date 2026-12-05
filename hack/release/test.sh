@@ -236,5 +236,69 @@ expect fail "a single package" "two packages or more" \
   env CROSSPLANE="${WORK}/crossplane" CRANE="${WORK}/crane" "${HERE}/push-xpkg.sh" "${PKG}:v0.1.0" "${WORK}" \
   "${WORK}/amd64.xpkg"
 
+# compare-image.sh, against an OCI layout this script writes: an index of an amd64 and an arm64 image and one of
+# BuildKit's attestation manifests, read from an OCI archive and, through a fake crane, as a registry.
+OCI="${WORK}/oci"
+mkdir -p "${OCI}/blobs/sha256"
+# put JSON: store JSON as a blob of the layout and print its digest.
+put() {
+  local f="${WORK}/blob.json" hex
+  printf '%s' "$1" >"${f}"
+  if command -v sha256sum >/dev/null; then hex=$(sha256sum "${f}"); else hex=$(shasum -a 256 "${f}"); fi
+  hex=${hex%% *}
+  mv "${f}" "${OCI}/blobs/sha256/${hex}"
+  echo "sha256:${hex}"
+}
+L1=sha256:1111111111111111111111111111111111111111111111111111111111111111
+L2=sha256:2222222222222222222222222222222222222222222222222222222222222222
+L3=sha256:3333333333333333333333333333333333333333333333333333333333333333
+image_of() { # ARCH DIFF_ID...: an image manifest whose config has those layers
+  local arch=$1 config
+  shift
+  config=$(put "$(jq -cn --arg a "${arch}" '{architecture: $a, os: "linux", rootfs: {type: "layers", diff_ids: $ARGS.positional}}' --args "$@")")
+  put "$(jq -cn --arg c "${config}" '{schemaVersion: 2, config: {digest: $c}, layers: []}')"
+}
+amd=$(image_of amd64 "${L1}" "${L2}")
+arm=$(image_of arm64 "${L1}" "${L3}")
+att=$(put '{"schemaVersion": 2, "config": {"digest": "sha256:0"}, "layers": []}')
+INDEX_DIGEST=$(put "$(jq -cn --arg amd "${amd}" --arg arm "${arm}" --arg att "${att}" '{schemaVersion: 2, manifests: [
+  {digest: $amd, platform: {os: "linux", architecture: "amd64"}},
+  {digest: $arm, platform: {os: "linux", architecture: "arm64"}},
+  {digest: $att, platform: {os: "unknown", architecture: "unknown"}}]}')")
+jq -cn --arg d "${INDEX_DIGEST}" '{schemaVersion: 2, manifests: [{digest: $d}]}' >"${OCI}/index.json"
+tar -cf "${WORK}/image.oci.tar" -C "${OCI}" index.json blobs
+cat >"${WORK}/crane-oci" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in manifest | blob) d=${2#*@}; cat "${FAKE_OCI}/blobs/sha256/${d#sha256:}" ;; *) exit 2 ;; esac
+EOF
+chmod +x "${WORK}/crane-oci"
+
+# scanned CASE AMD64_DIFF_IDS ARM64_DIFF_IDS: a case directory holding the scanned images' layers.
+scanned() {
+  local d="${WORK}/$1"
+  mkdir -p "${d}"
+  echo "$2" >"${d}/diff-ids-amd64.json"
+  echo "$3" >"${d}/diff-ids-arm64.json"
+  echo "${d}"
+}
+compare() { CRANE="${WORK}/crane-oci" FAKE_OCI="${OCI}" "${HERE}/compare-image.sh" "$@"; }
+
+d=$(scanned image-same "[\"${L1}\",\"${L2}\"]" "[\"${L1}\",\"${L3}\"]")
+expect pass "the archive's images have the scanned layers" "ok: linux/arm64 ${arm}" \
+  compare "${WORK}/image.oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
+expect pass "each platform image is recorded, the attestation left out" "linux/amd64 ${amd}" cat "${d}/image-manifests"
+expect pass "the registry's images have the scanned layers" "ok: linux/amd64 ${amd}" \
+  compare ghcr.io/o/controller "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
+
+d=$(scanned image-rebuilt "[\"${L1}\",\"${L2}\"]" "[\"${L1}\",\"${L2}\"]")
+expect fail "a platform image's layers differ from the scanned image's" "linux/arm64: the image ${arm} has layers" \
+  compare "${WORK}/image.oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
+expect fail "the same through the registry" "linux/arm64: the image ${arm} has layers" \
+  compare ghcr.io/o/controller "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
+
+d=$(scanned image-platforms "[\"${L1}\",\"${L2}\"]" "[\"${L1}\",\"${L3}\"]")
+expect fail "the index lacks a platform" "the image index holds linux/amd64 linux/arm64, not linux/amd64 linux/arm64 linux/s390x" \
+  compare "${WORK}/image.oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64 linux/s390x
+
 [ "${failures}" -eq 0 ] || { echo "${failures} case(s) failed" >&2; exit 1; }
 echo "all release script cases passed"
