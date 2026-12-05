@@ -152,10 +152,17 @@ Set `runtimeConfigRef` back afterwards: the package's default poll is 5 minutes.
 
 ### The key from .env
 
-`make livecheck` builds the livecheck into `.cache/livecheck/` and runs it from the root of the checkout, after reading
-`.env` there when there is one, with `set -a`, so a key kept there is exported to the livecheck without being typed or
-printed. `.env` and `.env.*` are gitignored. `.env` is read as shell: keep it to `NAME=value` lines. A relative path
-in it or on the command line (`KUBECONFIG`, `LIVECHECK_PROVIDER_LOG`) is taken from the root of the checkout.
+`make livecheck` builds the livecheck into `.cache/livecheck/` and runs it from the root of the checkout through
+`test/livecheck/with-env.sh`, which reads `.env` there when there is one, with `set -a`, so a key kept there is exported
+to the livecheck without being typed or printed. `.env` and `.env.*` are gitignored.
+
+`.env` fills only what the environment leaves unset: a variable the caller exported, even as an empty value, wins over
+`.env`. So `LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e make livecheck` runs against that context whatever `.env`
+says, and the key goes only to the cluster the command line names.
+
+`.env` is read as shell. Every line must be `NAME=value` (quote a value with spaces), a comment or blank: a line that
+is a bare value is run as a command, and the shell prints its error, which quotes the line, to stderr. A relative path
+in `.env` or on the command line (`KUBECONFIG`, `LIVECHECK_PROVIDER_LOG`) is taken from the root of the checkout.
 
 ### Against the fake API
 
