@@ -81,7 +81,7 @@ xpkg: image ## Build the Crossplane package from package/ with that image embedd
 	$(CROSSPLANE) xpkg build --package-root=package --examples-root=examples --embed-runtime-image=$(IMAGE) \
 		--package-file=$(XPKG_FILE)
 
-lint-workflows: ## Lint .github/workflows with zizmor after proving its policy fails each unsafe fixture (pinned zizmor unless ZIZMOR_BIN is set; needs jq)
+lint-workflows: ## Lint .github/workflows with zizmor after proving its policy fails each unsafe fixture (pinned zizmor unless ZIZMOR_BIN is set)
 	hack/security/lint-workflows.sh
 
 test-scripts: ## Test the release scripts (hack/release) against fakes: the gate's gh, and the package push's CLI and crane

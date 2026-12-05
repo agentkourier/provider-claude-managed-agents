@@ -1,9 +1,10 @@
 # zizmor's policy for the workflows (hack/security/lint-workflows.sh, a step of ci.yml's lint job). The regular persona
-# runs and any finding fails. A finding is fixed, or suppressed in the workflow itself with an inline
-# `# zizmor: ignore[<audit>]` comment next to the line and a reason; there are no file-wide ignores here.
+# runs and any finding fails. A finding is fixed: lint-workflows.sh also fails on an inline `# zizmor: ignore[...]`
+# comment, and there are no file-wide ignores here.
 #
 # Known gap: zizmor v1.30.1's cache-poisoning audit flags actions/cache and setup-go's cache in a release (tag-push)
-# workflow but not actions/cache/restore, the form ci.yml uses. release.yml restores no cache; keep it that way.
+# workflow but not actions/cache/restore, the form ci.yml uses. release.yml restores no cache, and lint-workflows.sh
+# fails if it names actions/cache.
 rules:
   unpinned-uses:
     config:

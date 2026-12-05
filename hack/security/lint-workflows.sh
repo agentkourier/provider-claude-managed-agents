@@ -5,7 +5,8 @@
 # Usage: lint-workflows.sh
 # ZIZMOR_BIN selects a zizmor binary; without it the pinned release is installed (install-zizmor.sh). GH_TOKEN or
 # GITHUB_TOKEN, when set, enables zizmor's online audits of the repository's workflows (impostor commits, known
-# vulnerable actions); the fixtures are audited offline.
+# vulnerable actions); the fixtures are audited offline. It then fails on any `zizmor: ignore` comment in the
+# workflows and on actions/cache in release.yml.
 set -euo pipefail
 
 die() {
@@ -23,7 +24,6 @@ if [ -z "${ZIZMOR_BIN:-}" ]; then
 fi
 [ -x "${ZIZMOR_BIN}" ] || die "ZIZMOR_BIN is not executable: ${ZIZMOR_BIN}"
 [ -f "${CONFIG}" ] || die "zizmor config does not exist: ${CONFIG}"
-command -v jq >/dev/null || die "jq is required"
 
 # --config: zizmor's own discovery looks for the config at the git root, which in a worktree is the main checkout's.
 ARGS=(--config "${CONFIG}" --persona regular --no-progress --color never)
@@ -47,16 +47,17 @@ printf 'zizmor reported the expected finding for %d unsafe fixtures\n' "${found}
 cd "${ROOT}"
 "${ZIZMOR_BIN}" "${ARGS[@]}" .
 
-# An inline `# zizmor: ignore[...]` covers every finding whose span holds the comment, and zizmor reports each trigger
-# of an `on:` block as its own finding spanning the whole block, so one ignore can hide more than its author meant. The
-# workflows have no ignore today: any finding an ignore hides fails here. To add one, list it in expected_ignored (audit,
-# file, zizmor's annotation, tab-separated) with the ignore comment and its reason.
-expected_ignored=''
-ignored=$("${ZIZMOR_BIN}" "${ARGS[@]}" --no-ignores --no-exit-codes --quiet --format json . |
-  jq -r '.[] | select(.ignored) | [.ident, .locations[0].symbolic.key.Local.verbatim_path, .locations[0].symbolic.annotation] | @tsv' |
-  sort) || die "could not list the findings zizmor ignores"
-if [ "${ignored}" != "${expected_ignored}" ]; then
-  printf 'expected ignored findings:\n%s\nignored findings:\n%s\n' "${expected_ignored}" "${ignored}" >&2
-  die "the findings zizmor's ignore comments hide changed; fix the new finding or update expected_ignored"
+# An inline `# zizmor: ignore[...]` covers every finding whose span holds the comment (zizmor reports each trigger of an
+# `on:` block as one finding spanning the whole block), so one ignore can hide more than its author meant. The workflows
+# have none, and may not: fix the finding instead.
+if grep -rn 'zizmor: ignore' .github/workflows; then
+  die "a workflow suppresses a zizmor finding with an ignore comment; fix the finding instead"
 fi
-printf 'zizmor ignore comments hide only the expected findings (%d)\n' "$(grep -c . <<<"${expected_ignored}" || true)"
+echo "no zizmor ignore comments in .github/workflows"
+
+# A release restores no cache: a cache an earlier run wrote could change what the release builds, and zizmor v1.30.1's
+# cache-poisoning audit does not see actions/cache/restore (.github/zizmor.yml).
+if grep -nE 'uses:[[:space:]]*actions/cache' .github/workflows/release.yml; then
+  die "release.yml uses actions/cache; a release restores no cache"
+fi
+echo "release.yml uses no actions/cache"

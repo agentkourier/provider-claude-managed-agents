@@ -24,7 +24,7 @@ make fmt lint test build
 
 `make` with no target lists every target. `make image xpkg` needs Docker. `make generate` needs Terraform at the
 version the `Makefile` sets in `SCHEMA_TERRAFORM_VERSION`, and no other. `make lint-workflows` downloads the pinned
-zizmor into `.cache/security-tools` (once; a later run reuses it) and needs `jq`.
+zizmor into `.cache/security-tools` (once; a later run reuses it).
 
 ## Pull requests
 
@@ -51,8 +51,9 @@ A pull request merges into `main` only when these checks pass:
 
 `make lint-workflows` audits `.github/workflows` with [zizmor](https://docs.zizmor.sh) and fails on any finding: a
 `pull_request_target` or `workflow_run` trigger, a value an outsider controls expanded into a `run` step, a checkout
-that keeps its credentials, a cache in the release workflow, or an action not pinned by a full commit SHA.
-`.github/zizmor.yml` says how a finding is fixed or suppressed.
+that keeps its credentials, a cache in the release workflow, or an action not pinned by a full commit SHA. It also
+fails on a `zizmor: ignore` comment in a workflow and on `actions/cache` in `release.yml`, which zizmor's own
+cache-poisoning audit misses in its `restore` form. `.github/zizmor.yml` is zizmor's policy.
 
 ## Conduct
 
