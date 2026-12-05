@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -88,6 +89,9 @@ type Server struct {
 
 	onRequest    func(Request)
 	onUnexpected func(method, path string)
+	// pageSize is how many objects a list's page holds when its request sets
+	// no limit; 0 for all.
+	pageSize int
 }
 
 // Option configures a Server.
@@ -102,6 +106,10 @@ func WithRequestHook(fn func(Request)) Option { return func(s *Server) { s.onReq
 func WithUnexpectedHook(fn func(method, path string)) Option {
 	return func(s *Server) { s.onUnexpected = fn }
 }
+
+// WithPageSize makes a list without a limit answer n objects a page, so a
+// client has to follow next_page. The default is one page with every object.
+func WithPageSize(n int) Option { return func(s *Server) { s.pageSize = n } }
 
 // New returns an empty fake API.
 func New(opts ...Option) *Server {
@@ -233,7 +241,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var resp map[string]any
 	switch {
 	case rt.id == "" && r.Method == http.MethodGet && rt.sub == "":
-		resp, err = s.list(rt, r.URL.Query().Get("include_archived") == "true")
+		resp, err = s.list(rt, r.URL.Query())
 	case rt.id == "":
 		s.unexpected(w, r)
 		return
@@ -418,10 +426,12 @@ func (s *Server) read(rt route) (map[string]any, error) {
 	return deepCopy(o.data), nil
 }
 
-// list answers a collection GET: every live object of the kind (in the vault,
-// for credentials), oldest first, in one page. Archived objects are left out
-// unless includeArchived is set, as the API's include_archived does.
-func (s *Server) list(rt route, includeArchived bool) (map[string]any, error) {
+// list answers a collection GET: the kind's live objects (in the vault, for
+// credentials), oldest first. Archived objects are left out unless
+// include_archived is true, as the API does. A page holds limit objects, or
+// the WithPageSize size, or all of them; next_page is the cursor that page
+// takes for the next one, or null after the last.
+func (s *Server) list(rt route, q url.Values) (map[string]any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rt.kind == Credentials {
@@ -429,25 +439,45 @@ func (s *Server) list(rt route, includeArchived bool) (map[string]any, error) {
 			return nil, notFound("vault")
 		}
 	}
+	size := s.pageSize
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 {
+			return nil, invalid("limit: %q is not a positive integer", l)
+		}
+		size = n
+	}
 	var objs []*object
 	for _, o := range s.objs {
 		if o.deleted || o.kind != rt.kind || o.parent != rt.parent {
 			continue
 		}
-		if o.data["archived_at"] != nil && !includeArchived {
+		if o.data["archived_at"] != nil && q.Get("include_archived") != "true" {
 			continue
 		}
 		objs = append(objs, o)
 	}
+	field := func(o *object, k string) string { v, _ := o.data[k].(string); return v }
 	slices.SortFunc(objs, func(a, b *object) int {
-		field := func(o *object, k string) string { v, _ := o.data[k].(string); return v }
 		return cmp.Or(cmp.Compare(field(a, "created_at"), field(b, "created_at")), cmp.Compare(field(a, "id"), field(b, "id")))
 	})
+	if after := q.Get("page"); after != "" {
+		i := slices.IndexFunc(objs, func(o *object) bool { return field(o, "id") == after })
+		if i < 0 {
+			return nil, invalid("page: no such cursor %q", after)
+		}
+		objs = objs[i+1:]
+	}
+	var next any
+	if size > 0 && len(objs) > size {
+		objs = objs[:size]
+		next = field(objs[size-1], "id")
+	}
 	data := make([]any, 0, len(objs))
 	for _, o := range objs {
 		data = append(data, deepCopy(o.data))
 	}
-	return map[string]any{"data": data, "next_page": nil}, nil
+	return map[string]any{"data": data, "next_page": next}, nil
 }
 
 func (s *Server) update(rt route, in map[string]any) (map[string]any, error) {

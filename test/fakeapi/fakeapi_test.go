@@ -636,3 +636,40 @@ func TestList(t *testing.T) {
 		t.Errorf("credentials of a deleted vault: status %d, want 404", code)
 	}
 }
+
+// TestListPages: a list takes limit, or the WithPageSize size, a page, and
+// next_page leads through the rest; the last page's is null.
+func TestListPages(t *testing.T) {
+	_, c := newClient(t, WithPageSize(2))
+	var want []string
+	for i := range 5 {
+		want = append(want, c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": fmt.Sprint(i)})["id"].(string))
+	}
+	walk := func(path string) (got []string, pages int) {
+		next := ""
+		for {
+			p := path
+			if next != "" {
+				p += map[bool]string{true: "&", false: "?"}[strings.Contains(path, "?")] + "page=" + next
+			}
+			out := c.okJSON("GET", p, nil)
+			pages++
+			for _, o := range out["data"].([]any) {
+				got = append(got, o.(map[string]any)["id"].(string))
+			}
+			if out["next_page"] == nil {
+				return got, pages
+			}
+			next = out["next_page"].(string)
+		}
+	}
+	if got, pages := walk("/v1/vaults"); fmt.Sprint(got) != fmt.Sprint(want) || pages != 3 {
+		t.Errorf("by the default size: %v in %d pages, want %v in 3", got, pages, want)
+	}
+	if got, pages := walk("/v1/vaults?limit=4"); fmt.Sprint(got) != fmt.Sprint(want) || pages != 2 {
+		t.Errorf("by limit=4: %v in %d pages, want %v in 2", got, pages, want)
+	}
+	if code, _ := c.json("GET", "/v1/vaults?page=vlt_none", nil); code != http.StatusBadRequest {
+		t.Errorf("an unknown cursor: status %d, want 400", code)
+	}
+}
