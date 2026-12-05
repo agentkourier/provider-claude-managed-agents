@@ -6,13 +6,16 @@ package connectortest
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -30,8 +33,8 @@ func newEnvironment(name string) *v1alpha1.Environment {
 }
 
 // newAdoptedCredential is a credential in vault whose auth, which the CRD
-// requires in forProvider or initProvider, is only in initProvider: late-init
-// reaches under it as under an optional attribute.
+// requires in forProvider or initProvider, is only in initProvider. Late-init
+// ignores auth, so it stays out of forProvider.
 func newAdoptedCredential(vault string, auth *v1alpha1.AuthInitParameters) *v1alpha1.VaultCredential {
 	c := &v1alpha1.VaultCredential{}
 	c.Name, c.Namespace, c.UID = "adopted", "default", types.UID("uid-adopted")
@@ -143,7 +146,6 @@ var adoptionCases = []adoptionCase{
 	{
 		name: "environment variable credential with unrestricted networking", resource: "anthropic_beta_vault_credential",
 		kind: fakeapi.Credentials, vault: true,
-		covers: []string{"anthropic_beta_vault_credential.auth.environment_variable.networking"},
 		fields: []string{"auth"},
 		seed: map[string]any{"display_name": "adopted", "auth": map[string]any{"type": "environment_variable",
 			"secret_name": "E2E_SECRET", "secret_value": "fake-value-0000",
@@ -161,7 +163,6 @@ var adoptionCases = []adoptionCase{
 	{
 		name: "mcp_oauth credential whose refresh authenticates with none", resource: "anthropic_beta_vault_credential",
 		kind: fakeapi.Credentials, vault: true,
-		covers: []string{"anthropic_beta_vault_credential.auth.mcp_oauth.refresh.token_endpoint_auth"},
 		fields: []string{"auth"},
 		seed: map[string]any{"display_name": "adopted", "auth": map[string]any{"type": "mcp_oauth",
 			"mcp_server_url": fakeMCPURL, "access_token": "fake-access-0000",
@@ -183,6 +184,22 @@ var adoptionCases = []adoptionCase{
 		},
 		secrets: []client.Object{secretObj("adopted", map[string]string{"access": "fake-access-0000",
 			"url": fakeMCPURL, "refresh": "fake-refresh-0000", "endpoint": fakeTokenEndpoint})},
+	},
+	{
+		name: "static bearer credential", resource: "anthropic_beta_vault_credential",
+		kind: fakeapi.Credentials, vault: true,
+		fields: []string{"auth"},
+		seed: map[string]any{"display_name": "adopted", "auth": map[string]any{"type": "static_bearer",
+			"mcp_server_url": fakeMCPURL, "token": "fake-token-0000"}},
+		mg: func(vault string) xpresource.Managed {
+			return newAdoptedCredential(vault, &v1alpha1.AuthInitParameters{
+				StaticBearer: &v1alpha1.StaticBearerInitParameters{
+					McpServerURLSecretRef: ref("adopted", "url"),
+					TokenWoSecretRef:      ref("adopted", "token"),
+					TokenWoVersion:        new(float64(1)),
+				}})
+		},
+		secrets: []client.Object{secretObj("adopted", map[string]string{"url": fakeMCPURL, "token": "fake-token-0000"})},
 	},
 }
 
@@ -260,43 +277,90 @@ func seedMCPAgent(t *testing.T, api *fakeapi.Server) string {
 }
 
 // TestAdoptionRefusesUnfillableMCPServers adopts an agent with a URL MCP
-// server with a spec that leaves mcpServers out. The API never returns the
-// server's URL, so late-init could only write a server without one into the
-// spec, and the next update would remove the URL. Observe refuses, naming
-// what the spec must declare, the spec stays as it was and nothing is
-// written.
+// server with a spec that leaves the servers out of forProvider. The API
+// never returns the server's URL, so late-init could only write a server
+// without one into the spec, and the next update would remove the URL.
+// Observe refuses, naming what the spec must declare, and the spec stays as
+// it was; the reconciler persists nothing and does not update after an
+// Observe error. Declaring the servers only in initProvider, in any order,
+// does not help: late-init copies them into forProvider without their
+// references.
 func TestAdoptionRefusesUnfillableMCPServers(t *testing.T) {
-	api, url := newFakeAPI(t)
-	id := seedMCPAgent(t, api)
-	seeded, _ := api.Get(id)
-	a := newAgent("docs-agent")
-	meta.SetExternalName(a, id)
-	h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url)
-
-	for i := range 3 {
-		_, err := h.connect().Observe(context.Background(), a)
-		if err == nil {
-			t.Fatalf("Observe %d: no error, want a refusal", i)
-		}
-		for _, want := range []string{"mcpServers[0].url", "urlSecretRef"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("Observe %d error = %q, want it to name %s", i, err, want)
+	two := []any{
+		map[string]any{"type": "url", "name": "a", "url": "https://a.example.invalid/fake"},
+		map[string]any{"type": "url", "name": "b", "url": "https://b.example.invalid/fake"},
+	}
+	for _, tc := range []struct {
+		name    string
+		servers []any
+		init    []v1alpha1.McpServersInitParameters
+		refused string
+	}{
+		{name: "left out", servers: two, refused: "mcpServers[0].url, mcpServers[1].url"},
+		{name: "only in initProvider, in another order", servers: two, init: []v1alpha1.McpServersInitParameters{
+			{URL: &v1alpha1.URLInitParameters{Name: new("b"), URLSecretRef: ref("mcp", "b")}},
+			{URL: &v1alpha1.URLInitParameters{Name: new("a"), URLSecretRef: ref("mcp", "a")}},
+		}, refused: "mcpServers[0].url, mcpServers[1].url"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, url := newFakeAPI(t)
+			id, err := api.Seed(fakeapi.Agents, "", map[string]any{"name": "docs-agent", "model": "claude-fake-model",
+				"mcp_servers": tc.servers})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	}
-	if a.Spec.ForProvider.McpServers != nil {
-		t.Errorf("spec.forProvider.mcpServers = %+v after the refusal, want it left out", a.Spec.ForProvider.McpServers)
-	}
-	if got := api.Writes(fakeapi.Agents); got != 0 {
-		t.Errorf("%d API writes after the refusal, want 0", got)
-	}
-	got, _ := api.Get(id)
-	if !reflect.DeepEqual(got["mcp_servers"], seeded["mcp_servers"]) {
-		t.Errorf("mcp_servers = %v, want the adopted %v", got["mcp_servers"], seeded["mcp_servers"])
+			seeded, _ := api.Get(id)
+			a := newAgent("docs-agent")
+			a.Spec.InitProvider.McpServers = tc.init
+			meta.SetExternalName(a, id)
+			spec := a.Spec.DeepCopy()
+			h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url,
+				secretObj("mcp", map[string]string{"a": "https://a.example.invalid/fake", "b": "https://b.example.invalid/fake"}))
+
+			for i := range 3 {
+				_, err := h.connect().Observe(context.Background(), a)
+				if err == nil {
+					t.Fatalf("Observe %d: no error, want a refusal", i)
+				}
+				for _, want := range []string{tc.refused, "urlSecretRef", "delete the resource"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("Observe %d error = %q, want it to hold %s", i, err, want)
+					}
+				}
+			}
+			if !reflect.DeepEqual(&a.Spec, spec) {
+				t.Errorf("spec = %+v after the refusal, want it as it was", a.Spec)
+			}
+			got, _ := api.Get(id)
+			if !reflect.DeepEqual(got["mcp_servers"], seeded["mcp_servers"]) {
+				t.Errorf("mcp_servers = %v, want the adopted %v", got["mcp_servers"], seeded["mcp_servers"])
+			}
+		})
 	}
 }
 
-// TestAdoptionKeepsDeclaredMCPServers adopts the same agent with a spec that
+// TestRefusedAdoptionDeletes: a refused adoption can still be deleted, as
+// the reconciler observes before it deletes.
+func TestRefusedAdoptionDeletes(t *testing.T) {
+	api, url := newFakeAPI(t)
+	id := seedMCPAgent(t, api)
+	a := newAgent("docs-agent")
+	meta.SetExternalName(a, id)
+	h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url)
+	if _, err := h.connect().Observe(context.Background(), a); err == nil {
+		t.Fatal("Observe(): no error, want a refusal")
+	}
+	now := metav1.Now()
+	a.SetDeletionTimestamp(&now)
+	if err := h.delete(); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if got := archivedIDs(api); !slices.Equal(got, []string{id}) {
+		t.Errorf("archived %v, want [%s]", got, id)
+	}
+}
+
+// TestAdoptionKeepsDeclaredMCPServers adopts the agent with a spec that
 // declares the server and reads its URL from a Secret holding the same URL:
 // adoption settles within the write budget and the URL survives.
 func TestAdoptionKeepsDeclaredMCPServers(t *testing.T) {
@@ -325,5 +389,52 @@ func TestAdoptionKeepsDeclaredMCPServers(t *testing.T) {
 	servers, _ := got["mcp_servers"].([]any)
 	if len(servers) != 1 || servers[0].(map[string]any)["url"] != fakeMCPURL {
 		t.Errorf("mcp_servers = %v, want the one server with its URL kept", got["mcp_servers"])
+	}
+}
+
+// TestCredentialAuthOnlyInInitProvider creates a credential whose auth is
+// only in initProvider: one create, then it settles, every Connect passing
+// the preflight check, and a later change of another field sends no auth.
+func TestCredentialAuthOnlyInInitProvider(t *testing.T) {
+	api, url := newFakeAPI(t)
+	vault, err := api.Seed(fakeapi.Vaults, "", map[string]any{"display_name": "adopted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newAdoptedCredential(vault, &v1alpha1.AuthInitParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableInitParameters{
+		SecretName:             new("E2E_SECRET"),
+		SecretValueWoSecretRef: ref("adopted", "value"),
+		SecretValueWoVersion:   new(float64(1)),
+	}})
+	h := newHarness(t, c, config.GetProviderNamespaced().Resources["anthropic_beta_vault_credential"], url,
+		secretObj("adopted", map[string]string{"value": "fake-value-0000"}))
+	if got := h.poll(); got != "create" {
+		t.Fatalf("first poll: %s, want create", got)
+	}
+	h.settle(apiWrites{api})
+	if c.Spec.ForProvider.Auth != nil {
+		t.Errorf("spec.forProvider.auth = %+v, want it left to initProvider", c.Spec.ForProvider.Auth)
+	}
+	id := meta.GetExternalName(c)
+	before, _ := api.Get(id)
+	c.Spec.ForProvider.DisplayName = new("renamed")
+	if got := h.poll(); got != "update" {
+		t.Fatalf("poll after the rename: %s, want update", got)
+	}
+	h.settle(apiWrites{api})
+	after, _ := api.Get(id)
+	if !reflect.DeepEqual(after["auth"], before["auth"]) || after["display_name"] != "renamed" {
+		t.Errorf("after the rename: display_name %v, auth %v; want renamed and auth %v", after["display_name"], after["auth"], before["auth"])
+	}
+	// The create sent the value; the rename sent no write-only or
+	// sensitive field.
+	var sent []map[string]string
+	for _, r := range api.Requests() {
+		if r.Method != http.MethodGet && r.ID == id {
+			sent = append(sent, r.Fields)
+		}
+	}
+	if len(sent) != 2 || sent[0]["auth.secret_value"] != fakeapi.Set || len(sent[1]) != 0 {
+		t.Errorf("write-only and sensitive fields sent by the create and the rename: %v, want auth.secret_value then none", sent)
 	}
 }
