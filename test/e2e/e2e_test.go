@@ -147,8 +147,23 @@ func quietAfterRestart(t *testing.T, before map[string]int) {
 	if len(before) == 0 {
 		t.Fatal("no settled resource to check")
 	}
+	// One wait for all: every object's reads are counted first, so the
+	// wait is one poll, not one per object.
+	reads := map[string]int{}
+	for id := range before {
+		reads[id] = e2e.api.ObjectReads(id)
+	}
+	eventually(t, poll+time.Minute, "one more poll of every settled resource", func() (bool, string) {
+		var behind []string
+		for id, n := range reads {
+			if e2e.api.ObjectReads(id) == n {
+				behind = append(behind, id)
+			}
+		}
+		slices.Sort(behind)
+		return len(behind) == 0, fmt.Sprintf("not polled yet: %v", behind)
+	})
 	for id, writes := range before {
-		polls(t, id, 1)
 		if got := e2e.api.ObjectWrites(id) - writes; got != 0 {
 			t.Errorf("%s: %d writes since the restarts, want 0: %v", id, got, requestsFor(id))
 		}
