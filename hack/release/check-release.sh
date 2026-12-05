@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Refuse to rebuild a tag that already has a GitHub Release.
+# Refuse to rebuild a tag that already has a published GitHub Release.
 #
 #   check-release.sh REPOSITORY TAG
 #
-# A missing release (the Releases API's 404) is the only allowed result. A published or draft release,
-# an API/authentication error, malformed JSON or a mismatched tag fails closed. GH may be set to a fake
-# command by the script tests.
+# It asks GET repos/REPOSITORY/releases/tags/TAG. A 404 is the only allowed result; a release for the tag, an API or
+# authentication error, malformed JSON or a mismatched tag fails closed.
+#
+# What it does not catch: a draft release. That endpoint returns published releases only and answers 404 for a draft,
+# and listing drafts needs a token with contents: write, which the release workflow's gate job does not hold. A draft
+# on the tag therefore passes here; the publish job then creates a second, published release beside it.
+#
+# GH may be set to a fake command by the script tests.
 set -euo pipefail
 
 GH=${GH:-gh}
@@ -43,15 +48,10 @@ if [ "${status}" -eq 0 ]; then
   tag_name=$(jq -er '.tag_name // empty' "${response}") || die "GitHub returned an invalid release response"
   [ "${tag_name}" = "${TAG}" ] ||
     die "GitHub returned release tag '${tag_name}' while looking for '${TAG}'"
-  draft=$(jq -er 'if (.draft // false) then "true" else "false" end' "${response}") ||
-    die "GitHub returned an invalid release response"
-  if [ "${draft}" = true ]; then
-    die "release ${TAG} already exists as a draft; refusing to rebuild the tag"
-  fi
   die "release ${TAG} already exists; refusing to rebuild the published tag"
 fi
 
-# gh reports a tag-less release lookup miss as `HTTP 404`. Every other API failure, including auth and
+# gh reports a release lookup miss (no release, or only a draft) as `HTTP 404`. Every other API failure, including auth and
 # rate-limit failures, is a release-state uncertainty and therefore blocks the build.
 if grep -F -- 'HTTP 404' "${error}" >/dev/null; then
   echo "ok: no GitHub Release exists for ${TAG}; a first release may proceed"

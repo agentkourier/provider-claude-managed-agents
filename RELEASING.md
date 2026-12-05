@@ -34,7 +34,9 @@ A prerelease tag (`vX.Y.Z-rc.1`, anything with a `-`) makes a GitHub Release mar
 
 - `gate` (read-only): `hack/release/check-ci.sh` requires a completed, successful push run on `main` of `ci.yml` and
   `security.yml` for the tagged SHA, with every required job present and successful and no job skipped or failed.
-  `hack/release/check-release.sh` refuses a tag that already has a GitHub Release, published or draft.
+  `hack/release/check-release.sh` refuses a tag that already has a published GitHub Release. It cannot see a draft:
+  GitHub's release-by-tag endpoint answers 404 for one, and listing drafts needs `contents: write`, which the gate
+  does not hold. Delete any draft release on the tag before pushing it, or the release ends up beside the draft.
 - `build` (`contents: read`, `packages: write`): refuses a tag that is not on `main`, logs in to GHCR with the
   workflow's own token and runs `hack/release/release.sh` with `PUSH=1`. For each platform the script builds the image
   alone, checks it (runs as 65532:65532, is the platform asked for, sets no `ANTHROPIC_*` variable, and on the runner's

@@ -134,9 +134,9 @@ d="${WORK}/release-published" && mkdir -p "${d}"
 echo '{"tag_name": "v0.1.0", "draft": false}' >"${d}/release.json"
 expect fail "the release exists" "release v0.1.0 already exists" release "${d}" v0.1.0
 
-d="${WORK}/release-draft" && mkdir -p "${d}"
-echo '{"tag_name": "v0.1.0", "draft": true}' >"${d}/release.json"
-expect fail "a draft release exists" "already exists as a draft" release "${d}" v0.1.0
+d="${WORK}/release-other-tag" && mkdir -p "${d}"
+echo '{"tag_name": "v0.0.9", "draft": false}' >"${d}/release.json"
+expect fail "GitHub answers with another tag's release" "GitHub returned release tag 'v0.0.9'" release "${d}" v0.1.0
 
 d="${WORK}/release-auth" && mkdir -p "${d}"
 echo 'gh: Bad credentials (HTTP 401)' >"${d}/release-error"
