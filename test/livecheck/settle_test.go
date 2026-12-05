@@ -6,6 +6,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +141,39 @@ func TestProviderLogCountsPolls(t *testing.T) {
 	write(line("External resource is up to date", b), false)
 	if polls(b) != 2 {
 		t.Fatalf("polls(b) = %d after a restart into the file, want 2", polls(b))
+	}
+}
+
+// The log's scan for secrets reads a chunk at a time and still finds a needle
+// split across two reads, or across several when the chunk is shorter than
+// the needle.
+func TestFindIn(t *testing.T) {
+	const text = "a line\nfake-token-7777-7777 in a line\nthe end"
+	needles := map[string]string{"the token": "fake-token-7777-7777", "the end": "the end", "absent": "not-there", "empty": ""}
+	for _, chunk := range []int{1, 3, 8, 15, len(text), 4096} {
+		got, err := findIn(strings.NewReader(text), chunk, needles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(got) != "[the end the token]" {
+			t.Errorf("chunk %d: found %v, want [the end the token]", chunk, got)
+		}
+	}
+	if got, err := findIn(strings.NewReader(text), 8, map[string]string{"empty": ""}); err != nil || got != nil {
+		t.Errorf("no needles: %v, %v", got, err)
+	}
+}
+
+// The run's scan finds a value in the provider's log, and names it.
+func TestNoSecretLeaksScansTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "provider.log")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 3*scanChunk/2)+"fake-token-8888-8888\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &livecheck{kube: newFakeKube(t), log: newProviderLog(path), rep: newReport(io.Discard), ns: "livecheck-88888888",
+		values: map[string]string{keyToken: "fake-token-8888-8888"}}
+	err := l.noSecretLeaks(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "the value "+keyToken+" in the provider's log") {
+		t.Errorf("noSecretLeaks = %v, want it to name the token in the log", err)
 	}
 }

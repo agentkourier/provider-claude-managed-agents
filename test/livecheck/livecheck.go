@@ -506,11 +506,13 @@ func (l *livecheck) noSecretLeaks(ctx context.Context) error {
 		scan(fmt.Sprintf("a %T", lst), string(b))
 	}
 	if l.log != nil {
-		text, err := l.log.all()
+		inLog, err := l.log.find(secrets)
 		if err != nil {
 			return err
 		}
-		scan("the provider's log", text)
+		for _, what := range inLog {
+			found = append(found, what+" in the provider's log")
+		}
 	} else {
 		l.rep.note("secret scan", "the provider's log was not scanned: %s is unset", envProviderLog)
 	}

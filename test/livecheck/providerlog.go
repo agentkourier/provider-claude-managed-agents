@@ -5,8 +5,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -106,11 +108,57 @@ func (l *providerLog) count(line string) {
 	}
 }
 
-// all returns the whole log, for the scan for secrets.
-func (l *providerLog) all() (string, error) {
-	b, err := os.ReadFile(l.path)
+// scanChunk is how much of the log the scan for secrets reads at a time.
+const scanChunk = 1 << 20
+
+// find returns the names of the needles the whole log holds, sorted, reading
+// it a chunk at a time rather than whole: a provider's --debug log can be
+// large.
+func (l *providerLog) find(needles map[string]string) ([]string, error) {
+	f, err := os.Open(l.path)
 	if err != nil {
-		return "", fmt.Errorf("read the provider's log: %w", err)
+		return nil, fmt.Errorf("read the provider's log: %w", err)
 	}
-	return string(b), nil
+	defer func() { _ = f.Close() }()
+	found, err := findIn(f, scanChunk, needles)
+	if err != nil {
+		return nil, fmt.Errorf("read the provider's log: %w", err)
+	}
+	return found, nil
+}
+
+// findIn returns the names of the needles r holds, sorted. It reads chunk
+// bytes at a time and carries the last bytes of each read, one fewer than the
+// longest needle, into the next, so that a needle split across two reads is
+// found too.
+func findIn(r io.Reader, chunk int, needles map[string]string) ([]string, error) {
+	longest := 0
+	for _, v := range needles {
+		longest = max(longest, len(v))
+	}
+	if longest == 0 {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	window := make([]byte, 0, chunk+longest)
+	read := make([]byte, chunk)
+	for {
+		n, err := r.Read(read)
+		window = append(window, read[:n]...)
+		for name, v := range needles {
+			if v != "" && !seen[name] && bytes.Contains(window, []byte(v)) {
+				seen[name] = true
+			}
+		}
+		if keep := longest - 1; len(window) > keep {
+			window = append(window[:0], window[len(window)-keep:]...)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return slices.Sorted(maps.Keys(seen)), nil
 }
