@@ -592,3 +592,47 @@ func TestMultiagentDefaults(t *testing.T) {
 		}
 	}
 }
+
+// TestList: a collection GET lists the kind's live objects, in their vault for
+// credentials, oldest first; archived ones only with include_archived, and
+// deleted ones never.
+func TestList(t *testing.T) {
+	s, c := newClient(t)
+	first := c.okJSON("POST", "/v1/agents", map[string]any{"name": "first", "model": "m"})["id"].(string)
+	second := c.okJSON("POST", "/v1/agents", map[string]any{"name": "second", "model": "m"})["id"].(string)
+	if err := s.Archive(second); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(out map[string]any) []string {
+		var got []string
+		for _, o := range out["data"].([]any) {
+			got = append(got, o.(map[string]any)["id"].(string))
+		}
+		return got
+	}
+	if got := ids(c.okJSON("GET", "/v1/agents", nil)); fmt.Sprint(got) != fmt.Sprint([]string{first}) {
+		t.Errorf("agents = %v, want only the live %s", got, first)
+	}
+	if got := ids(c.okJSON("GET", "/v1/agents?include_archived=true", nil)); fmt.Sprint(got) != fmt.Sprint([]string{first, second}) {
+		t.Errorf("agents with include_archived = %v, want %s then %s", got, first, second)
+	}
+
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
+	other := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "other"})["id"].(string)
+	cred := c.okJSON("POST", "/v1/vaults/"+v+"/credentials", map[string]any{"auth": map[string]any{
+		"type": "static_bearer", "token": "fake-list-token", "mcp_server_url": "https://mcp.invalid/list",
+	}})["id"].(string)
+	if got := ids(c.okJSON("GET", "/v1/vaults/"+v+"/credentials", nil)); fmt.Sprint(got) != fmt.Sprint([]string{cred}) {
+		t.Errorf("credentials of %s = %v, want [%s]", v, got, cred)
+	}
+	if got := ids(c.okJSON("GET", "/v1/vaults/"+other+"/credentials", nil)); len(got) != 0 {
+		t.Errorf("credentials of %s = %v, want none", other, got)
+	}
+	c.okJSON("DELETE", "/v1/vaults/"+other, nil)
+	if got := ids(c.okJSON("GET", "/v1/vaults", nil)); fmt.Sprint(got) != fmt.Sprint([]string{v}) {
+		t.Errorf("vaults = %v, want only %s", got, v)
+	}
+	if code, _ := c.json("GET", "/v1/vaults/"+other+"/credentials", nil); code != http.StatusNotFound {
+		t.Errorf("credentials of a deleted vault: status %d, want 404", code)
+	}
+}

@@ -3,7 +3,8 @@
 
 // Package fakeapi is a stateful stand-in for the Claude Managed Agents
 // endpoints the provider calls: agents, environments, vaults, vault
-// credentials, skills and memory stores. It keeps every object in memory,
+// credentials, skills and memory stores, and the lists of them the livecheck's
+// cleanup reads (test/livecheck). It keeps every object in memory,
 // answers with the fields the API computes, never returns a write-only value,
 // and counts and logs every request. The request log records each sensitive
 // body field as <set> or <unset>, never its value.
@@ -14,11 +15,13 @@
 package fakeapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,6 +232,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp map[string]any
 	switch {
+	case rt.id == "" && r.Method == http.MethodGet && rt.sub == "":
+		resp, err = s.list(rt, r.URL.Query().Get("include_archived") == "true")
 	case rt.id == "":
 		s.unexpected(w, r)
 		return
@@ -411,6 +416,38 @@ func (s *Server) read(rt route) (map[string]any, error) {
 		return nil, err
 	}
 	return deepCopy(o.data), nil
+}
+
+// list answers a collection GET: every live object of the kind (in the vault,
+// for credentials), oldest first, in one page. Archived objects are left out
+// unless includeArchived is set, as the API's include_archived does.
+func (s *Server) list(rt route, includeArchived bool) (map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rt.kind == Credentials {
+		if v := s.objs[rt.parent]; v == nil || v.deleted || v.kind != Vaults {
+			return nil, notFound("vault")
+		}
+	}
+	var objs []*object
+	for _, o := range s.objs {
+		if o.deleted || o.kind != rt.kind || o.parent != rt.parent {
+			continue
+		}
+		if o.data["archived_at"] != nil && !includeArchived {
+			continue
+		}
+		objs = append(objs, o)
+	}
+	slices.SortFunc(objs, func(a, b *object) int {
+		field := func(o *object, k string) string { v, _ := o.data[k].(string); return v }
+		return cmp.Or(cmp.Compare(field(a, "created_at"), field(b, "created_at")), cmp.Compare(field(a, "id"), field(b, "id")))
+	})
+	data := make([]any, 0, len(objs))
+	for _, o := range objs {
+		data = append(data, deepCopy(o.data))
+	}
+	return map[string]any{"data": data, "next_page": nil}, nil
 }
 
 func (s *Server) update(rt route, in map[string]any) (map[string]any, error) {
