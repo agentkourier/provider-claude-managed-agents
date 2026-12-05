@@ -32,14 +32,23 @@ generate-check: generate ## Regenerate and fail if anything generated differs fr
 		git --no-pager diff --stat -- $(GENERATED); exit 1; \
 	fi
 
-fmt: ## Format code (gofmt and goimports rules from .golangci.yml)
+# test/livecheck is a module of its own, which ./... leaves out: fmt, lint and test run in it too, with the
+# golangci-lint the provider's go.mod pins (-modfile builds it from there; the config is the root's .golangci.yml).
+# Its tests are offline: they never call the real API.
+LIVECHECK_DIR := test/livecheck
+LIVECHECK_LINT := go tool -modfile=$(CURDIR)/go.mod golangci-lint
+
+fmt: ## Format code (gofmt and goimports rules from .golangci.yml), the livecheck module's too
 	$(LINT) fmt ./...
+	cd $(LIVECHECK_DIR) && $(LIVECHECK_LINT) fmt ./...
 
-lint: ## Run golangci-lint
+lint: ## Run golangci-lint on the provider and the livecheck module
 	$(LINT) run ./...
+	cd $(LIVECHECK_DIR) && $(LIVECHECK_LINT) run ./...
 
-test: ## Run the unit tests with the race detector
+test: ## Run the unit tests with the race detector, the livecheck's offline tests too
 	go test -race ./...
+	cd $(LIVECHECK_DIR) && go test -race ./...
 
 build: ## Build the provider binary into bin/
 	go build -ldflags '$(LDFLAGS)' -o bin/provider ./cmd/provider
@@ -65,6 +74,20 @@ e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vaul
 
 e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+
+# --- livecheck (test/livecheck/README.md) ------------------------------------------------------------------------
+# The real API, owner-run, never in CI: make test runs only the livecheck's offline tests. It reads .env at the root
+# of the checkout when there is one (set -a exports what it sets), so a key kept there is never typed or printed.
+# It refuses to start unless ANTHROPIC_API_KEY and LIVECHECK_CLUSTER_CONTEXT are set.
+.PHONY: livecheck
+
+livecheck: ## Run the livecheck against the real API (needs ANTHROPIC_API_KEY, LIVECHECK_CLUSTER_CONTEXT; reads .env)
+	@set -a; [ ! -f .env ] || . ./.env; set +a; \
+	if [ -z "$$ANTHROPIC_API_KEY" ] || [ -z "$$LIVECHECK_CLUSTER_CONTEXT" ]; then \
+		echo "livecheck: needs ANTHROPIC_API_KEY and LIVECHECK_CLUSTER_CONTEXT (see $(LIVECHECK_DIR)/README.md)" >&2; \
+		exit 2; \
+	fi; \
+	cd $(LIVECHECK_DIR) && go run .
 
 # --- packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ---------------------------------
 # The crossplane CLI is a tool of its own module, tools/go.mod: in the provider's go.mod its dependencies (Helm v3,

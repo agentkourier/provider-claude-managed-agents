@@ -1,0 +1,497 @@
+// Copyright 2026 The Agent Kourier Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	xpmeta "github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
+)
+
+// onceChecks are the checks of what the fake API only guessed, each on
+// resources of its own; group is the kind LIVECHECK_ONLY may name to run it.
+var onceChecks = []check{
+	{name: "agent-mcp-url", group: string(kAgent), run: func(ctx context.Context, l *livecheck) { l.agentMCPURL(ctx) }},
+	{name: "agent-mcp-undeclared", group: string(kAgent), run: func(ctx context.Context, l *livecheck) { l.agentMCPUndeclared(ctx) }},
+	{name: "credential-auth-types", group: string(kCredential), run: func(ctx context.Context, l *livecheck) { l.credentialAuthTypes(ctx) }},
+	{name: "deletion-protection", group: string(kVault), run: func(ctx context.Context, l *livecheck) { l.deletionProtection(ctx) }},
+	{name: "forced-replacement", group: string(kCredential), run: func(ctx context.Context, l *livecheck) { l.forcedReplacement(ctx) }},
+}
+
+// sensitiveKeys are the API fields whose values a fact never shows.
+var sensitiveKeys = map[string]bool{
+	"url": true, "mcp_server_url": true, "token_endpoint": true, "token": true, "access_token": true,
+	"refresh_token": true, "secret_value": true, "client_secret": true,
+}
+
+// shape returns v as JSON with the value of every sensitive field, and every
+// string that is one of the run's values, shown as <set>.
+func (l *livecheck) shape(v any) string {
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch t := v.(type) {
+		case map[string]any:
+			out := map[string]any{}
+			for k, e := range t {
+				if s, ok := e.(string); ok && sensitiveKeys[k] && s != "" {
+					out[k] = "<set>"
+					continue
+				}
+				out[k] = walk(e)
+			}
+			return out
+		case []any:
+			out := make([]any, len(t))
+			for i, e := range t {
+				out[i] = walk(e)
+			}
+			return out
+		case string:
+			for _, s := range l.values {
+				if t == s {
+					return "<set>"
+				}
+			}
+		}
+		return v
+	}
+	b, err := json.Marshal(walk(v))
+	if err != nil {
+		return fmt.Sprintf("(cannot encode: %v)", err)
+	}
+	return string(b)
+}
+
+// newMCPAgent returns an agent with one URL MCP server, its URL from the
+// values Secret's key, and the MCP toolset that uses it (upstream warns when a
+// server has no toolset).
+func (l *livecheck) newMCPAgent(name, key string) *v1alpha1.Agent {
+	a := l.newAgent(name, name)
+	a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
+		Name: str(mcpServerName), URLSecretRef: selector(key),
+	}}}
+	a.Spec.ForProvider.Tools = []v1alpha1.ToolsParameters{{McpToolset: &v1alpha1.McpToolsetParameters{
+		McpServerName: str(mcpServerName),
+	}}}
+	return a
+}
+
+// mcpServer returns the agent's MCP server named mcpServerName as the API
+// returns it.
+func mcpServer(obj map[string]any) map[string]any {
+	servers, _ := obj["mcp_servers"].([]any)
+	for _, s := range servers {
+		if m, _ := s.(map[string]any); m != nil && m["name"] == mcpServerName {
+			return m
+		}
+	}
+	return nil
+}
+
+// agentMCPURL: an agent whose MCP server URL comes from a Secret is created,
+// settles, and keeps its server. Records whether a GET returns the URL.
+func (l *livecheck) agentMCPURL(ctx context.Context) {
+	name := l.prefix + "-mcp-agent"
+	mg := l.newMCPAgent(name, keyAgentURL)
+	var id string
+	l.steps(ctx, "agent-mcp-url", []step{
+		{"create-settle", func(ctx context.Context) error {
+			if err := l.kube.Create(ctx, mg); err != nil {
+				return fmt.Errorf("create %s: %w", name, err)
+			}
+			var err error
+			if id, _, err = l.ready(ctx, mg, kAgent, ""); err != nil {
+				return err
+			}
+			if err := settled(ctx, l.t, l.observer(mg, kAgent, "")); err != nil {
+				return err
+			}
+			obj, err := l.ws.get(ctx, kAgent, "", id)
+			if err != nil {
+				return err
+			}
+			server := mcpServer(obj)
+			if server == nil {
+				return fmt.Errorf("the agent has no MCP server named %s: %s", mcpServerName, l.shape(obj["mcp_servers"]))
+			}
+			url, returned := server["url"].(string)
+			switch {
+			case !returned || url == "":
+				l.rep.note("agent mcp_servers[].url in a GET", "not returned")
+			case url == l.values[keyAgentURL]:
+				l.rep.note("agent mcp_servers[].url in a GET", "returned, the Secret's")
+			default:
+				l.rep.note("agent mcp_servers[].url in a GET", "returned, not the Secret's")
+				return errors.New("the API holds another MCP server URL than the Secret's")
+			}
+			l.rep.note("agent tools with an mcp_toolset, as returned", "%s", l.shape(obj["tools"]))
+			return nil
+		}},
+		{"delete", func(ctx context.Context) error {
+			if err := l.deleteAndWait(ctx, mg); err != nil {
+				return err
+			}
+			return l.removed(ctx, kAgent, true, "", id)
+		}},
+	})
+}
+
+// agentMCPUndeclared: an agent made outside the provider with an MCP server,
+// adopted by a resource that declares no MCP servers, is refused with
+// Synced=False and left unwritten across a poll. Deleting the refused resource
+// removes only the resource.
+func (l *livecheck) agentMCPUndeclared(ctx context.Context) {
+	name := l.prefix + "-mcp-seeded"
+	var id string
+	var before string
+	mg := l.newAgent(name, name)
+	l.steps(ctx, "agent-mcp-undeclared", []step{
+		{"refused", func(ctx context.Context) error {
+			var err error
+			id, err = l.ws.newMCPAgent(ctx, mcpAgent{name: name, model: l.cfg.model, system: promptOne,
+				server: mcpServerName, url: l.values[keySeededURL]})
+			if err != nil {
+				return err
+			}
+			if before, err = l.ws.fingerprint(ctx, kAgent, "", id); err != nil {
+				return err
+			}
+			mg.SetAnnotations(map[string]string{xpmeta.AnnotationKeyExternalName: id})
+			if err := l.kube.Create(ctx, mg); err != nil {
+				return fmt.Errorf("create %s: %w", name, err)
+			}
+			msg, err := l.syncedFalse(ctx, mg, "mcpServers")
+			l.rep.note("adoption refused for undeclared MCP servers", "%s", msg)
+			if err != nil {
+				return err
+			}
+			obs := l.observer(mg, kAgent, "")
+			if err := onePoll(ctx, l.t, obs); err != nil {
+				return err
+			}
+			o, err := obs(ctx)
+			if err != nil {
+				return err
+			}
+			if o.updates != 0 || o.api != before {
+				return fmt.Errorf("%d updates; the agent went from %q to %q; want no write", o.updates, before, o.api)
+			}
+			if o.synced != "False" {
+				return fmt.Errorf("the resource is Synced=%q after a poll, want False", o.synced)
+			}
+			return nil
+		}},
+		{"deleted", func(ctx context.Context) error {
+			if err := l.deleteAndWait(ctx, mg); err != nil {
+				return err
+			}
+			return l.kept(ctx, kAgent, "", id)
+		}},
+	})
+}
+
+// credentialAuthTypes: a credential of each auth type is created and settles;
+// what the API returns for each is recorded. For environment_variable it also
+// records injection_location as returned when the spec leaves it out, what a
+// create without networking does, and what dropping networking from a spec does.
+func (l *livecheck) credentialAuthTypes(ctx context.Context) {
+	group := "credential-auth-types"
+	limited := func() *v1alpha1.EnvironmentVariableNetworkingParameters {
+		return &v1alpha1.EnvironmentVariableNetworkingParameters{
+			Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{str("api.example.com")}},
+		}
+	}
+	envVar := func(networking *v1alpha1.EnvironmentVariableNetworkingParameters) *v1alpha1.AuthParameters {
+		return &v1alpha1.AuthParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableParameters{
+			SecretName: str("LIVECHECK_VALUE"), SecretValueWoSecretRef: selector(keyValue), SecretValueWoVersion: new(1.0),
+			Networking: networking,
+		}}
+	}
+	cases := []struct {
+		name string
+		auth *v1alpha1.AuthParameters
+	}{
+		{"static-bearer", staticBearer()},
+		{"mcp-oauth", &v1alpha1.AuthParameters{McpOauth: &v1alpha1.McpOauthParameters{
+			AccessTokenWoSecretRef: selector(keyAccess), AccessTokenWoVersion: new(1.0), McpServerURLSecretRef: selector(keyMCPURL),
+			Refresh: &v1alpha1.RefreshParameters{
+				ClientID: str("livecheck-client"), RefreshTokenWoSecretRef: *selector(keyRefresh), RefreshTokenWoVersion: new(1.0),
+				TokenEndpointSecretRef: *selector(keyEndpoint),
+				TokenEndpointAuth:      &v1alpha1.TokenEndpointAuthParameters{None: &v1alpha1.TokenEndpointAuthNoneParameters{}},
+			},
+		}}},
+		{"environment-variable", envVar(limited())},
+	}
+	var wg sync.WaitGroup
+	for _, c := range cases {
+		wg.Go(func() {
+			name := l.prefix + "-" + c.name
+			mg := l.newCredential(name, name, c.auth)
+			var id string
+			l.steps(ctx, group+"/"+c.name, []step{
+				{"create-settle", func(ctx context.Context) error {
+					var err error
+					if id, err = l.createSettle(ctx, mg); err != nil {
+						return err
+					}
+					obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, id)
+					if err != nil {
+						return err
+					}
+					l.rep.note("credential "+c.name+" auth, as returned", "%s", l.shape(obj["auth"]))
+					return nil
+				}},
+				{"networking-dropped", func(ctx context.Context) error {
+					if c.name != "environment-variable" {
+						return nil
+					}
+					return l.networkingDropped(ctx, mg, id)
+				}},
+				{"delete", func(ctx context.Context) error {
+					if err := l.deleteAndWait(ctx, mg); err != nil {
+						return err
+					}
+					return l.removed(ctx, kCredential, false, l.parentVaultID, id)
+				}},
+			})
+		})
+	}
+	wg.Go(func() {
+		name := l.prefix + "-no-networking"
+		mg := l.newCredential(name, name, envVar(nil))
+		start := time.Now()
+		l.rep.record(group+"/environment-variable-without-networking", start, l.withoutNetworking(ctx, mg))
+	})
+	wg.Wait()
+}
+
+// createSettle creates a credential in the parent vault, waits for it to be
+// Ready and settled, and returns its ID.
+func (l *livecheck) createSettle(ctx context.Context, mg *v1alpha1.VaultCredential) (string, error) {
+	if err := l.kube.Create(ctx, mg); err != nil {
+		return "", fmt.Errorf("create %s: %w", mg.Name, err)
+	}
+	id, _, err := l.ready(ctx, mg, kCredential, l.parentVaultID)
+	if err != nil {
+		return "", err
+	}
+	return id, settled(ctx, l.t, l.observer(mg, kCredential, l.parentVaultID))
+}
+
+// networkingDropped drops networking from an environment_variable
+// credential's spec and records what follows within three polls: a refusal;
+// an update, and the networking the API then holds; or no write, and what the
+// spec then holds (late-initialized from the API). It fails only if the
+// resource does not settle.
+func (l *livecheck) networkingDropped(ctx context.Context, mg *v1alpha1.VaultCredential, id string) error {
+	const what = "networking dropped from an environment_variable spec"
+	obs := l.observer(mg, kCredential, l.parentVaultID)
+	o0, err := obs(ctx)
+	if err != nil {
+		return err
+	}
+	if err := change(ctx, l.kube, mg, func() { mg.Spec.ForProvider.Auth.EnvironmentVariable.Networking = nil }); err != nil {
+		return err
+	}
+	var last observation
+	quiet := time.Now().Add(3 * l.t.poll)
+	err = waitFor(ctx, l.t, 3*l.t.poll+time.Minute, "an update, a refusal or three quiet polls",
+		func(ctx context.Context) (bool, string, error) {
+			var err error
+			if last, err = obs(ctx); err != nil {
+				return false, "", err
+			}
+			return last.updates > o0.updates || last.synced == "False" || time.Now().After(quiet), "", nil
+		})
+	if err != nil {
+		return err
+	}
+	if last.synced == "False" {
+		l.rep.note(what, "refused: %s", last.syncedMessage)
+		return nil
+	}
+	if err := settled(ctx, l.t, obs); err != nil {
+		return err
+	}
+	if last.updates == o0.updates {
+		var spec any
+		if ev := mg.Spec.ForProvider.Auth.EnvironmentVariable; ev != nil {
+			spec = ev.Networking
+		}
+		b, _ := json.Marshal(spec)
+		l.rep.note(what, "no update; the spec's networking is then %s", b)
+		return nil
+	}
+	obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, id)
+	if err != nil {
+		return err
+	}
+	auth, _ := obj["auth"].(map[string]any)
+	l.rep.note(what, "%d update(s); the API then holds networking %s", last.updates-o0.updates, l.shape(auth["networking"]))
+	return nil
+}
+
+// withoutNetworking creates an environment_variable credential whose spec
+// has no networking, and records what follows: a refusal, or the networking
+// the API gave it. It fails only if the resource does not settle.
+func (l *livecheck) withoutNetworking(ctx context.Context, mg *v1alpha1.VaultCredential) error {
+	if err := l.kube.Create(ctx, mg); err != nil {
+		return fmt.Errorf("create %s: %w", mg.Name, err)
+	}
+	obs := l.observer(mg, kCredential, l.parentVaultID)
+	var last observation
+	err := waitFor(ctx, l.t, 3*time.Minute, "Ready or a refusal", func(ctx context.Context) (bool, string, error) {
+		var err error
+		if last, err = obs(ctx); err != nil {
+			return false, "", err
+		}
+		return (last.ready == "True" && last.synced == "True") || last.synced == "False", last.syncedMessage, nil
+	})
+	if err != nil {
+		return err
+	}
+	if last.synced == "False" {
+		l.rep.note("environment_variable created without networking", "refused: %s", last.syncedMessage)
+	} else {
+		if err := settled(ctx, l.t, obs); err != nil {
+			return err
+		}
+		obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, last.externalName)
+		if err != nil {
+			return err
+		}
+		auth, _ := obj["auth"].(map[string]any)
+		l.rep.note("environment_variable created without networking", "created; the API gave it networking %s",
+			l.shape(auth["networking"]))
+	}
+	return l.deleteAndWait(ctx, mg)
+}
+
+// deletionProtection: a vault whose spec sets deletionProtection true is
+// refused on delete, with Synced=False, keeps its finalizer and its object
+// across a poll; dropping Delete from its management policies then lets the
+// resource go and keeps the object.
+func (l *livecheck) deletionProtection(ctx context.Context) {
+	name := l.prefix + "-protected"
+	mg := l.newVault(name, name)
+	mg.Spec.ForProvider.DeletionProtection = new(true)
+	var id string
+	l.steps(ctx, "deletion-protection", []step{
+		{"refused", func(ctx context.Context) error {
+			if err := l.kube.Create(ctx, mg); err != nil {
+				return fmt.Errorf("create %s: %w", name, err)
+			}
+			var err error
+			if id, _, err = l.ready(ctx, mg, kVault, ""); err != nil {
+				return err
+			}
+			if err := l.kube.Delete(ctx, mg); err != nil {
+				return fmt.Errorf("delete %s: %w", name, err)
+			}
+			msg, err := l.syncedFalse(ctx, mg, "protect")
+			l.rep.note("delete refused by deletion protection", "%s", msg)
+			if err != nil {
+				return err
+			}
+			if err := onePoll(ctx, l.t, l.observer(mg, kVault, "")); err != nil {
+				return err
+			}
+			if len(mg.GetFinalizers()) == 0 {
+				return errors.New("the finalizer was removed")
+			}
+			return l.kept(ctx, kVault, "", id)
+		}},
+		{"orphaned", func(ctx context.Context) error {
+			if err := change(ctx, l.kube, mg, func() { mg.SetManagementPolicies(orphanPolicies) }); err != nil {
+				return err
+			}
+			if err := l.deleteAndWait(ctx, mg); err != nil {
+				return err
+			}
+			return l.kept(ctx, kVault, "", id)
+		}},
+	})
+}
+
+// forcedReplacement: moving a credential to another vault, which upstream can
+// only do by replacing it, is refused with Synced=False; across a poll the
+// credential is not written, stays in its vault, and no second one is made in
+// the other vault.
+func (l *livecheck) forcedReplacement(ctx context.Context) {
+	name := l.prefix + "-replace"
+	target := l.newVault(name+"-target", name+"-target")
+	mg := l.newCredential(name, name, staticBearer())
+	var id, targetID string
+	l.steps(ctx, "forced-replacement", []step{
+		{"refused", func(ctx context.Context) error {
+			if err := l.kube.Create(ctx, target); err != nil {
+				return fmt.Errorf("create %s: %w", target.Name, err)
+			}
+			var err error
+			if targetID, _, err = l.ready(ctx, target, kVault, ""); err != nil {
+				return err
+			}
+			if err := l.kube.Create(ctx, mg); err != nil {
+				return fmt.Errorf("create %s: %w", name, err)
+			}
+			if id, _, err = l.ready(ctx, mg, kCredential, l.parentVaultID); err != nil {
+				return err
+			}
+			obs := l.observer(mg, kCredential, l.parentVaultID)
+			o0, err := obs(ctx)
+			if err != nil {
+				return err
+			}
+			err = change(ctx, l.kube, mg, func() {
+				mg.Spec.ForProvider.VaultID = nil
+				mg.Spec.ForProvider.VaultIDRef = &xpv2.NamespacedReference{Name: target.Name}
+			})
+			if err != nil {
+				return err
+			}
+			msg, err := l.syncedFalse(ctx, mg, "replace")
+			l.rep.note("forced replacement refused", "%s", msg)
+			if err != nil {
+				return err
+			}
+			if err := onePoll(ctx, l.t, obs); err != nil {
+				return err
+			}
+			o1, err := obs(ctx)
+			if err != nil {
+				return err
+			}
+			// The observer reads the credential in its old vault.
+			if o1.updates != o0.updates || o1.api != o0.api {
+				return fmt.Errorf("%d updates; the credential went from %q to %q; want no write", o1.updates-o0.updates,
+					o0.api, o1.api)
+			}
+			moved, err := l.ws.credentialsNamed(ctx, targetID, name)
+			if err != nil {
+				return err
+			}
+			if len(moved) > 0 {
+				return fmt.Errorf("credentials named %s in the other vault: %v, want none", name, moved)
+			}
+			return l.kept(ctx, kCredential, l.parentVaultID, id)
+		}},
+		{"delete", func(ctx context.Context) error {
+			err := l.deleteAndWait(ctx, mg)
+			if _, gerr := l.ws.get(ctx, kCredential, l.parentVaultID, id); gerr == nil {
+				l.rep.note("refused replacement, then delete", "the credential is kept in its vault")
+			} else if errors.Is(gerr, errGone) {
+				l.rep.note("refused replacement, then delete", "the credential is deleted")
+			}
+			return errors.Join(err, l.deleteAndWait(ctx, target))
+		}},
+	})
+}

@@ -1,0 +1,143 @@
+// Copyright 2026 The Agent Kourier Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// scripted is an observer whose observations change, by their index, as
+// change says.
+func scripted(change func(i int, o *observation)) observer {
+	var mu sync.Mutex
+	i := 0
+	return func(context.Context) (observation, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		o := observation{exists: true, ready: "True", synced: "True", externalName: "id", api: "v1", polls: -1}
+		change(i, &o)
+		i++
+		return o, nil
+	}
+}
+
+var fast = timing{poll: 20 * time.Millisecond, tick: 2 * time.Millisecond}
+
+// settled passes a quiet resource, calls one the provider keeps writing a
+// loop, and fails one that was Synced=False on the way or, with a provider
+// log, polled fewer than three times.
+func TestSettled(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(i int, o *observation)
+		loop   bool
+		want   string
+	}{
+		{name: "quiet", change: func(int, *observation) {}},
+		{name: "quiet with three polls in the log", change: func(i int, o *observation) { o.polls = i }},
+		{name: "an update", loop: true, want: "1 updates", change: func(i int, o *observation) {
+			if i > 3 {
+				o.updates = 1
+			}
+		}},
+		{name: "the API object moves", loop: true, want: `went from "v1" to "v2"`, change: func(i int, o *observation) {
+			if i > 3 {
+				o.api = "v2"
+			}
+		}},
+		{name: "Synced=False on the way", want: "Synced=False while settling: refused", change: func(i int, o *observation) {
+			if i == 3 {
+				o.synced, o.syncedMessage = "False", "refused"
+			}
+		}},
+		{name: "too few polls in the log", want: envProviderLog, change: func(_ int, o *observation) { o.polls = 1 }},
+		{name: "not ready to start", want: "before settling", change: func(_ int, o *observation) { o.ready = "False" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := settled(context.Background(), fast, scripted(tc.change))
+			var le *loopError
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("settled = %v, want nil", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("settled = %v, want an error with %q", err, tc.want)
+			case tc.want != "" && errors.As(err, &le) != tc.loop:
+				t.Fatalf("settled = %v (%T), loop %v, want loop %v", err, err, errors.As(err, &le), tc.loop)
+			}
+		})
+	}
+}
+
+// onePoll waits for one more poll in the log, or a poll and a half without one.
+func TestOnePoll(t *testing.T) {
+	if err := onePoll(context.Background(), fast, scripted(func(i int, o *observation) { o.polls = i / 3 })); err != nil {
+		t.Errorf("with a log: %v", err)
+	}
+	start := time.Now()
+	if err := onePoll(context.Background(), fast, scripted(func(int, *observation) {})); err != nil {
+		t.Errorf("without a log: %v", err)
+	}
+	if waited := time.Since(start); waited < fast.poll {
+		t.Errorf("without a log it waited %s, want at least a poll (%s)", waited, fast.poll)
+	}
+}
+
+// The provider log counts the reconciles of each resource by UID, across
+// reads, a line written in two parts, and a restart that truncates the file.
+func TestProviderLogCountsPolls(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "provider.log")
+	const a, b = "aaaa-1111", "bbbb-2222"
+	line := func(msg, uid string) string {
+		return "2026-12-05T00:00:00Z\tDEBUG\tprovider-claude-managed-agents\t" + msg +
+			"\t{\"controller\": \"managed/agent\", \"request\": {\"name\":\"x\",\"namespace\":\"y\"}, \"uid\": \"" + uid + "\"}\n"
+	}
+	write := func(s string, appendTo bool) {
+		t.Helper()
+		flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+		if appendTo {
+			flags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+		}
+		f, err := os.OpenFile(path, flags, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	l := newProviderLog(path)
+	polls := func(uid string) int {
+		t.Helper()
+		n, err := l.pollsOf(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	write(line("Reconciling", a)+line("External resource is up to date", a)+line("Cannot observe external resource", b), false)
+	if polls(a) != 1 || polls(b) != 1 {
+		t.Fatalf("polls = %d, %d; want 1, 1", polls(a), polls(b))
+	}
+	whole := line("Successfully requested update of external resource", a)
+	write(whole[:20], true)
+	if polls(a) != 1 {
+		t.Fatalf("a part of a line was counted")
+	}
+	write(whole[20:], true)
+	if polls(a) != 2 {
+		t.Fatalf("polls(a) = %d after the line's end, want 2", polls(a))
+	}
+	write(line("External resource is up to date", b), false)
+	if polls(b) != 2 {
+		t.Fatalf("polls(b) = %d after a restart into the file, want 2", polls(b))
+	}
+}

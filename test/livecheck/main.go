@@ -1,0 +1,174 @@
+// Copyright 2026 The Agent Kourier Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Command livecheck runs the provider's scenarios against the real Claude
+// Managed Agents API, through a cluster that already runs the provider and
+// its CRDs. For each kind it creates a resource and waits for it to settle,
+// changes one field (exactly one update), adopts the object with a second
+// resource (no write) and orphans it, and deletes the first (archived or
+// deleted); then it checks what the e2e's fake API only guessed: an agent's
+// MCP server URL from a Secret, an adoption refused for MCP servers declared
+// nowhere, a credential of each auth type, deletion protection, and a forced
+// replacement refused. It reports each check as pass, fail, loop or skip, and
+// what it observed of the API.
+//
+//	ANTHROPIC_API_KEY=... LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e go run .
+//
+// It refuses to start, before any call, unless both are set. It makes API
+// calls only and starts no session. On exit, even after a failure or an
+// interrupt, it deletes its namespace and archives or deletes every API object
+// whose name starts with the run's prefix. See README.md.
+//
+// With --fake it serves test/fakeapi itself and points the ProviderConfig at
+// it, so the flow runs with no API key; the provider must then run on the
+// host, where it can reach the fake.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
+)
+
+func main() {
+	fake := flag.Bool("fake", false, "run against test/fakeapi, served by the livecheck on 127.0.0.1, instead of the real API")
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, env{getenv: os.Getenv, out: os.Stdout, connect: connect}, *fake)
+	stop()
+	os.Exit(code)
+}
+
+// env is what a run takes from outside: the variables, where it prints, and
+// how it makes its clients.
+type env struct {
+	getenv  func(string) string
+	out     io.Writer
+	connect func(ctx context.Context, cfg *config) (*session, error)
+}
+
+// session is a run's clients.
+type session struct {
+	kube client.Client
+	ws   *workspace
+	// close stops what connect started (the fake API).
+	close func()
+}
+
+// run runs the livecheck and returns its exit code: 0 when every check passed,
+// 1 when one failed or looped or the run could not finish, 2 when it refused to
+// start.
+func run(ctx context.Context, e env, fake bool) int {
+	cfg, err := loadConfig(e.getenv, fake)
+	if err != nil {
+		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
+		return 2
+	}
+	s, err := e.connect(ctx, &cfg)
+	if err != nil {
+		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
+		return 1
+	}
+	defer s.close()
+	if err := preflight(ctx, s.kube); err != nil {
+		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
+		return 1
+	}
+	prefix, values, err := newRun()
+	if err != nil {
+		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
+		return 1
+	}
+	l := &livecheck{
+		cfg: cfg, kube: s.kube, ws: s.ws, rep: newReport(e.out), t: timing{poll: cfg.poll, tick: 2 * time.Second},
+		prefix: prefix, ns: prefix, values: values,
+	}
+	if cfg.providerLog != "" {
+		l.log = newProviderLog(cfg.providerLog)
+	}
+	target := "the real API"
+	if cfg.fake {
+		target = "the fake API at " + cfg.baseURL
+	}
+	_, _ = fmt.Fprintf(e.out, "livecheck run %s against %s, cluster context %s\n", prefix, target, cfg.clusterContext)
+	err = l.run(ctx)
+	l.rep.summary()
+	if err != nil {
+		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
+		return 1
+	}
+	if l.rep.failed() {
+		return 1
+	}
+	return 0
+}
+
+// connect makes the cluster's client and the API's, and for a fake run
+// starts the fake API first and points cfg at it.
+func connect(ctx context.Context, cfg *config) (*session, error) {
+	stop := func() {}
+	if cfg.fake {
+		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, fmt.Errorf("listen for the fake API: %w", err)
+		}
+		srv := &http.Server{Handler: fakeapi.New(), ReadHeaderTimeout: 10 * time.Second}
+		go func() { _ = srv.Serve(ln) }()
+		cfg.baseURL = "http://" + ln.Addr().String()
+		stop = func() { _ = srv.Close() }
+	}
+	kube, err := newKube(*cfg)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	return &session{kube: kube, ws: newWorkspace(cfg.apiKey, cfg.baseURL), close: stop}, nil
+}
+
+// newRun returns a run-unique prefix and the run's made-up values: tokens and
+// URLs that are not credentials for anything, and differ every run.
+func newRun() (string, map[string]string, error) {
+	random := func() (string, error) {
+		b := make([]byte, 8)
+		if _, err := rand.Read(b); err != nil {
+			return "", fmt.Errorf("make a random value: %w", err)
+		}
+		return hex.EncodeToString(b), nil
+	}
+	id, err := random()
+	if err != nil {
+		return "", nil, err
+	}
+	prefix := "livecheck-" + id[:8]
+	values := map[string]string{}
+	for key, format := range map[string]string{
+		keyToken:     "livecheck-token-%s",
+		keyMCPURL:    "https://mcp.example.com/" + prefix + "/credential-%s",
+		keyAgentURL:  "https://mcp.example.com/" + prefix + "/agent-%s",
+		keySeededURL: "https://mcp.example.com/" + prefix + "/seeded-%s",
+		keyAccess:    "livecheck-access-%s",
+		keyRefresh:   "livecheck-refresh-%s",
+		keyEndpoint:  "https://auth.example.com/" + prefix + "/token-%s",
+		keyValue:     "livecheck-value-%s",
+	} {
+		r, err := random()
+		if err != nil {
+			return "", nil, err
+		}
+		values[key] = fmt.Sprintf(format, r)
+	}
+	return prefix, values, nil
+}
