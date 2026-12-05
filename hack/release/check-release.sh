@@ -8,7 +8,8 @@
 #
 # What it does not catch: a draft release. That endpoint returns published releases only and answers 404 for a draft,
 # and listing drafts needs a token with contents: write, which the release workflow's gate job does not hold. A draft
-# on the tag therefore passes here; the publish job then creates a second, published release beside it.
+# on the tag therefore passes here. The publish job, which holds contents: write, lists every release, drafts
+# included, and refuses to publish while a draft has the tag.
 #
 # GH may be set to a fake command by the script tests.
 set -euo pipefail

@@ -42,7 +42,9 @@ included only with the reporter's consent.
 
 Every platform of a release's controller image must pass the vulnerability scan (`hack/security/scan-image.sh`)
 before anything is pushed. High and critical findings block publication, including findings without an available
-fix, and so does a scanner failure. Do not disable scanning or silently ignore a finding to cut a release.
+fix, and so does a scanner failure. Do not disable scanning or silently ignore a finding to cut a release. The
+scanned image is the released one: after the multi-platform push, the release requires each platform image's layers
+to equal those of the image it scanned, and stops before the package is pushed or anything is signed if they differ.
 
 A signature identifies the release workflow that signed an artifact. It does not certify that the artifact has no
 vulnerabilities. Verify signatures, install by digest, and assess scan results against your own deployment.

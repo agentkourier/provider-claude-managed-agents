@@ -24,9 +24,13 @@
 # the 5m poll default. It then scans it with Trivy (HIGH and CRITICAL fail, fixed or not) and builds that platform's
 # package with the image embedded as its runtime, which check-xpkg.sh holds to package/'s metadata and CRDs, and Trivy
 # writes the package's SPDX SBOM to OUT/sbom-<arch>.spdx.json. Only when every platform passed does it build the
-# multi-platform image, with SBOM and max-mode provenance, from the cache the checks filled, and push it and the
-# packages (one index over the platforms' packages, push-xpkg.sh). The digests go to OUT/image-digest,
-# OUT/package-digest (the index) and OUT/package-manifests (each platform's package).
+# multi-platform image, with SBOM and max-mode provenance, from the cache the checks filled, and push it (or write it to
+# the OCI archive). compare-image.sh then requires each platform image in it to have exactly the layers that platform's
+# check scanned and packaged, and fails the run before any package is pushed if one differs; an image already pushed by
+# then is left unsigned, which is not a release. Last it pushes the packages (one index over the platforms' packages,
+# push-xpkg.sh). The digests go to OUT/image-digest and OUT/image-manifests (each platform's image), OUT/package-digest
+# (the index) and OUT/package-manifests (each platform's package). Every build gets the commit's time as
+# SOURCE_DATE_EPOCH.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -79,16 +83,18 @@ if [ "${MODE}" = push ]; then
     die "refusing to push: the tag ${VERSION} does not exist at HEAD (${REVISION})"
 fi
 [ -z "${DIRTY}" ] || REVISION="${REVISION}-dirty"
-# The commit's own time, not the clock: the label is the same on every build of a commit.
+# The commit's own time, not the clock: the label is the same on every build of a commit, and BuildKit takes the same
+# time as SOURCE_DATE_EPOCH for the image's timestamps.
 CREATED=$(TZ=UTC git -C "${ROOT}" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)
+EPOCH=$(git -C "${ROOT}" show -s --format=%ct HEAD)
 IMAGE_NAME=${REGISTRY:-${NAME}-release}:${VERSION}
 PACKAGE_NAME=${PACKAGE:-${NAME}-release-package}:${VERSION}
 
 mkdir -p "${OUT}"
 OUT=$(cd "${OUT}" && pwd)
-rm -f "${OUT}"/*.xpkg "${OUT}"/*.oci.tar "${OUT}"/*.sarif "${OUT}"/sbom-*.spdx.json "${OUT}/metadata.json" \
-  "${OUT}/image-digest" "${OUT}/package-digest" "${OUT}/package-manifests" "${OUT}/package-index.json" \
-  "${OUT}/xpkg-push.log"
+rm -f "${OUT}"/*.xpkg "${OUT}"/*.oci.tar "${OUT}"/*.sarif "${OUT}"/sbom-*.spdx.json "${OUT}"/diff-ids-*.json \
+  "${OUT}/metadata.json" "${OUT}/image-digest" "${OUT}/image-manifests" "${OUT}/package-digest" \
+  "${OUT}/package-manifests" "${OUT}/package-index.json" "${OUT}/xpkg-push.log"
 
 # The crossplane CLI and crane, built once from the tools module.
 CROSSPLANE="${OUT}/bin/crossplane"
@@ -118,7 +124,10 @@ for l in "${LABELS[@]}"; do
   BUILDX+=(--label "${l}")
   [ ${#PLATFORM_LIST[@]} -lt 2 ] || ANNOTATIONS+=(--annotation "index:${l}")
 done
-BUILD=("${BUILDX[@]}" -f "${ROOT}/Dockerfile" --build-arg "VERSION=${VERSION}")
+BUILD=("${BUILDX[@]}" -f "${ROOT}/Dockerfile" --build-arg "VERSION=${VERSION}" --build-arg "SOURCE_DATE_EPOCH=${EPOCH}")
+# The image's SBOM generator, pinned by digest (BuildKit's default is a moving tag). Renovate updates it.
+# renovate: datasource=docker depName=docker/buildkit-syft-scanner
+SBOM_GENERATOR=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
 CHECKS=()
 cleanup() {
@@ -161,6 +170,8 @@ check_platform() {
     grep -q -- '--poll=5m' <<<"${help}" || die "${platform}: --help does not show the 5m poll default"
   fi
   echo "    ok: non-root, ${platform}, no ANTHROPIC_ variable${help:+, --help shows --poll=5m}"
+  # The layers scanned and packaged here, which compare-image.sh holds the released image to.
+  docker image inspect --format '{{json .RootFS.Layers}}' "${ref}" >"${OUT}/diff-ids-${arch}.json"
 
   echo "==> ${platform}: vulnerability scan"
   bash "${ROOT}/hack/security/scan-image.sh" "${ref}" "${platform}" "${OUT}/trivy-${arch}.sarif"
@@ -186,7 +197,7 @@ XPKGS=()
 for p in "${PLATFORM_LIST[@]}"; do check_platform "${p}"; done
 
 # "${ANNOTATIONS[@]+...}": an empty array is unset to bash 3.2.
-RELEASE_BUILD=("${BUILD[@]}" --platform "${PLATFORMS}" --provenance=mode=max --sbom=true
+RELEASE_BUILD=("${BUILD[@]}" --platform "${PLATFORMS}" --provenance=mode=max --sbom="generator=${SBOM_GENERATOR}"
   ${ANNOTATIONS[@]+"${ANNOTATIONS[@]}"} --metadata-file "${OUT}/metadata.json" -t "${IMAGE_NAME}")
 if [ "${MODE}" = push ]; then
   echo "==> pushing ${IMAGE_NAME} (${PLATFORMS})"
@@ -200,6 +211,15 @@ image_digest=$(jq -r '."containerimage.digest" // empty' "${OUT}/metadata.json")
 [[ "${image_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "the build did not report an image digest in ${OUT}/metadata.json"
 echo "${image_digest}" >"${OUT}/image-digest"
 
+# The multi-platform build is a second build, from the cache the checks filled. Each of its platform images must have
+# exactly the layers that platform's check built, scanned and packaged; a cache miss that rebuilt a layer fails here.
+echo "==> ${IMAGE_NAME}: each platform's layers are the scanned image's"
+if [ "${MODE}" = push ]; then
+  "${HERE}/compare-image.sh" "${REGISTRY}" "${image_digest}" "${OUT}" "${PLATFORM_LIST[@]}"
+else
+  "${HERE}/compare-image.sh" "${archive}" "${image_digest}" "${OUT}" "${PLATFORM_LIST[@]}"
+fi
+
 if [ "${MODE}" = push ]; then
   echo "==> pushing ${PACKAGE_NAME} (${PLATFORMS})"
   "${HERE}/push-xpkg.sh" "${PACKAGE_NAME}" "${OUT}" "${XPKGS[@]}"
@@ -209,6 +229,6 @@ if [ "${MODE}" = push ]; then
 else
   echo "dry run: would push ${IMAGE_NAME} (${image_digest}) and ${PACKAGE_NAME} from:"
   for x in "${XPKGS[@]}"; do echo "  ${x#"${ROOT}"/}"; done
-  echo "dry run: the release workflow would then sign both, attest each package's SBOM (OUT/sbom-*.spdx.json) and"
-  echo "the package's provenance, and verify them with cosign; nothing was pushed, signed or attested"
+  echo "dry run: the release workflow would then sign both, attest each package's SBOM (OUT/sbom-*.spdx.json) with"
+  echo "cosign and the package's provenance with GitHub, and verify them; nothing was pushed, signed or attested"
 fi
