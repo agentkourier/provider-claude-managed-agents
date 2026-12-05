@@ -154,10 +154,10 @@ func TestProviderResources(t *testing.T) {
 	}
 }
 
-// TestLateInitIgnores pins each resource's late-init ignores. Upstream's Read
-// records deletion_protection = true for an object whose prior state is null,
-// such as an adopted one; late-initialized into spec, that true would outrank
-// the injector's false and the object would refuse deletion.
+// TestLateInitIgnores pins each resource's late-init ignores. A spec that set
+// deletion_protection true and then drops the field must be unprotected; were
+// deletion_protection late-initialized, the true in state would be copied back
+// into spec and the field could never be cleared by removing it.
 func TestLateInitIgnores(t *testing.T) {
 	pc := GetProviderNamespaced()
 	for name, want := range map[string][]string{

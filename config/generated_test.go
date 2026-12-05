@@ -56,12 +56,12 @@ type lateInitializer interface {
 	LateInitialize(attrs []byte) (bool, error)
 }
 
-// TestLateInitLeavesDeletionProtectionUnset late-initializes each protected
-// kind from the state upstream's Read writes for an adopted object
-// (deletion_protection true, since its prior state is null). The spec must
-// keep deletion_protection unset, so the injector still sends false; the
-// object's name is late-initialized, showing late-init ran.
-func TestLateInitLeavesDeletionProtectionUnset(t *testing.T) {
+// TestLateInitDoesNotRestoreDeletionProtection late-initializes each
+// protected kind from a state that holds deletion_protection true, as it does
+// after a spec set it true and then dropped the field. The spec must keep
+// deletion_protection unset, so the injector sends false and protection is
+// cleared; the object's name is late-initialized, showing late-init ran.
+func TestLateInitDoesNotRestoreDeletionProtection(t *testing.T) {
 	for _, tc := range []struct {
 		kind   string
 		mr     lateInitializer

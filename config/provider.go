@@ -96,11 +96,12 @@ func configure(p *ujconfig.Provider) {
 	for _, name := range protectedResources {
 		p.AddResourceConfigurator(name, func(r *ujconfig.Resource) {
 			r.TerraformConfigurationInjector = injectDeletionProtectionDefault
-			// Upstream's Read records true for an object whose prior state
-			// is null, such as an adopted one. Late-initialized into spec,
-			// that true would outrank the injector and the object would
-			// refuse deletion. Left out of spec, the injector sends false,
-			// and upstream applies a change to deletion_protection alone to
+			// A spec that set deletion_protection true and later drops the
+			// field must end up unprotected. Late-initialized, the true in
+			// state would be copied back into spec, where the injector takes
+			// it for an explicit true: removing the field could never clear
+			// protection. Left out of spec, the injector sends false, and
+			// upstream applies a change to deletion_protection alone to
 			// state only, with no API call.
 			r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, deletionProtection)
 		})
