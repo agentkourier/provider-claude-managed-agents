@@ -106,7 +106,7 @@
     },
     {
       "customType": "regex",
-      "description": "The Crossplane chart hack/demo.sh installs. Only the version moves: the chart's sha256 pin on the line below it is updated by hand in the same pull request (the comment beside the pin says so)",
+      "description": "The Crossplane chart hack/demo.sh installs. Only the version moves: the chart's sha256 pin on the line below it, and CROSSPLANE_IMAGE (Crossplane's image by tag and digest, which the script refuses unless its tag is the chart's version), are updated by hand in the same pull request (the comments beside them say so). KIND_NODE_IMAGE has no manager: it moves by hand with the kind release",
       "managerFilePatterns": [
         "/^hack/demo\\.sh$/"
       ],

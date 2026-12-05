@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Run the provider in a kind cluster of its own, installed by Crossplane from the package this checkout builds, against
 # a real Claude Managed Agents workspace, and apply examples/demo/managed-agents.yaml (an Environment, a Vault, a
-# VaultCredential and an Agent). `--down` removes what it made: first the workspace's objects, through the provider,
-# then the cluster.
+# VaultCredential and an Agent). `--down` removes what it made: first the workspace's objects, through the provider
+# (the Agent is archived, the others deleted), then the cluster.
 #
 # Usage: hack/demo.sh [--down]   (make demo, make demo-down)
 #
-# Up needs ANTHROPIC_API_KEY, a workspace API key. The script reads it from the environment and hands it to kubectl on
-# stdin, so it never appears in its output or on a command line; it refuses a value with characters other than
-# letters, digits, - and _, which it would otherwise have to escape into JSON. Down needs no key: the provider still
-# holds it in the cluster.
+# Up needs ANTHROPIC_API_KEY, a workspace API key. The script reads it from the environment, stops exporting it (so
+# no command it runs inherits it) and hands it to kubectl on stdin, so it never appears in its output or on a command
+# line; it refuses a value with characters other than letters, digits, - and _, which it would otherwise have to escape
+# into JSON. Down needs no key: the provider still holds it in the cluster. The demo always targets the default API
+# address: the credentials it writes have no base_url, and it never reads ANTHROPIC_BASE_URL.
 #
 # Needs docker (running), kind, kubectl, helm (v3 or v4), curl and go; the crossplane CLI comes from tools/go.mod.
 # It makes, and touches, only:
-#   - the kind cluster provider-cma-demo, whose kubeconfig is .cache/demo/kubeconfig. Every kind, kubectl and helm call
-#     uses that file, never ~/.kube/config, and no other cluster is read or changed;
+#   - the kind cluster provider-cma-demo, on the pinned KIND_NODE_IMAGE, whose kubeconfig is .cache/demo/kubeconfig.
+#     Every kind, kubectl and helm call names that file and its context (kubectl --context, helm --kube-context), never
+#     ~/.kube/config, and helm's HELM_KUBE* variables are unset, so no other cluster is read or changed;
 #   - Crossplane, from the chart at CROSSPLANE_CHART_VERSION, downloaded to .cache/demo and checked against its pinned
-#     sha256 before helm installs it;
+#     sha256 before helm installs it, running the pinned CROSSPLANE_IMAGE;
 #   - a registry (the pinned REGISTRY_IMAGE) in the cluster, which Crossplane pulls the package from over plain HTTP at
 #     its Service's cluster IP, and which the script pushes to through 127.0.0.1:DEMO_REGISTRY_PORT (default 5077);
 #   - the image provider-claude-managed-agents:dev and _output/provider-claude-managed-agents-dev.xpkg (make xpkg),
@@ -30,10 +32,14 @@
 # in a real workspace with the key from a ProviderConfig's Secret. It starts no session, so it costs API calls only.
 set -euo pipefail
 
+# helm reads these before its flags' defaults; any of them could point it at another cluster.
+unset "${!HELM_KUBE@}"
+
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd -- "${SCRIPT_DIR}/.." && pwd)
 
 CLUSTER=provider-cma-demo
+CONTEXT=kind-${CLUSTER}
 STATE=${ROOT}/.cache/demo
 KUBECONFIG_FILE=${STATE}/kubeconfig
 REGISTRY_PORT=${DEMO_REGISTRY_PORT:-5077}
@@ -47,6 +53,12 @@ GROUP=managedagents.anthropic.m.agentkourier.dev
 # renovate: datasource=helm depName=crossplane registryUrl=https://charts.crossplane.io/stable
 CROSSPLANE_CHART_VERSION=2.5.0
 CROSSPLANE_CHART_SHA256=bba8762b21d33c766fb32f23a18c4af34fabeeb59e90a8e7f2a3f3c55ca1e882
+# Crossplane's own image, which the chart would otherwise name by tag only. It moves with CROSSPLANE_CHART_VERSION, by
+# hand: its tag must be v<chart version> (install_crossplane refuses any other), and the digest is the tag's index.
+CROSSPLANE_IMAGE=xpkg.crossplane.io/crossplane/crossplane:v2.5.0@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957
+# The node image kind v0.33.0 uses by default (kind builds node images for its own release): moved by hand, with the
+# kind release.
+KIND_NODE_IMAGE=docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 # renovate: datasource=docker depName=registry
 REGISTRY_IMAGE=docker.io/library/registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
 # How long each wait may take before the script gives up.
@@ -69,6 +81,15 @@ need() {
   done
 }
 
+# k and h are kubectl and helm, always on the demo's kubeconfig and context.
+k() {
+  command kubectl --kubeconfig "${KUBECONFIG_FILE}" --context "${CONTEXT}" "$@"
+}
+
+h() {
+  command helm --kubeconfig "${KUBECONFIG_FILE}" --kube-context "${CONTEXT}" "$@"
+}
+
 sha256_of() {
   if command -v sha256sum >/dev/null; then
     sha256sum "$1" | cut -d' ' -f1
@@ -83,7 +104,8 @@ cluster_exists() {
   grep -qx "${CLUSTER}" <<<"${clusters}"
 }
 
-# use_cluster writes the cluster's kubeconfig to KUBECONFIG_FILE and points every later kubectl and helm call at it.
+# use_cluster writes the cluster's kubeconfig to KUBECONFIG_FILE, which k and h name, and points KUBECONFIG at it for
+# anything else.
 use_cluster() {
   mkdir -p "${STATE}"
   (umask 077 && kind get kubeconfig --name "${CLUSTER}" >"${KUBECONFIG_FILE}")
@@ -97,7 +119,8 @@ create_cluster() {
     say "creating kind cluster ${CLUSTER}"
     mkdir -p "${STATE}"
     # The node port of the registry's Service is published on the host's loopback only.
-    kind create cluster --name "${CLUSTER}" --kubeconfig "${KUBECONFIG_FILE}" --wait 120s --config - <<EOF
+    kind create cluster --name "${CLUSTER}" --image "${KIND_NODE_IMAGE}" --kubeconfig "${KUBECONFIG_FILE}" --wait 120s \
+      --config - <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
@@ -114,6 +137,9 @@ EOF
 
 install_crossplane() {
   local chart=${STATE}/crossplane-${CROSSPLANE_CHART_VERSION}.tgz got
+  local image_repository=${CROSSPLANE_IMAGE%%:*} image_tag=${CROSSPLANE_IMAGE#*:}
+  [[ "${image_tag}" == "v${CROSSPLANE_CHART_VERSION}@sha256:"* ]] ||
+    die "CROSSPLANE_IMAGE is ${image_tag}, not v${CROSSPLANE_CHART_VERSION}@sha256:...; move it with the chart"
   if [ ! -f "${chart}" ] || [ "$(sha256_of "${chart}")" != "${CROSSPLANE_CHART_SHA256}" ]; then
     say "downloading the Crossplane chart ${CROSSPLANE_CHART_VERSION}"
     curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
@@ -126,12 +152,13 @@ install_crossplane() {
     mv "${chart}.download" "${chart}"
   fi
   say "installing Crossplane ${CROSSPLANE_CHART_VERSION}"
-  helm upgrade --install crossplane "${chart}" --namespace crossplane-system --create-namespace --wait --timeout "${WAIT}"
+  h upgrade --install crossplane "${chart}" --namespace crossplane-system --create-namespace \
+    --wait --timeout "${WAIT}" --set-string "image.repository=${image_repository}" --set-string "image.tag=${image_tag}"
 }
 
 start_registry() {
   say "starting the package registry"
-  kubectl apply -f - <<EOF
+  k apply -f - <<EOF
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -172,7 +199,7 @@ spec:
       targetPort: 5000
       nodePort: ${REGISTRY_NODE_PORT}
 EOF
-  kubectl -n demo-registry rollout status deployment/registry --timeout "${WAIT}"
+  k -n demo-registry rollout status deployment/registry --timeout "${WAIT}"
 }
 
 install_provider() {
@@ -191,10 +218,10 @@ install_provider() {
 
   # Crossplane pulls the package by the Service's cluster IP: an RFC 1918 address, which its registry client reaches
   # over plain HTTP.
-  registry_ip=$(kubectl -n demo-registry get service registry -o jsonpath='{.spec.clusterIP}')
+  registry_ip=$(k -n demo-registry get service registry -o jsonpath='{.spec.clusterIP}')
   [ -n "${registry_ip}" ] || die "the registry Service has no cluster IP"
   say "installing the provider from ${registry_ip}:5000/${PROVIDER}:${tag}"
-  kubectl apply -f - <<EOF
+  k apply -f - <<EOF
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig
 metadata:
@@ -221,30 +248,30 @@ spec:
     kind: DeploymentRuntimeConfig
     name: ${PROVIDER}-demo
 EOF
-  kubectl wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Installed --timeout "${WAIT}"
-  kubectl wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Healthy --timeout "${WAIT}"
+  k wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Installed --timeout "${WAIT}"
+  k wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Healthy --timeout "${WAIT}"
 }
 
 apply_examples() {
   say "creating namespace ${NAMESPACE} and the ProviderConfig's Secret"
-  kubectl create namespace "${NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
+  k create namespace "${NAMESPACE}" --dry-run=client -o yaml | k apply -f -
   # printf is a shell builtin: the key is in no process's arguments. Server-side apply keeps no copy of the data in a
   # last-applied annotation.
-  printf '{"api_key":"%s"}' "${ANTHROPIC_API_KEY}" |
-    kubectl -n "${NAMESPACE}" create secret generic anthropic-creds --from-file=credentials=/dev/stdin \
+  printf '{"api_key":"%s"}' "${API_KEY}" |
+    k -n "${NAMESPACE}" create secret generic anthropic-creds --from-file=credentials=/dev/stdin \
       --dry-run=client -o yaml |
-    kubectl apply --server-side --field-manager=provider-demo -f - >/dev/null
+    k apply --server-side --field-manager=provider-demo -f - >/dev/null
   say "applying ${EXAMPLES#"${ROOT}"/}"
-  kubectl apply -f "${EXAMPLES}"
+  k apply -f "${EXAMPLES}"
   local kind
   for kind in environments vaults vaultcredentials agents; do
-    if ! kubectl -n "${NAMESPACE}" wait "${kind}.${GROUP}" --all --for condition=Ready --timeout "${WAIT}"; then
-      kubectl -n "${NAMESPACE}" get "${kind}.${GROUP}" -o yaml >&2 || true
-      die "${kind} did not become Ready (conditions above); make demo-down removes what was made"
+    if ! k -n "${NAMESPACE}" wait "${kind}.${GROUP}" --all --for condition=Ready --timeout "${WAIT}"; then
+      k -n "${NAMESPACE}" get "${kind}.${GROUP}" -o yaml >&2 || true
+      die "${kind} did not become Ready (conditions above)"
     fi
   done
   say "the objects, by their IDs in the workspace (EXTERNAL-NAME):"
-  kubectl -n "${NAMESPACE}" get "environments.${GROUP},vaults.${GROUP},vaultcredentials.${GROUP},agents.${GROUP}"
+  k -n "${NAMESPACE}" get "environments.${GROUP},vaults.${GROUP},vaultcredentials.${GROUP},agents.${GROUP}"
 }
 
 # delete_managed deletes every managed resource of the given kinds in the demo namespace and waits until the provider
@@ -259,14 +286,14 @@ delete_managed() {
     IFS=,
     echo "${kinds[*]}"
   )
-  kubectl -n "${NAMESPACE}" delete "${list}" --all --wait=false
+  k -n "${NAMESPACE}" delete "${list}" --all --wait=false
   # Polled rather than kubectl wait --all, which fails once nothing matches.
   local deadline=$((SECONDS + DELETE_WAIT_SECONDS)) left
   while :; do
-    left=$(kubectl -n "${NAMESPACE}" get "${list}" -o name)
+    left=$(k -n "${NAMESPACE}" get "${list}" -o name)
     [ -n "${left}" ] || return 0
     if [ "${SECONDS}" -ge "${deadline}" ]; then
-      kubectl -n "${NAMESPACE}" get "${list}" >&2 || true
+      k -n "${NAMESPACE}" get "${list}" >&2 || true
       die "some resources are still there after ${DELETE_WAIT_SECONDS}s, so their objects may still be in the workspace (Synced=False says why); the cluster is kept: fix it and run make demo-down again, or remove the objects in the Console and then run kind delete cluster --name ${CLUSTER}"
     fi
     sleep 5
@@ -279,7 +306,7 @@ down() {
     return
   fi
   use_cluster
-  if kubectl get namespace "${NAMESPACE}" >/dev/null 2>&1; then
+  if k get namespace "${NAMESPACE}" >/dev/null 2>&1; then
     say "deleting the workspace's objects through the provider"
     # Credentials and agents first, then the vaults and environments they may refer to.
     delete_managed agents vaultcredentials skills memorystores
@@ -297,10 +324,23 @@ down() {
   done
 }
 
+# on_up_exit, run when up exits, says how to remove what a failed run made.
+on_up_exit() {
+  local status=$?
+  if [ "${status}" -ne 0 ]; then
+    printf 'error: make demo failed (exit %s); make demo-down removes whatever it made, %s\n' "${status}" \
+      "the workspace's objects first" >&2
+  fi
+}
+
 up() {
   [ -n "${ANTHROPIC_API_KEY:-}" ] || die "set ANTHROPIC_API_KEY to the workspace's API key"
   [[ "${ANTHROPIC_API_KEY}" =~ ^[A-Za-z0-9_-]+$ ]] ||
     die "ANTHROPIC_API_KEY holds characters other than letters, digits, - and _; refusing to write it into JSON"
+  # A shell variable, not exported: make, docker, go, kind and kubectl do not inherit it.
+  API_KEY=${ANTHROPIC_API_KEY}
+  export -n ANTHROPIC_API_KEY
+  trap on_up_exit EXIT
   need curl go
   create_cluster
   install_crossplane
