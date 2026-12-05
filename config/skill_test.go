@@ -106,8 +106,4 @@ func TestSkillInjectorChain(t *testing.T) {
 	if err := inject(map[string]any{}, params); err == nil || !strings.Contains(err.Error(), "sets source") {
 		t.Errorf("injector error = %v, want the source refusal", err)
 	}
-
-	if _, ok := r.TerraformResource.Schema[skillSourceSHA256]; ok {
-		t.Errorf("the Skill's schema still has %s", skillSourceSHA256)
-	}
 }

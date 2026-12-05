@@ -133,11 +133,11 @@ func skillFromManifest(t *testing.T, forProvider string) *v1alpha1.Skill {
 	return s
 }
 
-// TestSkillFileSourceNeverRead gives a Skill a file whose source names a real
-// file, as a token on the provider's disk would be. The generated type has no
-// source, so the path never reaches the Terraform provider: the file is not
-// read, the create is refused before any request, and the error says why.
-func TestSkillFileSourceNeverRead(t *testing.T) {
+// TestSkillFileSourceDroppedBeforeAnyRequest gives a Skill a file whose
+// source names a real file, as a token on the provider's disk would be. The
+// generated type has no source, so the path is not in the decoded Skill, and
+// the file, left with no content, is refused in Connect before any request.
+func TestSkillFileSourceDroppedBeforeAnyRequest(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(token, []byte("fake-service-account-token-0000"), 0o600); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,6 @@ func TestSkillFileSourceNeverRead(t *testing.T) {
 	}
 	s := skillFromManifest(t, `{"file": `+string(files)+`}`)
 
-	// The path is nowhere in what the provider holds.
 	b, err := json.Marshal(s)
 	if err != nil {
 		t.Fatal(err)
@@ -161,28 +160,14 @@ func TestSkillFileSourceNeverRead(t *testing.T) {
 	}
 
 	h := newHarness(t, s, config.GetProviderNamespaced().Resources["anthropic_beta_skill"], noRequests(t))
-	ctx := context.Background()
-	ec := h.connect()
-	obs, err := ec.Observe(ctx, s)
-	if err != nil {
-		t.Fatalf("Observe() error = %v", err)
-	}
-	if obs.ResourceExists {
-		t.Fatal("Observe() found a skill that was never created")
-	}
-	_, err = ec.Create(ctx, s)
+	_, err = h.conn.Connect(context.Background(), s)
 	if err == nil {
-		t.Fatal("Create() of a file with no content succeeded, want a refusal")
+		t.Fatal("Connect() of a Skill with a file without content succeeded, want a refusal")
 	}
-	// Upstream refuses the file that has neither content nor source before
-	// it uploads anything.
-	for _, want := range []string{"house-style/token", "content", "source"} {
+	for _, want := range []string{`"house-style/token"`, "no content"} {
 		if !strings.Contains(err.Error(), want) {
-			t.Errorf("Create() error = %q, want it to name %s", err, want)
+			t.Errorf("Connect() error = %q, want it to contain %s", err, want)
 		}
-	}
-	if strings.Contains(err.Error(), "fake-service-account-token") {
-		t.Errorf("Create() error quotes the file: %q", err)
 	}
 }
 

@@ -13,39 +13,11 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	ujresource "github.com/crossplane/upjet/v2/pkg/resource"
-	"github.com/crossplane/upjet/v2/pkg/terraform"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-// WithSecretRefCheck returns a terraform.SetupFn that runs setup and then
-// refuses a managed resource that is not being deleted when a Secret one of
-// its ...SecretRef fields names does not exist, or lacks the key it names.
-//
-// Upjet reads a missing Secret, or a missing key, as an empty string and sends
-// that to the API, so that a resource whose Secret went first can still be
-// deleted. Upjet calls the setup function from Connect, before it reads any
-// Secret value and before Observe, Create, Update or Delete, so an error here
-// fails the reconcile with Synced=False and no API call; that stops Observe as
-// well as Create and Update until the Secret is back. A resource being deleted
-// is not checked, so a deleted Secret never blocks removing it.
-//
-// Only a missing Secret or key is refused: a key that is present but empty is
-// sent as the empty string it holds.
-func WithSecretRefCheck(setup terraform.SetupFn) terraform.SetupFn {
-	return func(ctx context.Context, c client.Client, mg resource.Managed) (terraform.Setup, error) {
-		ts, err := setup(ctx, c, mg)
-		if err != nil {
-			return terraform.Setup{}, err
-		}
-		if err := checkSecretRefs(ctx, c, mg); err != nil {
-			return terraform.Setup{}, err
-		}
-		return ts, nil
-	}
-}
 
 // secretRef is a Secret, and optionally one of its keys, that a field of a
 // managed resource names.
@@ -53,20 +25,17 @@ type secretRef struct {
 	field string // the field path, such as spec.forProvider.auth.staticBearer.tokenWoSecretRef
 	name  string
 	key   string // empty when the reference takes the whole Secret
-	whole bool
 }
 
 // checkSecretRefs returns an error naming every reference whose Secret or key
-// is missing. Its messages name fields, Secrets and keys, never values.
+// is missing. Its messages name fields, Secrets and keys, never values. The
+// caller skips a resource being deleted.
 func checkSecretRefs(ctx context.Context, c client.Reader, mg resource.Managed) error {
-	if meta.WasDeleted(mg) {
-		return nil
-	}
 	tr, ok := mg.(ujresource.Terraformed)
 	if !ok {
 		return nil
 	}
-	refs, err := secretRefs(tr)
+	refs, err := secretRefs(tr, created(tr))
 	if err != nil {
 		return fmt.Errorf("cannot list the Secrets %s/%s references: %w", mg.GetNamespace(), mg.GetName(), err)
 	}
@@ -88,7 +57,7 @@ func checkSecretRefs(ctx context.Context, c client.Reader, mg resource.Managed) 
 		switch {
 		case s == nil:
 			missing = append(missing, fmt.Sprintf("%s names Secret %q, which does not exist", r.field, r.name))
-		case !r.whole:
+		case r.key != "":
 			if _, ok := s.Data[r.key]; !ok {
 				missing = append(missing, fmt.Sprintf("%s names key %q of Secret %q, which has no such key", r.field, r.key, r.name))
 			}
@@ -101,12 +70,27 @@ func checkSecretRefs(ctx context.Context, c client.Reader, mg resource.Managed) 
 	return nil
 }
 
+// created reports whether the resource's object has been created or adopted:
+// it has an external name (with IdentifierFromProvider, the API's ID, set
+// after the create, or the ID a user gave to adopt an object), or the managed
+// reconciler has recorded a successful create
+// (crossplane.io/external-create-succeeded).
+func created(mg resource.Managed) bool {
+	return meta.GetExternalName(mg) != "" || !meta.GetExternalCreateSucceeded(mg).IsZero()
+}
+
 // secretRefs lists the Secret references tr's spec declares, found the way
 // Upjet's resource.GetSensitiveParameters finds them: through the generated
 // connection details mapping (one entry for each argument upstream marks
 // sensitive), in spec.initProvider and spec.forProvider, with wildcards
 // expanded. A reference the spec leaves out is not listed.
-func secretRefs(tr ujresource.Terraformed) ([]secretRef, error) {
+//
+// A reference in spec.initProvider is listed only while the object is not
+// created, and only when spec.forProvider has no reference for the same
+// attribute: Upjet reads the forProvider one in its place, and once the
+// object exists it takes the attributes only initProvider sets from state
+// (preserveInitProviderExclusiveParams), so their Secrets are never sent.
+func secretRefs(tr ujresource.Terraformed, created bool) ([]secretRef, error) {
 	mapping := tr.GetConnectionDetailsMapping()
 	if len(mapping) == 0 {
 		return nil, nil
@@ -123,24 +107,35 @@ func secretRefs(tr ujresource.Terraformed) ([]secretRef, error) {
 	// every reconcile.
 	slices.Sort(jsonPaths)
 
+	const initPrefix, forPrefix = "spec.initProvider.", "spec.forProvider."
 	var refs []secretRef
 	for _, jp := range jsonPaths {
 		var paths []string
 		switch {
-		case strings.HasPrefix(jp, "spec.forProvider.") || strings.HasPrefix(jp, "spec.initProvider."):
+		case strings.HasPrefix(jp, forPrefix) || strings.HasPrefix(jp, initPrefix):
 			_, rest, _ := strings.Cut(strings.TrimPrefix(jp, "spec."), ".")
-			paths = []string{"spec.initProvider." + rest, "spec.forProvider." + rest}
+			paths = []string{initPrefix + rest, forPrefix + rest}
 		case strings.HasPrefix(jp, "status.atProvider."):
 			paths = []string{jp}
 		default:
-			paths = []string{"spec.initProvider." + jp, "spec.forProvider." + jp}
+			paths = []string{initPrefix + jp, forPrefix + jp}
 		}
 		for _, p := range paths {
+			isInit := strings.HasPrefix(p, initPrefix)
+			if isInit && created {
+				continue
+			}
 			expanded, err := paved.ExpandWildcards(p)
 			if err != nil {
 				return nil, fmt.Errorf("cannot expand %s: %w", p, err)
 			}
 			for _, e := range expanded {
+				if isInit {
+					v, err := paved.GetValue(forPrefix + strings.TrimPrefix(e, initPrefix))
+					if err == nil && v != nil {
+						continue
+					}
+				}
 				v, err := paved.GetValue(e)
 				if err != nil {
 					return nil, fmt.Errorf("cannot read %s: %w", e, err)
@@ -159,12 +154,8 @@ func selectorRefs(field string, v any) []secretRef {
 	switch t := v.(type) {
 	case map[string]any:
 		name, _ := t["name"].(string)
-		key, hasKey := t["key"]
-		if !hasKey {
-			return []secretRef{{field: field, name: name, whole: true}}
-		}
-		k, _ := key.(string)
-		return []secretRef{{field: field, name: name, key: k}}
+		key, _ := t["key"].(string)
+		return []secretRef{{field: field, name: name, key: key}}
 	case []any:
 		var out []secretRef
 		for i, e := range t {

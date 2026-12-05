@@ -45,10 +45,9 @@ type credentials struct {
 
 // TerraformSetupBuilder returns the terraform.SetupFn that configures the
 // in-process Terraform provider from the managed resource's provider config,
-// and refuses a resource that names a missing Secret or key
-// (WithSecretRefCheck).
+// and runs WithPreflightChecks.
 func TerraformSetupBuilder() terraform.SetupFn {
-	return WithSecretRefCheck(func(ctx context.Context, c client.Client, mg resource.Managed) (terraform.Setup, error) {
+	return WithPreflightChecks(func(ctx context.Context, c client.Client, mg resource.Managed) (terraform.Setup, error) {
 		pcSpec, err := resolveProviderConfig(ctx, c, mg)
 		if err != nil {
 			return terraform.Setup{}, fmt.Errorf("cannot resolve provider config: %w", err)

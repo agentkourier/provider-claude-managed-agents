@@ -9,8 +9,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	ujresource "github.com/crossplane/upjet/v2/pkg/resource"
@@ -100,7 +102,7 @@ func TestSecretRefCheckCoversEverySensitiveArgument(t *testing.T) {
 	for kind, newKind := range kinds() {
 		t.Run(kind, func(t *testing.T) {
 			mg, fields := withEveryRef(t, newKind)
-			refs, err := secretRefs(mg)
+			refs, err := secretRefs(mg, false)
 			if err != nil {
 				t.Fatalf("secretRefs() error = %v", err)
 			}
@@ -132,15 +134,15 @@ func TestSecretRefCheckCoversEverySensitiveArgument(t *testing.T) {
 						now := metav1.Now()
 						mg.SetDeletionTimestamp(&now)
 					}
-					err := checkSecretRefs(context.Background(), secretsClient(t, tc.secrets...), mg)
+					_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t, tc.secrets...), mg)
 					if tc.want == "" || len(fields) == 0 {
 						if err != nil {
-							t.Fatalf("checkSecretRefs() error = %v, want none", err)
+							t.Fatalf("setup error = %v, want none", err)
 						}
 						return
 					}
 					if err == nil {
-						t.Fatal("checkSecretRefs() = nil, want a refusal")
+						t.Fatal("setup succeeded, want a refusal")
 					}
 					for _, f := range fields {
 						if !strings.Contains(err.Error(), f+" "+tc.want) {
@@ -161,34 +163,130 @@ func TestSecretRefCheckCoversEverySensitiveArgument(t *testing.T) {
 	}
 }
 
-// TestSecretRefCheckReadsInitProvider: a reference in spec.initProvider is
-// read into the create's parameters too, so it is checked too.
-func TestSecretRefCheckReadsInitProvider(t *testing.T) {
-	c := &v1alpha1.VaultCredential{}
-	c.SetName("res")
-	c.SetNamespace("team-a")
-	c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{StaticBearer: &v1alpha1.StaticBearerInitParameters{
-		TokenWoSecretRef: &xpv2.LocalSecretKeySelector{LocalSecretReference: xpv2.LocalSecretReference{Name: "creds"}, Key: "token"},
-	}}
-	err := checkSecretRefs(context.Background(), secretsClient(t), c)
-	if err == nil || !strings.Contains(err.Error(), "spec.initProvider.auth.staticBearer.tokenWoSecretRef") {
-		t.Fatalf("checkSecretRefs() error = %v, want it to name spec.initProvider.auth.staticBearer.tokenWoSecretRef", err)
+// okSetup is a setup function that succeeds.
+func okSetup(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
+	return terraform.Setup{Configuration: terraform.ProviderConfiguration{"api_key": fakeKey}}, nil
+}
+
+func selector(name, key string) *xpv2.LocalSecretKeySelector {
+	return &xpv2.LocalSecretKeySelector{LocalSecretReference: xpv2.LocalSecretReference{Name: name}, Key: key}
+}
+
+// TestSecretRefCheckInitProvider: a reference in spec.initProvider is read
+// into the create's parameters, so it is checked until the object is created,
+// unless spec.forProvider has its own reference for the attribute, which
+// Upjet reads instead. Once the object exists Upjet takes the attributes only
+// initProvider sets from state, so their Secrets may go.
+func TestSecretRefCheckInitProvider(t *testing.T) {
+	const initRef = "spec.initProvider.auth.staticBearer.tokenWoSecretRef"
+	const forRef = "spec.forProvider.auth.staticBearer.tokenWoSecretRef"
+	for _, tc := range []struct {
+		name string
+		// forName is the Secret forProvider's reference names; empty sets none.
+		forName string
+		mark    func(*v1alpha1.VaultCredential)
+		secrets []client.Object
+		// want is the field the refusal names; empty wants no error.
+		want string
+	}{
+		{name: "not created", want: initRef},
+		{name: "created", mark: func(c *v1alpha1.VaultCredential) { meta.SetExternalName(c, "vcrd_1") }},
+		{name: "create succeeded, name not yet recorded", mark: func(c *v1alpha1.VaultCredential) { meta.SetExternalCreateSucceeded(c, time.Now()) }},
+		{name: "forProvider's Secret present", forName: "live",
+			secrets: []client.Object{secret("team-a", "live", map[string]string{"token": fakeSecretValue})}},
+		{name: "forProvider's Secret missing", forName: "live", want: forRef},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &v1alpha1.VaultCredential{}
+			c.SetName("res")
+			c.SetNamespace("team-a")
+			c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{StaticBearer: &v1alpha1.StaticBearerInitParameters{
+				TokenWoSecretRef: selector("first-token", "token"),
+			}}
+			if tc.forName != "" {
+				c.Spec.ForProvider.Auth = &v1alpha1.AuthParameters{StaticBearer: &v1alpha1.StaticBearerParameters{
+					TokenWoSecretRef: selector(tc.forName, "token"),
+				}}
+			}
+			if tc.mark != nil {
+				tc.mark(c)
+			}
+			_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t, tc.secrets...), c)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("setup error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("setup error = %v, want a refusal naming %s", err, tc.want)
+			}
+			if tc.want == forRef && strings.Contains(err.Error(), initRef) {
+				t.Errorf("error names the initProvider reference, which forProvider's replaces: %v", err)
+			}
+		})
 	}
 }
 
-// TestWithSecretRefCheck: the check runs after the wrapped setup succeeds,
+// TestCheckSkillFiles: a Skill file with no content is refused, naming its
+// path and content, unless the Skill is being deleted; empty content is
+// content.
+func TestCheckSkillFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		files   []v1alpha1.FileParameters
+		deleted bool
+		refused bool
+	}{
+		{name: "content", files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("---\nname: s\n---\n")}}},
+		{name: "empty content", files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("")}}},
+		{name: "no content", refused: true, files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("x")}, {Path: new("s/token")}}},
+		{name: "no content, being deleted", deleted: true, files: []v1alpha1.FileParameters{{Path: new("s/token")}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &v1alpha1.Skill{}
+			s.SetName("res")
+			s.SetNamespace("team-a")
+			s.Spec.ForProvider.File = tc.files
+			if tc.deleted {
+				now := metav1.Now()
+				s.SetDeletionTimestamp(&now)
+			}
+			_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t), s)
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("setup error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("setup succeeded, want a refusal")
+			}
+			for _, want := range []string{`"s/token"`, "no content"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %s", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), "source") {
+				t.Errorf("error names source, which the Skill does not have: %q", err)
+			}
+		})
+	}
+}
+
+// TestWithPreflightChecks: the checks run after the wrapped setup succeeds,
 // and a setup error is returned as it is.
-func TestWithSecretRefCheck(t *testing.T) {
+func TestWithPreflightChecks(t *testing.T) {
 	mg, _ := withEveryRef(t, kinds()["VaultCredential"])
 	kube := secretsClient(t)
 	setupErr := errors.New("no provider config")
 
 	var called bool
-	ok := func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
+	ok := func(ctx context.Context, c client.Client, mg xpresource.Managed) (terraform.Setup, error) {
 		called = true
-		return terraform.Setup{Configuration: terraform.ProviderConfiguration{"api_key": fakeKey}}, nil
+		return okSetup(ctx, c, mg)
 	}
-	if _, err := WithSecretRefCheck(ok)(context.Background(), kube, mg); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := WithPreflightChecks(ok)(context.Background(), kube, mg); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("setup with a missing Secret: error = %v, want the refusal", err)
 	}
 	if !called {
@@ -198,12 +296,12 @@ func TestWithSecretRefCheck(t *testing.T) {
 	failing := func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
 		return terraform.Setup{}, setupErr
 	}
-	if _, err := WithSecretRefCheck(failing)(context.Background(), kube, mg); !errors.Is(err, setupErr) {
+	if _, err := WithPreflightChecks(failing)(context.Background(), kube, mg); !errors.Is(err, setupErr) {
 		t.Errorf("setup error = %v, want %v", err, setupErr)
 	}
 
 	kube = secretsClient(t, secret("team-a", "creds", map[string]string{"token": fakeSecretValue}))
-	ts, err := WithSecretRefCheck(ok)(context.Background(), kube, mg)
+	ts, err := WithPreflightChecks(ok)(context.Background(), kube, mg)
 	if err != nil {
 		t.Fatalf("setup with every Secret present: error = %v", err)
 	}

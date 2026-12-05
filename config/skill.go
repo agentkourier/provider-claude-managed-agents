@@ -30,6 +30,13 @@ const (
 // by the API server's field validation or pruned. source_sha256, upstream's
 // record of the hashes of such files, goes with it. The injector refuses a
 // `source` in the parameters as well, should the field ever come back.
+//
+// The CRD cannot require a file's content: Upjet marks every nested
+// forProvider field optional, since initProvider may supply it
+// (pkg/types/builder.go, addParameterField). A file left without content is
+// refused before any request by the provider's pre-flight check
+// (internal/clients, WithPreflightChecks), which unlike an injector is
+// skipped on delete.
 func configureSkill(r *ujconfig.Resource) {
 	if file, ok := r.TerraformResource.Schema[skillFile]; ok {
 		if elem, ok := file.Elem.(*schema.Resource); ok {

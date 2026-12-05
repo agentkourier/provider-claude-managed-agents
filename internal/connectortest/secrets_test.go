@@ -44,6 +44,7 @@ type fakeCredentials struct {
 	creds   map[string]map[string]any
 	tokens  map[string]string
 	deleted []string
+	writes  int
 }
 
 func newFakeCredentials(t *testing.T) *fakeCredentials {
@@ -54,6 +55,13 @@ func (f *fakeCredentials) token(id string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.tokens[id]
+}
+
+// writeCount is the number of requests other than GETs so far.
+func (f *fakeCredentials) writeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.writes
 }
 
 func (f *fakeCredentials) deletedIDs() []string {
@@ -68,6 +76,9 @@ func (f *fakeCredentials) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var in map[string]any
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&in)
+	}
+	if r.Method != http.MethodGet {
+		f.writes++
 	}
 	w.Header().Set("Content-Type", "application/json")
 	reply := func(obj any) { _ = json.NewEncoder(w).Encode(obj) }
@@ -280,4 +291,33 @@ func removeSecretAndMarkDeleted(t *testing.T, h *harness, s *corev1.Secret) {
 	}
 	now := metav1.Now()
 	h.mg.SetDeletionTimestamp(&now)
+}
+
+// TestInitProviderSecretGoneAfterCreate creates a credential whose token is
+// set only in spec.initProvider, then deletes that Secret: once the object
+// exists Upjet takes initProvider-only attributes from state, so the resource
+// still connects and settles with no write.
+func TestInitProviderSecretGoneAfterCreate(t *testing.T) {
+	api := newFakeCredentials(t)
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	c := newCredential("bearer")
+	c.Spec.ForProvider.Auth.StaticBearer.TokenWoSecretRef = nil
+	c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{StaticBearer: &v1alpha1.StaticBearerInitParameters{
+		TokenWoSecretRef: ref("first-token", "token"),
+	}}
+	first := secretObj("first-token", map[string]string{"token": fakeToken})
+	h := newHarness(t, c, config.GetProviderNamespaced().Resources["anthropic_beta_vault_credential"], srv.URL,
+		first, secretObj("bearer", map[string]string{"url": fakeMCPURL}))
+
+	if got := h.poll(); got != "create" {
+		t.Fatalf("first poll: %s, want create", got)
+	}
+	if got := api.token(meta.GetExternalName(c)); got != fakeToken {
+		t.Fatalf("the API got token %q, want the initProvider Secret's", got)
+	}
+	if err := h.kube.Delete(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	h.settle(api)
 }
