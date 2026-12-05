@@ -23,22 +23,36 @@
 //   - Late-init cannot copy a sensitive attribute: the API's value never
 //     reaches status.atProvider, and the spec reads it from a Secret
 //     reference (an Agent MCP server's url, from urlSecretRef). An object it
-//     creates that should hold one is copied without it, and the next update
-//     sends the object without the value, which removes it.
+//     creates that should hold one is copied without the reference, and the
+//     next update sends the object without the value, which removes it.
 //
 // Connecter handles all four for an object whose management policies let it
-// be late-initialized. When Observe changed spec.forProvider, it looks at each
-// object late-init created that should hold a Secret reference (the
-// resource's connection details mapping lists them). When spec.initProvider
-// holds the reference at the same path, it copies it. When it does not, it
-// refuses, with an error naming the object and its Secret reference, and puts
-// the spec back as it was: crossplane-runtime reports the error as
-// Synced=False and persists and writes nothing. Else it copies every empty
-// object the observation holds under an object late-init created, except at a
-// path the resource's late-init ignores, and reports the observation as
-// late-initialized and up to date: crossplane-runtime persists the spec and
-// does not update, and the write reconciles again at once, planning from the
-// persisted spec.
+// be late-initialized and that is not being deleted. When Observe changed
+// spec.forProvider, it first copies every empty object the observation holds
+// under an object late-init created, except at a path the resource's late-init
+// ignores. Then it looks, in that final spec, at each object late-init or the
+// copy created that should hold a Secret reference (the resource's connection
+// details mapping lists them) and holds none. If there is one, it refuses:
+// Observe returns an error naming the object, the reference to declare in
+// spec.forProvider, and the other ways out (management policies without
+// LateInitialize, or deleting the resource), and puts the spec back as it
+// was. crossplane-runtime reports the error as Synced=False and persists and
+// writes nothing. Else it reports the observation as late-initialized and up
+// to date: crossplane-runtime persists the spec and does not update, and the
+// write reconciles again at once, planning from the persisted spec.
+//
+// It refuses under management policies that late-initialize but never update
+// (Observe and LateInitialize) too: nothing would be removed yet, but the spec
+// persisted without the reference is one a later change of policies to * would
+// send. It does not refuse an object being deleted: crossplane-runtime observes
+// before it deletes, and a refusal there would keep the resource from being
+// deleted.
+//
+// Every reference in the mapping is checked, though an update never sends
+// some (a write-only value, or one the API takes only on create). Those are
+// all under a path the resource's late-init ignores (a VaultCredential's
+// auth), so late-init never creates their objects; a test in
+// internal/connectortest checks this against the provider's schema.
 //
 // The late-init ignores in config and the copying of empty objects here cover
 // different parents. An optional and computed parent (execution_identity, a
@@ -59,6 +73,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
@@ -118,7 +133,7 @@ type secretMapper interface {
 }
 
 func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.ExternalObservation, error) {
-	if !lateInitializes(mg) {
+	if !lateInitializes(mg) || meta.WasDeleted(mg) {
 		return c.ExternalClient.Observe(ctx, mg)
 	}
 	before, err := object(mg)
@@ -139,11 +154,10 @@ func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.Exter
 	if !ok || reflect.DeepEqual(was, now) {
 		return o, nil
 	}
-	copied := false
+	observed, _ := nested(after, "status", "atProvider")
+	filled := c.fillEmpty(nil, was, now, observed)
 	if sm, ok := mg.(secretMapper); ok {
-		initProvider, _ := nested(after, "spec", "initProvider")
-		var err error
-		if copied, err = fillSecretRefs(sm.GetConnectionDetailsMapping(), was, now, initProvider); err != nil {
+		if err := refuseUnfillable(sm.GetConnectionDetailsMapping(), was, now); err != nil {
 			// Put the spec back, so nothing that reads mg after the error
 			// sees what late-init did.
 			after["spec"] = before["spec"]
@@ -153,10 +167,9 @@ func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.Exter
 			return managed.ExternalObservation{}, err
 		}
 	}
-	observed, _ := nested(after, "status", "atProvider")
-	if c.fillEmpty(nil, was, now, observed) || copied {
+	if filled {
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(after, mg); err != nil {
-			return managed.ExternalObservation{}, fmt.Errorf("cannot copy into the late-initialized spec: %w", err)
+			return managed.ExternalObservation{}, fmt.Errorf("cannot copy empty variants into the late-initialized spec: %w", err)
 		}
 	}
 	o.ResourceLateInitialized = true
@@ -223,7 +236,9 @@ func (c client) fillEmpty(path []string, was, now, observed any) bool {
 			if c.isIgnored(p) {
 				continue
 			}
-			if _, set := n[k]; !set && was == nil && isEmptyObject(ov) {
+			// A typed field without omitempty (a required object) is held as
+			// null when late-init left it out: null is not set either.
+			if n[k] == nil && was == nil && isEmptyObject(ov) {
 				n[k] = map[string]any{}
 				filled = true
 				continue
@@ -259,41 +274,37 @@ func isEmptyObject(v any) bool {
 	return ok && len(m) == 0
 }
 
-// fillSecretRefs looks at each object late-init created in now, the
-// late-initialized spec.forProvider, that should hold a Secret reference it
-// does not hold. When initProvider holds the reference at the same path, it
-// copies it into now, and reports that it did. Else it returns an error naming
-// every such object. The mapping's values are the references' paths under
-// forProvider, a list's elements written [*] (mcpServers[*].url.urlSecretRef).
-func fillSecretRefs(mapping map[string]string, was, now, initProvider map[string]any) (bool, error) {
-	copied := false
+// refuseUnfillable returns an error naming each object that late-init, or
+// fillEmpty, created in now, the late-initialized spec.forProvider, and that
+// should hold a Secret reference it does not hold. mapping is the resource's
+// connection details mapping: Terraform attribute paths to the references'
+// paths under forProvider, a list's elements written [*]
+// (mcpServers[*].url.urlSecretRef).
+func refuseUnfillable(mapping map[string]string, was, now map[string]any) error {
 	var msgs []string
-	for _, ref := range slices.Sorted(maps.Values(mapping)) {
+	for _, tf := range slices.Sorted(maps.Keys(mapping)) {
+		ref := mapping[tf]
 		segs := strings.Split(ref, ".")
 		key := segs[len(segs)-1]
+		attr := tf[strings.LastIndex(tf, ".")+1:]
 		var found []string
-		walkRef(segs[:len(segs)-1], "", was, now, initProvider, func(at string, created bool, obj, init map[string]any) {
-			if !created || isSecretRef(obj[key]) {
-				return
+		walkRef(segs[:len(segs)-1], "", was, now, func(at string, created bool, obj map[string]any) {
+			if created && !isSecretRef(obj[key]) {
+				found = append(found, at)
 			}
-			if isSecretRef(init[key]) {
-				obj[key] = runtime.DeepCopyJSONValue(init[key])
-				copied = true
-				return
-			}
-			found = append(found, at)
 		})
 		if len(found) > 0 {
 			top := strings.TrimSuffix(segs[0], "[*]")
-			msgs = append(msgs, fmt.Sprintf("the external object has %s, which holds a value the API never returns: "+
-				"late-init would copy it without %s, and the next update would remove the value; "+
-				"declare %s in spec.forProvider, setting %s", strings.Join(found, ", "), key, top, ref))
+			msgs = append(msgs, fmt.Sprintf("the external object has %s, whose %s the API never returns, so late-init would copy it "+
+				"into spec.forProvider without %s and an update would remove its %s; declare %s in spec.forProvider, setting %s",
+				strings.Join(found, ", "), attr, key, attr, top, ref))
 		}
 	}
 	if len(msgs) > 0 {
-		return false, errors.New("refusing to adopt: " + strings.Join(msgs, "; "))
+		return errors.New("refusing to adopt: " + strings.Join(msgs, "; ") +
+			"; or leave LateInitialize out of spec.managementPolicies; or delete the resource")
 	}
-	return copied, nil
+	return nil
 }
 
 // isSecretRef reports whether v is a Secret reference that names a Secret. A
@@ -308,37 +319,32 @@ func isSecretRef(v any) bool {
 	return n != ""
 }
 
-// walkRef follows segs from now, with was and init alongside, and calls fn
-// with each object it reaches, its path, and whether late-init created it
-// (was has nothing there).
-func walkRef(segs []string, at string, was, now, init any, fn func(at string, created bool, obj, init map[string]any)) {
+// walkRef follows segs from now, with was alongside, and calls fn with each
+// object it reaches, its path, and whether late-init created it (was has
+// nothing there). A list's elements are paired by index: late-init copies a
+// list only into a spec that has none, so was has no elements to pair.
+func walkRef(segs []string, at string, was, now any, fn func(at string, created bool, obj map[string]any)) {
 	if len(segs) == 0 {
-		obj, ok := now.(map[string]any)
-		if !ok {
-			return
+		if obj, ok := now.(map[string]any); ok {
+			fn(at, was == nil, obj)
 		}
-		i, _ := init.(map[string]any)
-		fn(at, was == nil, obj, i)
 		return
 	}
 	key, list := strings.CutSuffix(segs[0], "[*]")
 	n, _ := now.(map[string]any)
 	w, _ := was.(map[string]any)
-	i, _ := init.(map[string]any)
 	p := key
 	if at != "" {
 		p = at + "." + key
 	}
-	nv, wv, iv := n[key], index(w, key), index(i, key)
 	if !list {
-		walkRef(segs[1:], p, wv, nv, iv, fn)
+		walkRef(segs[1:], p, index(w, key), n[key], fn)
 		return
 	}
-	nl, _ := nv.([]any)
-	wl, _ := wv.([]any)
-	il, _ := iv.([]any)
+	nl, _ := n[key].([]any)
+	wl, _ := index(w, key).([]any)
 	for j := range nl {
-		walkRef(segs[1:], fmt.Sprintf("%s[%d]", p, j), elem(wl, j), nl[j], elem(il, j), fn)
+		walkRef(segs[1:], fmt.Sprintf("%s[%d]", p, j), elem(wl, j), nl[j], fn)
 	}
 }
 
