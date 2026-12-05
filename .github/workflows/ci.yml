@@ -196,7 +196,8 @@ jobs:
       - name: Check the package
         run: |
           hack/release/check-xpkg.sh _output/provider-claude-managed-agents-ci.xpkg
-          docker run --rm provider-claude-managed-agents:dev --help | grep -F -- '--poll=5m'
+          # The binary prints --help on stderr.
+          docker run --rm provider-claude-managed-agents:dev --help 2>&1 | grep -F -- '--poll=5m'
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
