@@ -261,11 +261,9 @@ func TestDeleteRunsWithSecretGone(t *testing.T) {
 
 	t.Run("Agent", func(t *testing.T) {
 		a := newMCPAgent("docs")
-		api := newFakeAgents(t)
-		srv := httptest.NewServer(api)
-		t.Cleanup(srv.Close)
+		api, url := newFakeAPI(t)
 		s := secretObj("mcp", map[string]string{"url": fakeMCPURL})
-		h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], srv.URL, s)
+		h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url, s)
 
 		if got := h.poll(); got != "create" {
 			t.Fatalf("first poll: %s, want create", got)
@@ -276,7 +274,7 @@ func TestDeleteRunsWithSecretGone(t *testing.T) {
 		if err := h.delete(); err != nil {
 			t.Fatalf("Delete() with the Secret gone error = %v", err)
 		}
-		if got := api.archivedIDs(); !slices.Equal(got, []string{id}) {
+		if got := archivedIDs(api); !slices.Equal(got, []string{id}) {
 			t.Errorf("archived %v, want [%s]", got, id)
 		}
 	})

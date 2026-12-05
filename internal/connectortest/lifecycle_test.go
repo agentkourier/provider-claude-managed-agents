@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
+	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
 )
 
 func newAgent(name string) *v1alpha1.Agent {
@@ -37,26 +38,54 @@ func TestCreateThenSettle(t *testing.T) {
 	if !strings.HasPrefix(id, "agent_fake") {
 		t.Fatalf("external name after create = %q, want the API's ID", id)
 	}
-	if got := api.writeCount(); got != 1 {
+	if got := api.Writes(fakeapi.Agents); got != 1 {
 		t.Fatalf("%d API writes for the create, want 1", got)
 	}
-	h.settle(api)
+	h.settle(apiWrites{api})
 	if a.Status.AtProvider.DeletionProtection == nil || *a.Status.AtProvider.DeletionProtection {
 		t.Errorf("atProvider.deletionProtection = %v, want false (the injector's default)", a.Status.AtProvider.DeletionProtection)
 	}
 }
 
+// TestSpecEditUpdatesOnce changes the system prompt of a settled agent: one
+// update, which carries the agent's version, and then it settles again.
+func TestSpecEditUpdatesOnce(t *testing.T) {
+	a := newAgent("edited")
+	h, api := newAgentHarness(t, a)
+	if got := h.poll(); got != "create" {
+		t.Fatalf("first poll: %s, want create", got)
+	}
+	h.settle(apiWrites{api})
+
+	a.Spec.ForProvider.System = new("You triage alerts.")
+	writes := api.Writes(fakeapi.Agents)
+	if got := h.poll(); got != "update" {
+		t.Fatalf("poll after the edit: %s, want update", got)
+	}
+	if got := api.Writes(fakeapi.Agents) - writes; got != 1 {
+		t.Errorf("%d API writes for the edit, want 1", got)
+	}
+	got, _ := api.Get(meta.GetExternalName(a))
+	if got["system"] != "You triage alerts." || got["version"] != 2.0 {
+		t.Errorf("agent after the edit: system %v, version %v; want the new prompt at version 2", got["system"], got["version"])
+	}
+	h.settle(apiWrites{api})
+}
+
 func TestAdoptThenDelete(t *testing.T) {
 	a := newAgent("adopted")
 	h, api := newAgentHarness(t, a)
-	id := api.seed("adopted", "claude-fake-model")
+	id, err := api.Seed(fakeapi.Agents, "", map[string]any{"name": "adopted", "model": "claude-fake-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	meta.SetExternalName(a, id)
 
-	h.settle(api)
+	h.settle(apiWrites{api})
 	if err := h.delete(); err != nil {
 		t.Fatalf("Delete() of an adopted agent error = %v", err)
 	}
-	if got := api.archivedIDs(); !slices.Equal(got, []string{id}) {
+	if got := archivedIDs(api); !slices.Equal(got, []string{id}) {
 		t.Errorf("archived %v, want [%s]", got, id)
 	}
 }
@@ -71,17 +100,17 @@ func TestUnsetAfterTrue(t *testing.T) {
 	if got := h.poll(); got != "create" {
 		t.Fatalf("first poll: %s, want create", got)
 	}
-	h.settle(api)
+	h.settle(apiWrites{api})
 	if p := a.Status.AtProvider.DeletionProtection; p == nil || !*p {
 		t.Fatalf("atProvider.deletionProtection = %v, want true", p)
 	}
 
 	a.Spec.ForProvider.DeletionProtection = nil
-	writes := api.writeCount()
+	writes := api.Writes(fakeapi.Agents)
 	if got := h.poll(); got != "update" {
 		t.Fatalf("poll after unsetting: %s, want update", got)
 	}
-	if got := api.writeCount() - writes; got != 0 {
+	if got := api.Writes(fakeapi.Agents) - writes; got != 0 {
 		t.Errorf("%d API writes for a deletion_protection-only update, want 0", got)
 	}
 	if p := a.Status.AtProvider.DeletionProtection; p == nil || *p {
@@ -90,12 +119,12 @@ func TestUnsetAfterTrue(t *testing.T) {
 	if a.Spec.ForProvider.DeletionProtection != nil {
 		t.Errorf("spec.forProvider.deletionProtection = %v, want it left unset", *a.Spec.ForProvider.DeletionProtection)
 	}
-	h.settle(api)
+	h.settle(apiWrites{api})
 
 	if err := h.delete(); err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
-	if got := api.archivedIDs(); !slices.Equal(got, []string{meta.GetExternalName(a)}) {
+	if got := archivedIDs(api); !slices.Equal(got, []string{meta.GetExternalName(a)}) {
 		t.Errorf("archived %v, want [%s]", got, meta.GetExternalName(a))
 	}
 }
@@ -111,7 +140,7 @@ func TestDeleteRefusedWhileStateProtected(t *testing.T) {
 	if got := h.poll(); got != "create" {
 		t.Fatalf("first poll: %s, want create", got)
 	}
-	h.settle(api)
+	h.settle(apiWrites{api})
 
 	a.Spec.ForProvider.DeletionProtection = new(false)
 	err := h.delete()
@@ -121,7 +150,7 @@ func TestDeleteRefusedWhileStateProtected(t *testing.T) {
 	if !strings.Contains(err.Error(), "deletion_protection") {
 		t.Errorf("Delete() error = %q, want it to name deletion_protection", err)
 	}
-	if got := api.archivedIDs(); len(got) != 0 {
+	if got := archivedIDs(api); len(got) != 0 {
 		t.Errorf("archived %v, want nothing", got)
 	}
 }
