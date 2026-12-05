@@ -233,5 +233,5 @@ var skillCase = kindCase{
 	protect: func(mg xpresource.Managed, v *bool) { mg.(*v1alpha1.Skill).Spec.ForProvider.DeletionProtection = v },
 }
 
-// kindCases lists every kind, in the order the plan proves them.
+// kindCases lists every kind the provider serves.
 var kindCases = []kindCase{agentCase, vaultCase, credentialCase, environmentCase, skillCase, memoryStoreCase}

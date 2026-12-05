@@ -84,7 +84,7 @@ func mcpServerURL(id string) string {
 // the refusal, and the value appears nowhere: not in the resource, its
 // events or the provider's log (noSecretLeaks scans those at the end, and
 // the copies kept of these resources). Once the API takes the create, the
-// resource becomes Ready.
+// resource becomes Ready. The same holds for an update the API refuses.
 func refusalEchoingASecret(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -111,7 +111,7 @@ func refusalEchoingASecret(t *testing.T) {
 			secretObject(t, tc.name, tc.data)
 			undo := e2e.api.Refuse(tc.name)
 			defer undo()
-			mg := create2(t, tc.mr(tc.name))
+			mg := create(t, tc.mr(tc.name))
 			eventually(t, 2*time.Minute, "Synced=False with the API's refusal", func() (bool, string) {
 				get(t, mg)
 				c := mg.GetCondition(xpv2.TypeSynced)
@@ -135,6 +135,40 @@ func refusalEchoingASecret(t *testing.T) {
 			gone(t, mg)
 		})
 	}
+	t.Run("echo-credential-update", func(t *testing.T) {
+		t.Parallel()
+		const name = "echo-credential-update"
+		ctx := context.Background()
+		secret := secretObject(t, name, map[string]string{"token": fakeTokenV1, "url": fakeMCPURL})
+		mg := create(t, newCredential(name, name))
+		id := ready(t, mg)
+		undo := e2e.api.Refuse(name)
+		defer undo()
+		secret.StringData = map[string]string{"token": fakeEchoTokenTwo}
+		if err := e2e.kube.Update(ctx, secret); err != nil {
+			t.Fatal(err)
+		}
+		change(t, mg, func() { mg.Spec.ForProvider.Auth.StaticBearer.TokenWoVersion = new(2.0) })
+		eventually(t, 2*time.Minute, "Synced=False with the API's refusal of the update", func() (bool, string) {
+			get(t, mg)
+			c := mg.GetCondition(xpv2.TypeSynced)
+			return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, fakeapi.RefusalPrefix), conditions(mg)
+		})
+		if c := mg.GetCondition(xpv2.TypeSynced); strings.Contains(c.Message, fakeEchoTokenTwo) {
+			t.Error("Synced=False holds the Secret's value the API echoed")
+		}
+		for _, e := range events(t, name) {
+			if strings.Contains(e.Message, fakeEchoTokenTwo) {
+				t.Errorf("event %s holds the Secret's value the API echoed", e.Reason)
+			}
+		}
+		undo()
+		eventually(t, 2*time.Minute, "the new token to reach the API", func() (bool, string) {
+			return e2e.api.WriteOnlyEquals(id, "auth.token", fakeEchoTokenTwo), ""
+		})
+		remove(t, mg)
+		gone(t, mg)
+	})
 }
 
 // agentMCPURLFromSecret: an agent's MCP server URL comes from a Secret. The
@@ -391,7 +425,7 @@ func forcedReplacementRefused(t *testing.T) {
 		return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, "require resource replacement"), conditions(mg)
 	})
 	// One more poll: still refused, still untouched.
-	time.Sleep(poll + 5*time.Second)
+	polls(t, id, 1)
 	if got := e2e.api.ObjectWrites(id) - writes; got != 0 {
 		t.Errorf("%d writes to the credential, want 0: %v", got, requestsFor(id))
 	}
@@ -410,33 +444,57 @@ func forcedReplacementRefused(t *testing.T) {
 	gone(t, target)
 }
 
-// adoptEmptyVariants: adopted objects whose API value holds an
-// optional+computed attribute set to a variant with no fields (an agent's
-// multiagent_20261001 switches, each disabled; a self-hosted environment's
-// config), with a spec that leaves the attribute out, settle and keep their
-// value. Late-initialized as an empty object, either would update on every
-// poll.
+// adoptionWriteBudget is how many API writes adopting an object may make: the
+// provider persists the late-initialized spec before it plans an update.
+const adoptionWriteBudget = 0
+
+// adoptEmptyVariants: adopted objects, with a spec that leaves the field out,
+// whose API value holds a shape late-init has trouble with: a variant with no
+// fields, under a parent that is computed (an agent's multiagent_20261001
+// switches; a self-hosted environment's config) or one that is not (a
+// coordinator's self agent; web_fetch's url sources), or a value only an
+// update planned before late-init would clear (an enabled advisor). Each is
+// adopted within the write budget, settles and keeps its value.
 func adoptEmptyVariants(t *testing.T) {
+	webFetch := map[string]any{"name": "web_fetch", "type": "web_fetch", "url_sources": map[string]any{
+		"client_tool_results": map[string]any{"type": "all"}, "server_tool_results": map[string]any{"type": "none"},
+	}}
 	for _, tc := range []struct {
-		name  string
-		kc    kindCase
-		field string
-		seed  map[string]any
+		name   string
+		kc     kindCase
+		fields []string
+		seed   map[string]any
 	}{
 		{
-			name: "adopt-multiagent", kc: agentCase, field: "multiagent",
+			name: "adopt-multiagent", kc: agentCase, fields: []string{"multiagent"},
 			// The fake fills advisor, subagents and workflows with disabled.
-			seed: map[string]any{"name": "adopt-multiagent", "model": "claude-fake-model", "system": promptOne,
+			seed: map[string]any{"model": "claude-fake-model", "system": promptOne,
 				"multiagent": map[string]any{"type": "multiagent_20261001"}},
 		},
 		{
-			name: "adopt-self-hosted", kc: environmentCase, field: "config",
-			seed: map[string]any{"name": "adopt-self-hosted", "description": promptOne,
-				"config": map[string]any{"type": "self_hosted"}},
+			name: "adopt-advisor", kc: agentCase, fields: []string{"multiagent", "description"},
+			seed: map[string]any{"model": "claude-fake-model", "system": promptOne, "description": console,
+				"multiagent": map[string]any{"type": "multiagent_20261001",
+					"advisor": map[string]any{"type": "enabled", "model": "claude-fake-advisor"}}},
+		},
+		{
+			name: "adopt-coordinator", kc: agentCase, fields: []string{"multiagent"},
+			seed: map[string]any{"model": "claude-fake-model", "system": promptOne,
+				"multiagent": map[string]any{"type": "coordinator", "agents": []any{map[string]any{"type": "self"}}}},
+		},
+		{
+			name: "adopt-web-fetch", kc: agentCase, fields: []string{"tools"},
+			seed: map[string]any{"model": "claude-fake-model", "system": promptOne,
+				"tools": []any{map[string]any{"type": "agent_toolset_20260401", "configs": []any{webFetch}}}},
+		},
+		{
+			name: "adopt-self-hosted", kc: environmentCase, fields: []string{"config"},
+			seed: map[string]any{"description": promptOne, "config": map[string]any{"type": "self_hosted"}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			tc.seed["name"] = tc.name
 			id, err := e2e.api.Seed(tc.kc.kind, "", tc.seed)
 			if err != nil {
 				t.Fatal(err)
@@ -446,16 +504,15 @@ func adoptEmptyVariants(t *testing.T) {
 			mg.SetAnnotations(map[string]string{xpmeta.AnnotationKeyExternalName: id})
 			create(t, mg)
 			ready(t, mg)
-			// Upjet applies the plan it made before late-init, so an agent's
-			// first poll clears multiagent, which the spec leaves out, and
-			// the next sets the late-initialized value again. Then it must
-			// be quiet.
-			eventually(t, 3*poll+time.Minute, "three polls after adoption", func() (bool, string) {
-				return e2e.api.ObjectReads(id) >= 3, ""
-			})
 			settle(t, id)
-			if got, _ := e2e.api.Get(id); !reflect.DeepEqual(got[tc.field], want[tc.field]) {
-				t.Errorf("%s = %v after adoption, want the adopted %v", tc.field, got[tc.field], want[tc.field])
+			if got := e2e.api.ObjectWrites(id); got > adoptionWriteBudget {
+				t.Errorf("adoption made %d API writes, want at most %d: %v", got, adoptionWriteBudget, requestsFor(id))
+			}
+			got, _ := e2e.api.Get(id)
+			for _, f := range tc.fields {
+				if !reflect.DeepEqual(got[f], want[f]) {
+					t.Errorf("%s = %v after adoption, want the adopted %v", f, got[f], want[f])
+				}
 			}
 			remove(t, mg)
 			gone(t, mg)

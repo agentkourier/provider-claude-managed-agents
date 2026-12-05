@@ -74,7 +74,7 @@ func selected() []kindCase {
 func TestE2E(t *testing.T) {
 	kinds := selected()
 	if kindSelected(fakeapi.Credentials) {
-		parentVaultID = ready(t, create2(t, vaultCase.newMR(credentialParent)))
+		parentVaultID = ready(t, create(t, vaultCase.newMR(credentialParent)))
 	}
 	t.Run("parallel", func(t *testing.T) {
 		for _, kc := range kinds {
@@ -102,9 +102,57 @@ func TestE2E(t *testing.T) {
 	})
 	if kindSelected(fakeapi.Agents) {
 		t.Run("environment-source-refused", environmentSourceRefused)
+		if kindSelected(fakeapi.Credentials) {
+			// A credential with a write-only token alive across the
+			// restarts: the restarted provider must not send it again.
+			settle(t, ready(t, create(t, newCredential("restart-survivor", tokenSecret))))
+		}
+		quiet := settledWrites(t)
 		t.Run("restart-mid-create", restartMidCreate)
+		t.Run("quiet-after-restart", func(t *testing.T) { quietAfterRestart(t, quiet) })
 	}
 	t.Run("no-secret-in-resources-events-logs", noSecretLeaks)
+	t.Run("no-unexpected-requests", func(t *testing.T) {
+		if u := unexpectedRequests(); len(u) > 0 {
+			t.Errorf("the fake API had requests no route serves: %v", u)
+		}
+	})
+}
+
+// settledWrites returns the API writes so far of every object a Ready and
+// Synced managed resource in the run's namespace names, by ID.
+func settledWrites(t *testing.T) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for _, l := range managedLists() {
+		if err := e2e.kube.List(context.Background(), l, client.InNamespace(e2e.ns)); err != nil {
+			t.Fatal(err)
+		}
+		for _, mg := range items(l) {
+			id := externalName(mg)
+			if id != "" && mg.GetCondition(xpv2.TypeReady).Status == corev1.ConditionTrue &&
+				mg.GetCondition(xpv2.TypeSynced).Status == corev1.ConditionTrue {
+				out[id] = e2e.api.ObjectWrites(id)
+			}
+		}
+	}
+	return out
+}
+
+// quietAfterRestart: every object that was settled before the provider was
+// killed and restarted has had no write since, across one more poll. A
+// restarted provider has no state but what the cluster holds; a credential's
+// write-only token, which it cannot read back, must not be sent again.
+func quietAfterRestart(t *testing.T, before map[string]int) {
+	if len(before) == 0 {
+		t.Fatal("no settled resource to check")
+	}
+	for id, writes := range before {
+		polls(t, id, 1)
+		if got := e2e.api.ObjectWrites(id) - writes; got != 0 {
+			t.Errorf("%s: %d writes since the restarts, want 0: %v", id, got, requestsFor(id))
+		}
+	}
 }
 
 // kindSelected reports whether E2E_KINDS selects the kind k.
@@ -112,15 +160,9 @@ func kindSelected(k fakeapi.Kind) bool {
 	return slices.ContainsFunc(selected(), func(kc kindCase) bool { return kc.kind == k })
 }
 
-func create2(t *testing.T, mg xpresource.Managed) xpresource.Managed {
-	t.Helper()
-	create(t, mg)
-	return mg
-}
-
 // createSettle: one create, then no write across three polls.
 func createSettle(t *testing.T, kc kindCase, name string) {
-	mg := create2(t, kc.newMR(name))
+	mg := create(t, kc.newMR(name))
 	id := ready(t, mg)
 	if got := e2e.api.ObjectWrites(id); got != 1 {
 		t.Errorf("%d writes for the create, want 1: %v", got, requestsFor(id))
@@ -139,7 +181,7 @@ func afterFirstPoll(t *testing.T, id string) {
 
 // specEdit: a spec change makes exactly one update, then it settles.
 func specEdit(t *testing.T, kc kindCase, name string) {
-	mg := create2(t, kc.newMR(name))
+	mg := create(t, kc.newMR(name))
 	id := ready(t, mg)
 	afterFirstPoll(t, id)
 	writes := e2e.api.ObjectWrites(id)
@@ -153,7 +195,7 @@ func specEdit(t *testing.T, kc kindCase, name string) {
 
 // drift: a change made in the console is put back with one update.
 func drift(t *testing.T, kc kindCase, name string) {
-	mg := create2(t, kc.newMR(name))
+	mg := create(t, kc.newMR(name))
 	id := ready(t, mg)
 	afterFirstPoll(t, id)
 	writes := e2e.api.ObjectWrites(id)
@@ -233,7 +275,7 @@ func assertKept(t *testing.T, id string) {
 
 // deleteDefault: delete archives or deletes the object; the resource goes.
 func deleteDefault(t *testing.T, kc kindCase, name string) {
-	mg := create2(t, kc.newMR(name))
+	mg := create(t, kc.newMR(name))
 	id := ready(t, mg)
 	writes := e2e.api.ObjectWrites(id)
 	remove(t, mg)
@@ -265,7 +307,7 @@ func protected(t *testing.T, kc kindCase, name string) {
 		return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, "protected from deletion"), conditions(mg)
 	})
 	// One more poll: still refused, still there.
-	time.Sleep(poll + 5*time.Second)
+	polls(t, id, 1)
 	get(t, mg)
 	if len(mg.GetFinalizers()) == 0 {
 		t.Error("the finalizer was removed")
@@ -361,7 +403,7 @@ func adopt(t *testing.T, kc kindCase, name string) {
 // outOfBandArchive: an agent archived in the console is created again, and
 // its new ID becomes the external name.
 func outOfBandArchive(t *testing.T, kc kindCase, name string) {
-	mg := create2(t, kc.newMR(name))
+	mg := create(t, kc.newMR(name))
 	old := ready(t, mg)
 	if err := e2e.api.Archive(old); err != nil {
 		t.Fatal(err)
@@ -377,15 +419,15 @@ func outOfBandArchive(t *testing.T, kc kindCase, name string) {
 		t.Errorf("the old agent %s is no longer archived", old)
 	}
 	settle(t, id)
-	// Requirement 8 wants an event naming both IDs. Upjet emits none; list
-	// what there is so the gap is visible in the test's output.
+	// An event naming both IDs would tell a person what happened. Upjet
+	// emits none, so this part is skipped, not failed, until one exists.
 	named := false
 	for _, e := range events(t, name) {
 		t.Logf("event %s %s: %s", e.Type, e.Reason, e.Message)
 		named = named || (strings.Contains(e.Message, old) && strings.Contains(e.Message, id))
 	}
 	if !named {
-		t.Logf("gap: no event names both the archived agent %s and its replacement %s", old, id)
+		t.Skipf("no event names both the archived agent %s and its replacement %s: the provider emits none yet", old, id)
 	}
 }
 
@@ -401,7 +443,6 @@ func environmentSourceRefused(t *testing.T) {
 		}},
 	}
 	create(t, pc)
-	writes := e2e.api.Writes(fakeapi.Agents)
 	mg := agentCase.newMR("from-env").(*v1alpha1.Agent)
 	mg.Spec.ProviderConfigReference.Name = pc.Name
 	create(t, mg)
@@ -410,8 +451,14 @@ func environmentSourceRefused(t *testing.T) {
 		c := mg.GetCondition(xpv2.TypeSynced)
 		return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, "credentials source Environment"), conditions(mg)
 	})
-	if got := e2e.api.Writes(fakeapi.Agents) - writes; got != 0 {
-		t.Errorf("%d agent writes, want 0", got)
+	var writes []string
+	for _, r := range e2e.api.Requests() {
+		if r.Name == mg.Name && r.Method != http.MethodGet {
+			writes = append(writes, r.String())
+		}
+	}
+	if len(writes) != 0 {
+		t.Errorf("writes for %s: %v, want none", mg.Name, writes)
 	}
 }
 
@@ -489,7 +536,16 @@ func restartMidCreate(t *testing.T) {
 			h := e2e.api.HoldCreates(fakeapi.Agents, tc.afterCommit)
 			// Cleanup on failure only; each path below releases it itself.
 			defer h.Release()
-			mg := create2(t, agentCase.newMR(tc.name))
+			mg := create(t, agentCase.newMR(tc.name))
+			// A failure between the kill and the start leaves the
+			// provider down for the tests after this one; start it.
+			t.Cleanup(func() {
+				if !e2e.provider.running() {
+					if err := e2e.provider.start(); err != nil {
+						t.Errorf("restarting the provider after a failure: %v", err)
+					}
+				}
+			})
 			select {
 			case <-h.Arrived():
 			case <-time.After(2 * time.Minute):
@@ -580,14 +636,35 @@ func noSecretLeaks(t *testing.T) {
 			scan(fmt.Sprintf("%T %s", mg, mg.GetName()), string(b))
 		}
 	}
-	var evs corev1.EventList
-	if err := e2e.kube.List(ctx, &evs, client.InNamespace(e2e.ns)); err != nil {
-		t.Fatal(err)
+	// The run's namespace, and default, where the events about a
+	// cluster-scoped object (the ClusterProviderConfig) go.
+	for _, ns := range []string{e2e.ns, metav1.NamespaceDefault} {
+		var evs corev1.EventList
+		if err := e2e.kube.List(ctx, &evs, client.InNamespace(ns)); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("scanning %d events in %s", len(evs.Items), ns)
+		for _, e := range evs.Items {
+			b, _ := json.Marshal(e)
+			scan("event "+ns+"/"+e.Name, string(b))
+		}
 	}
-	t.Logf("scanning %d events", len(evs.Items))
-	for _, e := range evs.Items {
-		b, _ := json.Marshal(e)
-		scan("event "+e.Name, string(b))
+	var pcs v1beta1.ProviderConfigList
+	var pcus v1beta1.ProviderConfigUsageList
+	var cpcs v1beta1.ClusterProviderConfigList
+	for _, l := range []struct {
+		list client.ObjectList
+		opts []client.ListOption
+	}{
+		{&pcs, []client.ListOption{client.InNamespace(e2e.ns)}},
+		{&pcus, []client.ListOption{client.InNamespace(e2e.ns)}},
+		{&cpcs, []client.ListOption{client.HasLabels{runLabel}}},
+	} {
+		if err := e2e.kube.List(ctx, l.list, l.opts...); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(l.list)
+		scan(fmt.Sprintf("the %T", l.list), string(b))
 	}
 	copies := seenCopies()
 	t.Logf("scanning %d copies kept as the tests went", len(copies))

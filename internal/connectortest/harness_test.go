@@ -30,7 +30,7 @@ import (
 )
 
 // fakeKey is not a key; the fake API never checks it.
-const fakeKey = "sk-ant-api03-fake-test-key-0000"
+const fakeKey = "sk-ant-api03-fake-0000-0000-0000-0000"
 
 // newFakeAPI serves a fake Managed Agents API that fails the test on any
 // request it has no route for.

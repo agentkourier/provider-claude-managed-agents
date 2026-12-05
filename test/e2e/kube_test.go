@@ -129,10 +129,10 @@ func eventually(t *testing.T, timeout time.Duration, what string, cond func() (b
 
 func key(mg client.Object) client.ObjectKey { return client.ObjectKeyFromObject(mg) }
 
-// create creates mg, retrying when the API server times out (kind's etcd
-// does under load). A retry that finds the object made by the attempt that
-// timed out takes it.
-func create(t *testing.T, mg client.Object) {
+// create creates mg and returns it, retrying when the API server times out
+// (kind's etcd does under load). A retry that finds the object made by the
+// attempt that timed out takes it.
+func create[T client.Object](t *testing.T, mg T) T {
 	t.Helper()
 	ctx := context.Background()
 	var err error
@@ -140,10 +140,10 @@ func create(t *testing.T, mg client.Object) {
 		err = e2e.kube.Create(ctx, mg)
 		switch {
 		case err == nil:
-			return
+			return mg
 		case attempt > 0 && kerrors.IsAlreadyExists(err):
 			get(t, mg)
-			return
+			return mg
 		case kerrors.IsTimeout(err) || kerrors.IsServerTimeout(err) || kerrors.IsInternalError(err) ||
 			kerrors.IsTooManyRequests(err) || strings.Contains(err.Error(), "request timed out"):
 			t.Logf("creating %s: %v; retrying", mg.GetName(), err)
@@ -153,6 +153,7 @@ func create(t *testing.T, mg client.Object) {
 		}
 	}
 	t.Fatalf("creating %s: %v", mg.GetName(), err)
+	return mg
 }
 
 func get(t *testing.T, mg client.Object) {
@@ -274,18 +275,34 @@ func gone(t *testing.T, mg xpresource.Managed) {
 	})
 }
 
-// settle waits for three polls of the object (three GETs) and fails if any
-// request other than a GET named it meanwhile.
+// settle waits for three polls of the object and fails if any request other
+// than a GET named it meanwhile. The three GETs must span two poll intervals,
+// so the reads a write sets off at once do not pass for three polls, and the
+// writes are counted again after one more GET, which catches an update the
+// third poll made.
 func settle(t *testing.T, id string) {
 	t.Helper()
+	start := time.Now()
 	reads, writes := e2e.api.ObjectReads(id), e2e.api.ObjectWrites(id)
 	eventually(t, 3*poll+time.Minute, fmt.Sprintf("three polls of %s", id), func() (bool, string) {
 		got := e2e.api.ObjectReads(id) - reads
-		return got >= 3, fmt.Sprintf("%d GETs", got)
+		return got >= 3 && time.Since(start) >= 2*poll, fmt.Sprintf("%d GETs in %s", got, time.Since(start).Round(time.Second))
 	})
+	polls(t, id, 1)
 	if got := e2e.api.ObjectWrites(id) - writes; got != 0 {
 		t.Errorf("%s: %d writes across three polls, want 0; requests: %v", id, got, requestsFor(id))
 	}
+}
+
+// polls waits until the object has been read n more times: n polls of an
+// object nothing else reads.
+func polls(t *testing.T, id string, n int) {
+	t.Helper()
+	reads := e2e.api.ObjectReads(id)
+	eventually(t, time.Duration(n)*poll+time.Minute, fmt.Sprintf("%d more polls of %s", n, id), func() (bool, string) {
+		got := e2e.api.ObjectReads(id) - reads
+		return got >= n, fmt.Sprintf("%d GETs", got)
+	})
 }
 
 // requestsFor returns the fake's log records for one object, for failure
