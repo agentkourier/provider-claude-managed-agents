@@ -177,8 +177,10 @@ func fillDefaults(o *object) {
 // credentialDefaults adds the auth fields the API computes: an OAuth
 // credential's expiry and refresh scope, returned as null, and where an
 // environment variable's value may be substituted, always an object with body
-// and header. Either one left out is the other's opposite (the upstream
-// schema's description); both left out, the fake substitutes in both.
+// and header (the SDK's response type requires both). Either one left out is
+// the other's opposite, as the upstream schema's description says. Both left
+// out, the fake substitutes in both: unverified, a guess, as nothing in the
+// SDK or upstream says what the API does then.
 func credentialDefaults(a any) {
 	auth, _ := a.(map[string]any)
 	switch auth["type"] {

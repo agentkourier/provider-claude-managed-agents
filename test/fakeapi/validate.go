@@ -29,8 +29,9 @@ var immutableOnUpdate = map[string]bool{
 }
 
 // validate refuses a create or update body the API would: a union object, or
-// an element of a union array, without a type; a null array element; and, on
-// a credential's update, a field fixed at create.
+// an element of a union array, without a type; a URL MCP server without a
+// url; a null array element; and, on a credential's update, a field fixed at
+// create.
 func validate(k Kind, in map[string]any, create bool) *apiError {
 	return walkBody(in, "", func(path string, v any, inArray bool) *apiError {
 		switch {
@@ -44,8 +45,14 @@ func validate(k Kind, in map[string]any, create bool) *apiError {
 				return nil
 			}
 			m, ok := v.(map[string]any)
-			if t, _ := m["type"].(string); !ok || t == "" {
+			t, _ := m["type"].(string)
+			if !ok || t == "" {
 				return invalid("%s.type: field required", path)
+			}
+			// A URL MCP server must say where it is; the API stores the
+			// list a body sends whole, so an update needs it too.
+			if u, _ := m["url"].(string); unindexed(path) == "mcp_servers" && t == "url" && u == "" {
+				return invalid("%s.url: field required", path)
 			}
 		}
 		return nil

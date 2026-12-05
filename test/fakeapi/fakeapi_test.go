@@ -490,6 +490,10 @@ func TestBodiesRefused(t *testing.T) {
 		{"update: null agent", "/v1/agents/" + agent, map[string]any{
 			"multiagent": map[string]any{"type": "coordinator", "agents": []any{nil}}}},
 		{"update: null tool", "/v1/agents/" + agent, map[string]any{"tools": []any{nil}}},
+		{"create: URL MCP server without url", "/v1/agents", map[string]any{"name": "b", "model": "m",
+			"mcp_servers": []any{map[string]any{"type": "url", "name": "docs"}}}},
+		{"update: URL MCP server without url", "/v1/agents/" + agent, map[string]any{
+			"mcp_servers": []any{map[string]any{"type": "url", "name": "docs"}}}},
 		{"update: url source without type", "/v1/agents/" + agent, map[string]any{"tools": []any{map[string]any{
 			"type": "agent_toolset_20260401", "configs": []any{map[string]any{"name": "web_fetch", "type": "web_fetch",
 				"url_sources": map[string]any{"client_tool_results": map[string]any{}}}}}}}},
