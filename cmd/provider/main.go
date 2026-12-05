@@ -72,9 +72,8 @@ func main() {
 		metricsBindAddress   = app.Flag("metrics-bind-address", "The address the metrics server listens on").Default(":8080").Envar("METRICS_BIND_ADDRESS").String()
 		changelogsSocketPath = app.Flag("changelogs-socket-path", "Path for changelogs socket (if enabled)").Default("/var/run/changelogs/changelogs.sock").Envar("CHANGELOGS_SOCKET_PATH").String()
 
-		enableManagementPolicies = app.Flag("enable-management-policies", "Enable support for Management Policies.").Default("true").Envar("ENABLE_MANAGEMENT_POLICIES").Bool()
-		enableChangeLogs         = app.Flag("enable-changelogs", "Enable support for capturing change logs during reconciliation.").Default("false").Envar("ENABLE_CHANGE_LOGS").Bool()
-		enableSecretCache        = app.Flag("enable-secret-cache", "Enable caching of Secret objects. When true, Secrets are served from the informer cache instead of direct API calls. This reduces API server load but increases memory usage.").Default("true").Envar("ENABLE_SECRET_CACHE").Bool()
+		enableChangeLogs  = app.Flag("enable-changelogs", "Enable support for capturing change logs during reconciliation.").Default("false").Envar("ENABLE_CHANGE_LOGS").Bool()
+		enableSecretCache = app.Flag("enable-secret-cache", "Enable caching of Secret objects. When true, Secrets are served from the informer cache instead of direct API calls. This reduces API server load but increases memory usage.").Default("true").Envar("ENABLE_SECRET_CACHE").Bool()
 
 		certsDirSet = false
 		// we record whether the command-line option "--certs-dir" was supplied
@@ -175,16 +174,15 @@ func main() {
 	metrics.Registry.MustRegister(metricRecorder)
 	metrics.Registry.MustRegister(stateMetrics)
 
-	// The controllers and the setup function's pre-flight checks read the
-	// same management-policies switch: with it on, Upjet merges
-	// spec.initProvider into the parameters it sends, and the checks read
-	// them the same way.
+	// Management policies are always on, with no flag to turn them off: the
+	// provider depends on spec.initProvider, which Upjet merges into the
+	// parameters it sends, and whose paths it keeps from state once the
+	// object exists, only with them on. A VaultCredential's auth and an
+	// Agent's MCP servers may be given there alone, and with management
+	// policies off they would be planned null and removed. The setup
+	// function's pre-flight checks read the parameters the same way.
 	flags := &feature.Flags{}
-	if *enableManagementPolicies {
-		flags.Enable(features.EnableBetaManagementPolicies)
-		log.Info("Beta feature enabled", "flag", features.EnableBetaManagementPolicies)
-	}
-	managementPolicies := flags.Enabled(features.EnableBetaManagementPolicies)
+	flags.Enable(features.EnableBetaManagementPolicies)
 
 	o := tjcontroller.Options{
 		Options: xpcontroller.Options{
@@ -204,7 +202,7 @@ func main() {
 		// between reconciles; it is rebuilt from status.atProvider and the
 		// external name after a restart.
 		OperationTrackerStore: tjcontroller.NewOperationStore(log),
-		SetupFn:               clients.TerraformSetupBuilder(managementPolicies),
+		SetupFn:               clients.TerraformSetupBuilder(),
 		StartWebhooks:         *certsDir != "",
 	}
 

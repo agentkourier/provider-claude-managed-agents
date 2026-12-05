@@ -40,10 +40,10 @@ import (
 // sent as the empty string it holds. A Secret deleted between this check and
 // Upjet's own read, moments later in the same Connect, is still sent as "".
 //
-// managementPolicies is whether the controllers run with management policies
-// enabled, in which case Upjet merges spec.initProvider into the parameters it
-// sends; the Skill check reads the parameters the same way.
-func WithPreflightChecks(setup terraform.SetupFn, managementPolicies bool) terraform.SetupFn {
+// The provider always runs with management policies enabled, so Upjet merges
+// spec.initProvider into the parameters it sends; the Skill check reads the
+// parameters the same way.
+func WithPreflightChecks(setup terraform.SetupFn) terraform.SetupFn {
 	return func(ctx context.Context, c client.Client, mg resource.Managed) (terraform.Setup, error) {
 		ts, err := setup(ctx, c, mg)
 		if err != nil {
@@ -52,7 +52,7 @@ func WithPreflightChecks(setup terraform.SetupFn, managementPolicies bool) terra
 		if meta.WasDeleted(mg) {
 			return ts, nil
 		}
-		if err := checkSkillFiles(mg, managementPolicies); err != nil {
+		if err := checkSkillFiles(mg); err != nil {
 			return terraform.Setup{}, err
 		}
 		if err := checkSecretRefs(ctx, c, mg); err != nil {
@@ -63,17 +63,17 @@ func WithPreflightChecks(setup terraform.SetupFn, managementPolicies bool) terra
 }
 
 // checkSkillFiles refuses a Skill with a file that sets no content, in the
-// parameters Upjet sends: spec.forProvider, merged with spec.initProvider when
-// mergeInit is set, as Upjet's getFrameworkExtendedParameters does when
-// management policies are enabled.
+// parameters Upjet sends: spec.forProvider merged with spec.initProvider, as
+// Upjet's getFrameworkExtendedParameters does with management policies
+// enabled, which they always are.
 // The CRD cannot require content: Upjet marks every nested forProvider field
 // optional, as initProvider may supply it.
-func checkSkillFiles(mg resource.Managed, mergeInit bool) error {
+func checkSkillFiles(mg resource.Managed) error {
 	s, ok := mg.(*v1alpha1.Skill)
 	if !ok {
 		return nil
 	}
-	params, err := s.GetMergedParameters(mergeInit)
+	params, err := s.GetMergedParameters(true)
 	if err != nil {
 		return fmt.Errorf("cannot read the files of Skill %s/%s: %w", s.GetNamespace(), s.GetName(), err)
 	}
