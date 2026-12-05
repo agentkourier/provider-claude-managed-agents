@@ -17,7 +17,7 @@ func TestControllerTemplateWrapsTheConnector(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\"example.com/provider/internal/controller/lateinit\"\n",
-		"managed.WithExternalConnecter(lateinit.Connecter(\n",
+		"managed.WithExternalConnecter(lateinit.Connecter(o.Provider.Resources[\"{{ .ResourceType }}\"],\n",
 		"\t\t)),\n\t\tmanaged.WithLogger(",
 	} {
 		if strings.Count(tmpl, want) != 1 {
@@ -41,7 +41,7 @@ func TestGeneratedControllersWrapTheConnector(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), "managed.WithExternalConnecter(lateinit.Connecter(") {
+		if !strings.Contains(string(b), "managed.WithExternalConnecter(lateinit.Connecter(o.Provider.Resources[") {
 			t.Errorf("%s does not wrap its connector in lateinit.Connecter", f)
 		}
 	}

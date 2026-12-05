@@ -50,7 +50,7 @@ func Setup(mgr ctrl.Manager, o tjcontroller.Options) error {
 	var initializers managed.InitializerChain
 	eventHandler := handler.NewEventHandler(handler.WithLogger(o.Logger.WithValues("gvk", v1alpha1.VaultCredential_GroupVersionKind)))
 	opts := []managed.ReconcilerOption{
-		managed.WithExternalConnecter(lateinit.Connecter(
+		managed.WithExternalConnecter(lateinit.Connecter(o.Provider.Resources["anthropic_beta_vault_credential"],
 			tjcontroller.NewTerraformPluginFrameworkConnector(mgr.GetClient(), o.SetupFn, o.Provider.Resources["anthropic_beta_vault_credential"], o.OperationTrackerStore,
 				tjcontroller.WithTerraformPluginFrameworkLogger(o.Logger),
 				tjcontroller.WithTerraformPluginFrameworkMetricRecorder(metrics.NewMetricRecorder(v1alpha1.VaultCredential_GroupVersionKind, mgr, o.PollInterval)),

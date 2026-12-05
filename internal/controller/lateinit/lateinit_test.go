@@ -6,11 +6,14 @@ package lateinit
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	ujconfig "github.com/crossplane/upjet/v2/pkg/config"
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
 )
@@ -65,7 +68,7 @@ func TestObserve(t *testing.T) {
 		{name: "the object does not exist", mg: agent(xpv2.ManagementActionAll), obs: managed.ExternalObservation{}, lateInit: lossy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ec, err := Connecter(observe(tc.obs, tc.lateInit)).Connect(context.Background(), tc.mg)
+			ec, err := Connecter(nil, observe(tc.obs, tc.lateInit)).Connect(context.Background(), tc.mg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,7 +98,7 @@ func TestObserveKeepsWhatThePersonSet(t *testing.T) {
 	mg.Spec.ForProvider.Multiagent = &v1alpha1.MultiagentParameters{Coordinator: &v1alpha1.CoordinatorParameters{
 		Agents: []v1alpha1.AgentsParameters{{Agent: &v1alpha1.AgentsAgentParameters{ID: new("agent_other")}}},
 	}}
-	ec, err := Connecter(observe(managed.ExternalObservation{ResourceExists: true}, func(a *v1alpha1.Agent) {
+	ec, err := Connecter(nil, observe(managed.ExternalObservation{ResourceExists: true}, func(a *v1alpha1.Agent) {
 		a.Spec.ForProvider.Description = new("console")
 	})).Connect(context.Background(), mg)
 	if err != nil {
@@ -117,11 +120,128 @@ func TestObserveError(t *testing.T) {
 		}}, nil
 	})
 	mg := agent(xpv2.ManagementActionAll)
-	ec, err := Connecter(c).Connect(context.Background(), mg)
+	ec, err := Connecter(nil, c).Connect(context.Background(), mg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ec.Observe(context.Background(), mg); !errors.Is(err, want) {
 		t.Errorf("Observe() error = %v, want %v", err, want)
+	}
+}
+
+// mcpAgent holds, in the API, one URL MCP server named tools: its URL, being
+// sensitive, never reaches status.atProvider.
+func mcpAgent() *v1alpha1.Agent {
+	a := agent(xpv2.ManagementActionAll)
+	a.Status.AtProvider.Multiagent = nil
+	a.Status.AtProvider.McpServers = []v1alpha1.McpServersObservation{{URL: &v1alpha1.URLObservation{Name: new("tools")}}}
+	return a
+}
+
+// copyServers is what Upjet's late-init makes of the MCP servers: the name,
+// and no urlSecretRef.
+func copyServers(a *v1alpha1.Agent) {
+	a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{Name: new("tools")}}}
+}
+
+func secretRef(name, key string) *xpv2.LocalSecretKeySelector {
+	return &xpv2.LocalSecretKeySelector{LocalSecretReference: xpv2.LocalSecretReference{Name: name}, Key: key}
+}
+
+// TestObserveRefusesUnfillableSecretRefs: late-init creating an MCP server
+// whose URL it cannot copy is refused with an error naming the field and its
+// Secret reference; one the spec declares, in forProvider or in initProvider,
+// is not.
+func TestObserveRefusesUnfillableSecretRefs(t *testing.T) {
+	exists := managed.ExternalObservation{ResourceExists: true}
+	for _, tc := range []struct {
+		name    string
+		mg      func() *v1alpha1.Agent
+		refused bool
+	}{
+		{name: "left out of the spec", mg: mcpAgent, refused: true},
+		{name: "declared in forProvider", mg: func() *v1alpha1.Agent {
+			a := mcpAgent()
+			a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
+				Name: new("tools"), URLSecretRef: secretRef("mcp", "url")}}}
+			return a
+		}},
+		{name: "declared in initProvider without a Secret name", mg: func() *v1alpha1.Agent {
+			a := mcpAgent()
+			a.Spec.InitProvider.McpServers = []v1alpha1.McpServersInitParameters{{URL: &v1alpha1.URLInitParameters{
+				Name: new("tools"), URLSecretRef: secretRef("", "url")}}}
+			return a
+		}, refused: true},
+		{name: "declared in initProvider", mg: func() *v1alpha1.Agent {
+			a := mcpAgent()
+			a.Spec.InitProvider.McpServers = []v1alpha1.McpServersInitParameters{{URL: &v1alpha1.URLInitParameters{
+				Name: new("tools"), URLSecretRef: secretRef("mcp", "url")}}}
+			return a
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mg := tc.mg()
+			lateInit := copyServers
+			if mg.Spec.ForProvider.McpServers != nil {
+				// Late-init does not touch what the spec sets.
+				lateInit = func(a *v1alpha1.Agent) { a.Spec.ForProvider.Description = new("console") }
+			}
+			ec, err := Connecter(nil, observe(exists, lateInit)).Connect(context.Background(), mg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = ec.Observe(context.Background(), mg)
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("Observe() error = %v, want none", err)
+				}
+				// Declared in either place, forProvider ends up holding it.
+				if got := mg.Spec.ForProvider.McpServers; len(got) != 1 || got[0].URL == nil ||
+					!reflect.DeepEqual(got[0].URL.URLSecretRef, secretRef("mcp", "url")) {
+					t.Errorf("spec.forProvider.mcpServers = %+v, want the server with urlSecretRef mcp/url", got)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Observe() took an MCP server whose URL late-init cannot copy")
+			}
+			for _, want := range []string{"mcpServers[0].url", "urlSecretRef", "declare mcpServers"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Observe() error = %q, want it to name %q", err, want)
+				}
+			}
+			if mg.Spec.ForProvider.McpServers != nil {
+				t.Errorf("spec.forProvider.mcpServers = %+v after the refusal, want the spec put back", mg.Spec.ForProvider.McpServers)
+			}
+		})
+	}
+}
+
+// TestObserveSkipsIgnoredPaths: an empty object the observation holds at a
+// path the resource's late-init ignores is not copied.
+func TestObserveSkipsIgnoredPaths(t *testing.T) {
+	mg := agent(xpv2.ManagementActionAll)
+	r := &ujconfig.Resource{}
+	r.LateInitializer.IgnoredFields = []string{"multiagent.coordinator.agents.self"}
+	ec, err := Connecter(r, observe(managed.ExternalObservation{ResourceExists: true}, lossy)).Connect(context.Background(), mg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ec.Observe(context.Background(), mg); err != nil {
+		t.Fatal(err)
+	}
+	if mg.Spec.ForProvider.Multiagent.Coordinator.Agents[0].Self != nil {
+		t.Error("filled self, which late-init ignores")
+	}
+}
+
+func TestJSONPath(t *testing.T) {
+	got := strings.Join(jsonPath("multiagent.multiagent_20261001.advisor"), ".")
+	if want := "multiagent.multiagent20261001.advisor"; got != want {
+		t.Errorf("jsonPath = %s, want %s", got, want)
+	}
+	if got := strings.Join(jsonPath("tools.agent_toolset_20260401.configs.web_fetch.url_sources"), "."); got !=
+		"tools.agentToolset20260401.configs.webFetch.urlSources" {
+		t.Errorf("jsonPath = %s", got)
 	}
 }

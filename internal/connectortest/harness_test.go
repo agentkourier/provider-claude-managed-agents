@@ -86,7 +86,7 @@ func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url s
 			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
 		}, nil
 	}, true)
-	conn := lateinit.Connecter(tjcontroller.NewTerraformPluginFrameworkConnector(kube, setup, r,
+	conn := lateinit.Connecter(r, tjcontroller.NewTerraformPluginFrameworkConnector(kube, setup, r,
 		tjcontroller.NewOperationStore(logging.NewNopLogger()),
 		tjcontroller.WithTerraformPluginFrameworkManagementPolicies(true),
 		tjcontroller.WithTerraformPluginFrameworkLogger(logging.NewNopLogger())))

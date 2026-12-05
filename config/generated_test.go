@@ -5,7 +5,6 @@ package config_test
 
 import (
 	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -234,9 +233,6 @@ type tfBlock struct {
 
 type tfAttribute struct {
 	Sensitive  bool     `json:"sensitive"`
-	Optional   bool     `json:"optional"`
-	Required   bool     `json:"required"`
-	Computed   bool     `json:"computed"`
 	NestedType *tfBlock `json:"nested_type"`
 }
 
@@ -329,108 +325,4 @@ func TestSkillHasNoFileSource(t *testing.T) {
 			t.Errorf("%s has sourceSha256", section.name)
 		}
 	}
-}
-
-// adoptionTested lists the nested attributes with an empty variant, under no
-// ignored or required attribute, that connectortest's
-// TestAdoptionKeepsTheObject adopts: late-init fills them, and the generated
-// controllers' lateinit.Connecter copies the empty variant late-init skips.
-var adoptionTested = []string{
-	"anthropic_beta_agent.multiagent.coordinator.agents",
-	"anthropic_beta_agent.tools.agent_toolset_20260401.configs.web_fetch.url_sources.client_tool_results",
-	"anthropic_beta_agent.tools.agent_toolset_20260401.configs.web_fetch.url_sources.server_tool_results",
-}
-
-// TestLateInitEmptyVariantsCovered walks every served resource's schema for a
-// nested attribute with a variant that is an object with no attributes
-// (execution_identity's service_account, a coordinator agent's self). Upjet's
-// late-init allocates such a parent and skips the empty variant. Each must be
-// one of:
-//   - in LateInitializer.IgnoredFields, or under an attribute that is: for
-//     an optional+computed parent, which Terraform keeps from state when the
-//     spec leaves it out;
-//   - under a required attribute: the spec always sets it, and late-init does
-//     not descend into what the spec sets;
-//   - in adoptionTested, adopted by a connector test that proves the value
-//     survives.
-func TestLateInitEmptyVariantsCovered(t *testing.T) {
-	schema := loadResourceSchemas(t)
-	pc := config.GetProviderNamespaced()
-	var found []string
-	for name := range config.Kinds {
-		ignored := map[string]bool{}
-		for _, f := range pc.Resources[name].LateInitializer.IgnoredFields {
-			ignored[f] = true
-		}
-		for _, p := range emptyVariantParents(schema[name].Block, nil, false) {
-			path := strings.Join(p.path, ".")
-			found = append(found, name+"."+path)
-			switch {
-			case coveredBy(p.path, ignored), p.underRequired, slices.Contains(adoptionTested, name+"."+path):
-			case p.computed:
-				t.Errorf("%s.%s is optional and computed with an empty variant: add it, or a parent, to LateInitializer.IgnoredFields", name, path)
-			default:
-				t.Errorf("%s.%s has an empty variant: adopt it in connectortest's TestAdoptionKeepsTheObject and list it in adoptionTested", name, path)
-			}
-		}
-	}
-	slices.Sort(found)
-	t.Logf("attributes with an empty variant (%d):\n%s", len(found), strings.Join(found, "\n"))
-
-	// A schema dump that lost its flags or nested types would pass the walk
-	// above vacuously.
-	for _, want := range append([]string{
-		"anthropic_beta_agent.execution_identity",
-		"anthropic_beta_agent.multiagent.multiagent_20261001.advisor",
-		"anthropic_beta_agent.multiagent.multiagent_20261001.subagents",
-		"anthropic_beta_agent.multiagent.multiagent_20261001.subagents.enabled.predefined_agents",
-		"anthropic_beta_agent.multiagent.multiagent_20261001.workflows",
-		"anthropic_beta_environment.config",
-		"anthropic_beta_environment.config.cloud.networking",
-		"anthropic_beta_vault_credential.auth.environment_variable.networking",
-		"anthropic_beta_vault_credential.auth.mcp_oauth.refresh.token_endpoint_auth",
-	}, adoptionTested...) {
-		if !slices.Contains(found, want) {
-			t.Errorf("the walk no longer finds %s", want)
-		}
-	}
-}
-
-type emptyVariantParent struct {
-	path          []string
-	computed      bool
-	underRequired bool
-}
-
-// emptyVariantParents lists every nested attribute under b that has a nested
-// attribute with no attributes of its own. underRequired is whether b is
-// under a required attribute.
-func emptyVariantParents(b tfBlock, prefix []string, underRequired bool) []emptyVariantParent {
-	var out []emptyVariantParent
-	for name, a := range b.Attributes {
-		if a.NestedType == nil {
-			continue
-		}
-		path := append(slices.Clone(prefix), name)
-		required := underRequired || a.Required
-		if slices.ContainsFunc(slices.Collect(maps.Values(a.NestedType.Attributes)),
-			func(v tfAttribute) bool { return v.NestedType != nil && len(v.NestedType.Attributes) == 0 }) {
-			out = append(out, emptyVariantParent{path: path, computed: a.Optional && a.Computed, underRequired: required})
-		}
-		out = append(out, emptyVariantParents(*a.NestedType, path, required)...)
-	}
-	for name, bt := range b.BlockTypes {
-		out = append(out, emptyVariantParents(bt.Block, append(slices.Clone(prefix), name), underRequired)...)
-	}
-	return out
-}
-
-// coveredBy reports whether path, or an attribute above it, is ignored.
-func coveredBy(path []string, ignored map[string]bool) bool {
-	for i := range path {
-		if ignored[strings.Join(path[:i+1], ".")] {
-			return true
-		}
-	}
-	return false
 }

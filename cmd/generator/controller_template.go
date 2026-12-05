@@ -22,7 +22,8 @@ const lateInitPackage = "/internal/controller/lateinit"
 func controllerTemplate(modulePath string) (string, error) {
 	edits := [][2]string{
 		{"\t{{ .Imports }}\n", "\t\"" + modulePath + lateInitPackage + "\"\n\t{{ .Imports }}\n"},
-		{"managed.WithExternalConnecter(\n", "managed.WithExternalConnecter(lateinit.Connecter(\n"},
+		{"managed.WithExternalConnecter(\n",
+			"managed.WithExternalConnecter(lateinit.Connecter(o.Provider.Resources[\"{{ .ResourceType }}\"],\n"},
 		{"\t\t),\n\t\tmanaged.WithLogger(", "\t\t)),\n\t\tmanaged.WithLogger("},
 	}
 	t := templates.ControllerTemplate
