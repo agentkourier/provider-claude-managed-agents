@@ -228,8 +228,13 @@ func (h *harness) poll() string {
 	return "none"
 }
 
+// writeCounter is a fake API that counts the requests other than GETs.
+type writeCounter interface {
+	writeCount() int
+}
+
 // settle polls three times and fails if any poll acts or the API is written.
-func (h *harness) settle(api *fakeAgents) {
+func (h *harness) settle(api writeCounter) {
 	h.t.Helper()
 	before := api.writeCount()
 	for i := range 3 {

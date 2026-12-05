@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -278,4 +279,50 @@ func sensitivePaths(b tfBlock, prefix []string) [][]string {
 		out = append(out, sensitivePaths(bt.Block, append(slices.Clone(prefix), name))...)
 	}
 	return out
+}
+
+// TestSkillHasNoFileSource: neither the generated Skill types nor its CRD
+// have a file's source (a path on the provider's disk) or source_sha256, so
+// a Skill cannot carry one to the Terraform provider.
+func TestSkillHasNoFileSource(t *testing.T) {
+	for _, typ := range []any{v1alpha1.FileParameters{}, v1alpha1.FileInitParameters{}, v1alpha1.FileObservation{}} {
+		rt := reflect.TypeOf(typ)
+		for i := range rt.NumField() {
+			if tag := rt.Field(i).Tag.Get("json"); strings.Split(tag, ",")[0] == "source" {
+				t.Errorf("%s has the field %s (json %q)", rt.Name(), rt.Field(i).Name, tag)
+			}
+		}
+		if _, ok := rt.FieldByName("Content"); !ok {
+			t.Errorf("%s has no Content: the walk above checks the wrong type", rt.Name())
+		}
+	}
+	if _, ok := reflect.TypeOf(v1alpha1.SkillObservation{}).FieldByName("SourceSha256"); ok {
+		t.Error("SkillObservation has SourceSha256")
+	}
+
+	crd := loadCRDs(t)["Skill"]
+	root := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties
+	for _, section := range []struct {
+		name  string
+		props apiextensionsv1.JSONSchemaProps
+	}{
+		{"spec.forProvider", root["spec"].Properties["forProvider"]},
+		{"spec.initProvider", root["spec"].Properties["initProvider"]},
+		{"status.atProvider", root["status"].Properties["atProvider"]},
+	} {
+		file, ok := descend(section.props, []string{"file"})
+		if !ok {
+			t.Errorf("%s has no file", section.name)
+			continue
+		}
+		if _, ok := file.Properties["content"]; !ok {
+			t.Errorf("%s.file has no content: the check below looks in the wrong place", section.name)
+		}
+		if _, ok := file.Properties["source"]; ok {
+			t.Errorf("%s.file has source", section.name)
+		}
+		if _, ok := section.props.Properties["sourceSha256"]; ok {
+			t.Errorf("%s has sourceSha256", section.name)
+		}
+	}
 }

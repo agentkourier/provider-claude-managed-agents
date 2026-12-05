@@ -95,7 +95,7 @@ func configure(p *ujconfig.Provider) {
 	}
 	for _, name := range protectedResources {
 		p.AddResourceConfigurator(name, func(r *ujconfig.Resource) {
-			r.TerraformConfigurationInjector = injectDeletionProtectionDefault
+			r.TerraformConfigurationInjector = chainInjectors(r.TerraformConfigurationInjector, injectDeletionProtectionDefault)
 			// A spec that set deletion_protection true and later drops the
 			// field must end up unprotected. Late-initialized, the true in
 			// state would be copied back into spec, where the injector takes
@@ -115,6 +115,8 @@ func configure(p *ujconfig.Provider) {
 	p.AddResourceConfigurator("anthropic_beta_agent", func(r *ujconfig.Resource) {
 		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "execution_identity")
 	})
+
+	p.AddResourceConfigurator("anthropic_beta_skill", configureSkill)
 
 	p.AddResourceConfigurator("anthropic_beta_vault_credential", func(r *ujconfig.Resource) {
 		r.References["vault_id"] = ujconfig.Reference{
