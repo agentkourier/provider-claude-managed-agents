@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 func TestParseEnvFile(t *testing.T) {
@@ -151,5 +154,72 @@ func TestRunReadsTheEnvFile(t *testing.T) {
 		if strings.Contains(out.String(), testAPIKey) || strings.Contains(out.String(), "fake-2222") {
 			t.Errorf("the output shows a key:\n%s", out.String())
 		}
+	}
+}
+
+// A leading UTF-8 byte order mark, as some editors write, is not part of the
+// first name.
+func TestParseEnvFileBOM(t *testing.T) {
+	got, err := parseEnvFile(strings.NewReader("\uFEFFFIRST=fake-0000\nSECOND=\uFEFFkept\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["FIRST"] != "fake-0000" || got["SECOND"] != "\uFEFFkept" {
+		t.Errorf("parsed %q, want FIRST without the mark, and a mark elsewhere kept", got)
+	}
+}
+
+// A required variable the environment sets empty, while the env file has it,
+// is refused as set but empty in the environment, not as unset.
+func TestRefusalNamesAnEmptyEnvironmentKey(t *testing.T) {
+	v := vars{lookup: lookup(map[string]string{envAPIKey: "", envContext: "kind-livecheck-test"}),
+		file: map[string]string{envAPIKey: testAPIKey}, path: ".env"}
+	_, err := loadConfig(v, false)
+	want := "set but empty in the environment, which wins over .env: " + envAPIKey
+	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "unset:") {
+		t.Errorf("loadConfig = %v, want it to say %q and not unset", err, want)
+	}
+	delete(v.file, envAPIKey)
+	if _, err := loadConfig(v, false); err == nil || !strings.Contains(err.Error(), "unset: "+envAPIKey) {
+		t.Errorf("with no key in .env: %v, want unset", err)
+	}
+}
+
+// The key is scrubbed before any variable is checked: an error that quotes a
+// value pasted in the wrong place does not show the key.
+func TestRunScrubsTheKeyBeforeTheChecks(t *testing.T) {
+	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envBaseURL: testAPIKey}
+	var out bytes.Buffer
+	connects := 0
+	code := run(context.Background(), env{lookup: lookup(vars), out: &out,
+		connect: func(context.Context, *config) (*session, error) {
+			connects++
+			return nil, errors.New("connect must not be called")
+		}}, false)
+	if code != 2 || connects != 0 || !strings.Contains(out.String(), envBaseURL) || strings.Contains(out.String(), testAPIKey) {
+		t.Errorf("run = %d, %d connects, output %q; want 2, none, and the refusal without the key", code, connects, out.String())
+	}
+}
+
+// A key from the environment gets a pause after the banner, before the run
+// makes anything; Ctrl-C in it stops the run with nothing made.
+func TestRunPausesForAnEnvironmentKey(t *testing.T) {
+	kube := newFakeKube(t)
+	_, ws := newFakeWorkspace(t)
+	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envOnly: "nothing"}
+	ctx, cancel := context.WithCancel(context.Background())
+	var out bytes.Buffer
+	code := run(ctx, env{lookup: lookup(vars), envFile: ".env", out: &out, pause: time.Hour,
+		connect: func(context.Context, *config) (*session, error) {
+			cancel() // Ctrl-C while the run waits
+			return &session{kube: kube, ws: ws, close: func() {}}, nil
+		}}, false)
+	if code != 1 || !strings.Contains(out.String(), "key from the environment\nThe key is the environment's, which wins over "+
+		".env: starting in 1h0m0s") || !strings.Contains(out.String(), "stopped before it made anything") {
+		t.Errorf("run = %d; output:\n%s", code, out.String())
+	}
+	var nss corev1.NamespaceList
+	if err := kube.List(context.Background(), &nss); err != nil || len(nss.Items) != 0 {
+		t.Errorf("the run made namespaces: %v %v", nss.Items, err)
 	}
 }

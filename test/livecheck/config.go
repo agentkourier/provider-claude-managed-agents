@@ -29,6 +29,10 @@ const (
 	envProviderLog = "LIVECHECK_PROVIDER_LOG"
 )
 
+// keyFromEnvironment is the banner's keySource for a key the environment set:
+// such a key may be a profile-wide one rather than the test key in .env.
+const keyFromEnvironment = "key from the environment"
+
 // Defaults for the optional variables.
 const (
 	defaultPoll  = 15 * time.Second
@@ -121,15 +125,27 @@ func required(fake bool) []string {
 func loadConfig(v vars, fake bool) (config, error) {
 	getenv := v.get
 	need := required(fake)
-	var missing []string
+	var missing, shadowed []string
 	for _, name := range need {
-		if getenv(name) == "" {
+		if getenv(name) != "" {
+			continue
+		}
+		if v.source(name) == "the environment" && v.file[name] != "" {
+			shadowed = append(shadowed, name)
+		} else {
 			missing = append(missing, name)
 		}
 	}
-	if len(missing) > 0 {
-		return config{}, fmt.Errorf("the livecheck needs %s; unset: %s", strings.Join(need, " and "),
-			strings.Join(missing, ", "))
+	if len(missing)+len(shadowed) > 0 {
+		var why []string
+		if len(missing) > 0 {
+			why = append(why, "unset: "+strings.Join(missing, ", "))
+		}
+		if len(shadowed) > 0 {
+			why = append(why, fmt.Sprintf("set but empty in the environment, which wins over %s: %s", v.path,
+				strings.Join(shadowed, ", ")))
+		}
+		return config{}, fmt.Errorf("the livecheck needs %s; %s", strings.Join(need, " and "), strings.Join(why, "; "))
 	}
 	cfg := config{
 		apiKey: redacted(getenv(envAPIKey)), baseURL: getenv(envBaseURL), clusterContext: getenv(envContext),

@@ -29,6 +29,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -56,7 +57,8 @@ func main() {
 		"an env file of NAME=value lines that fills the variables the environment leaves unset; empty for none")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, env{lookup: os.LookupEnv, envFile: *envFile, out: os.Stdout, connect: connect}, *fake)
+	code := run(ctx, env{lookup: os.LookupEnv, envFile: *envFile, out: os.Stdout, connect: connect,
+		pause: environmentKeyPause}, *fake)
 	stop()
 	os.Exit(code)
 }
@@ -69,7 +71,14 @@ type env struct {
 	envFile string
 	out     io.Writer
 	connect func(ctx context.Context, cfg *config) (*session, error)
+	// pause is how long the run waits, after its banner and before it makes
+	// anything, when the key came from the environment; 0 for no wait.
+	pause time.Duration
 }
+
+// environmentKeyPause is the wait a key from the environment gets: time to
+// read the banner and Ctrl-C a run with a key that was not meant.
+const environmentKeyPause = 5 * time.Second
 
 // session is a run's clients.
 type session struct {
@@ -106,6 +115,11 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 		}
 		v.file = file
 	}
+	// The key is a secret before it is checked: an error about another
+	// variable can quote a value that is the key, pasted in the wrong place.
+	if key := v.get(envAPIKey); key != "" {
+		out.add(key, base64.StdEncoding.EncodeToString([]byte(key)))
+	}
 	cfg, err := loadConfig(v, fake)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "livecheck:", err)
@@ -136,6 +150,16 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 	}
 	_, _ = fmt.Fprintf(out, "livecheck run %s against %s, cluster context %s, %s\n", prefix, cfg.target(),
 		cfg.clusterContext, cfg.keySource)
+	if cfg.keySource == keyFromEnvironment {
+		_, _ = fmt.Fprintf(out, "The key is the environment's, which wins over %s: starting in %s; Ctrl-C now if it is "+
+			"not the key you meant\n", cmp.Or(e.envFile, "an env file"), e.pause)
+		select {
+		case <-ctx.Done():
+			_, _ = fmt.Fprintln(out, "livecheck: stopped before it made anything")
+			return 1
+		case <-time.After(e.pause):
+		}
+	}
 	err = l.run(ctx)
 	l.rep.summary()
 	if err != nil {

@@ -164,11 +164,13 @@ wins over `.env`. So `LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e make livec
 whatever `.env` says. The key follows the same rule, and that is a risk: an `ANTHROPIC_API_KEY` exported for every
 shell (a production key in a profile, say) wins over the test workspace's key in `.env`, and the run creates and
 deletes objects with it. The run's first line says where the key came from, `key from the environment` or
-`key from .env`, and never shows any of it; stop the run (Ctrl-C, which still cleans up) if it is not the one you
-meant, and `unset ANTHROPIC_API_KEY` first.
+`key from .env`, and never shows any of it. With a key from the environment the run then waits 5 seconds, saying so,
+before it makes anything: Ctrl-C then stops it with nothing made. If it is not the key you meant, `unset
+ANTHROPIC_API_KEY` and run again. A key exported empty also wins: the run refuses to start and says the key is set but
+empty in the environment, which wins over `.env`.
 
 The livecheck parses `.env` itself and runs or expands nothing in it. Each line is blank, a comment (starting with
-`#`), or `NAME=value`, optionally after `export `. A value is taken as written: unquoted with no blank or quote in it,
+`#`), or `NAME=value`, optionally after `export `; a UTF-8 byte order mark at the start of the file is ignored. A value is taken as written: unquoted with no blank or quote in it,
 or wholly in matching single or double quotes (removed). A name set twice takes its last value. Any other line stops
 the run before it makes anything, exit code 2, with the line's number and none of its text.
 
@@ -218,3 +220,4 @@ after one change, and the key's scope. Record them with the release that was che
 | Cleanup of the API | 5 minutes, after the cluster's | What is left is reported with the prefix to find it by. |
 | One request to the cluster | 30 seconds | The request fails, and with it the step or that part of the cleanup. |
 | `LIVECHECK_POLL` | 1s to 5m | It refuses to start. |
+| The wait before a run with a key from the environment makes anything | 5 seconds | The run goes on; Ctrl-C in the wait stops it with nothing made, exit code 1. |

@@ -36,7 +36,7 @@ func readEnvFile(path string) (map[string]string, error) {
 }
 
 // parseEnvFile parses an env file. It runs nothing and expands nothing: each
-// line is blank, a comment (its first non-blank character is #), or
+// line (after a leading UTF-8 byte order mark) is blank, a comment (its first non-blank character is #), or
 // NAME=value, optionally after "export ". A value is taken as written: either
 // unquoted, with no blank in it, or wholly in matching single or double quotes,
 // which are removed and may hold anything but that quote. A name set twice
@@ -48,7 +48,12 @@ func parseEnvFile(r io.Reader) (map[string]string, error) {
 	n := 0
 	for s.Scan() {
 		n++
-		line := strings.TrimSpace(strings.TrimSuffix(s.Text(), "\r"))
+		text := s.Text()
+		if n == 1 {
+			// An editor may start the file with a UTF-8 byte order mark.
+			text = strings.TrimPrefix(text, "\ufeff")
+		}
+		line := strings.TrimSpace(strings.TrimSuffix(text, "\r"))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
