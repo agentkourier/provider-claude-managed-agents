@@ -1,0 +1,1468 @@
+name: anthropics/anthropic
+resources:
+    anthropic_beta_agent:
+        subCategory: ""
+        description: A Managed Agents agent.
+        name: anthropic_beta_agent
+        title: anthropic_beta_agent Resource - Anthropic
+        examples:
+            - name: example_beta_agent
+              manifest: |-
+                {
+                  "description": "A general-purpose starter agent.",
+                  "metadata": {
+                    "foo": "bar"
+                  },
+                  "model": {
+                    "effort": "high",
+                    "id": "claude-opus-5-5",
+                    "speed": "standard"
+                  },
+                  "multiagent": {
+                    "multiagent_20261001": {
+                      "workflows": {
+                        "enabled": {}
+                      }
+                    }
+                  },
+                  "name": "My First Agent",
+                  "system": "You are a general-purpose agent that can research, write code, run commands, and use connected tools to complete the user's task end to end.",
+                  "tools": [
+                    {
+                      "agent_toolset_20260401": {}
+                    }
+                  ]
+                }
+        argumentDocs:
+            advisor: (Attributes) (see below for nested schema)
+            agent: (Attributes) (see below for nested schema)
+            agent_toolset_20260401: (Attributes) (see below for nested schema)
+            agents: (Attributes List) Agents the coordinator may spawn as session threads. 1–20 entries. Each entry is an agent ID string, a versioned {"type":"agent","id","version"} reference, or {"type":"self"} to allow recursive self-invocation. Entries must reference distinct agents (after resolving self and string forms); at most one self. Referenced agents must exist, must not be archived, and must not themselves have multiagent set (depth limit 1). (see below for nested schema)
+            all: (Attributes) (see below for nested schema)
+            allowed_domains: (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+            anthropic: (Attributes) (see below for nested schema)
+            archived_at: (String) When the agent was archived. Null if not archived.
+            aws_role: (Attributes) (see below for nested schema)
+            bash: (Attributes) (see below for nested schema)
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            blocked_domains: (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+            city: (String) City name.
+            client_tool_results: '(Attributes) Which custom tools'' results contribute URLs that may be fetched: "all" (the default), "none", or an only or except list. Each name in a list must be a custom tool in the same tools array. (see below for nested schema)'
+            configs: (Attributes List) Per-tool configuration overrides. (see below for nested schema)
+            coordinator: (Attributes) (see below for nested schema)
+            country: (String) Two-letter ISO 3166-1 country code, uppercase.
+            created_at: (String) A timestamp in RFC 3339 format
+            custom: (Attributes) (see below for nested schema)
+            default_config: (Attributes) Default configuration applied to all tools in this set. (see below for nested schema)
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the agent, which archives it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            description: (String) Description of what the agent does.
+            disabled: (Attributes) (see below for nested schema)
+            edit: (Attributes) (see below for nested schema)
+            effort: |-
+                (String) How hard Claude works on each inference call. Accepts a bare level string ("high") or {"type": "high"}. On create, omitting it resolves the per-model default; on update, omitting it leaves the stored value unchanged.
+                Available values: "low", "medium", "high", "xhigh", "max".
+            enabled: (Attributes) (see below for nested schema)
+            except: (Attributes) (see below for nested schema)
+            execution_identity: '(Attributes) Execution principal for runs of this agent. Omitting it, sending null, or sending {"type": "service_account"} stores the default. (see below for nested schema)'
+            glob: (Attributes) (see below for nested schema)
+            grep: (Attributes) (see below for nested schema)
+            id: (String) The ID of this resource.
+            inference_geo: (String) Geographic region for model inference. When unset, requests fall through to the workspace's default_inference_geo. On update, model is whole-object replacement — omitting inference_geo clears it.
+            inline_agents: |-
+                (String) Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                Available values: "enabled", "disabled".
+            input_schema: (String) JSON Schema defining the expected input parameters for the tool.
+            max_content_tokens: (Number) Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+            mcp_server_name: (String) Name of the MCP server. Must match a server name from the mcp_servers array. 1-255 characters.
+            mcp_servers: (Attributes List) MCP servers this agent connects to. Maximum 20. Names must be unique within the array. Every server must be referenced by an mcp_toolset in tools; unreferenced servers are rejected. See the MCP connector guide. (see below for nested schema)
+            mcp_toolset: (Attributes) (see below for nested schema)
+            metadata: (Map of String) Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+            model: (Attributes) Model identifier. Accepts the model string, e.g. claude-opus-5-5, or a model_config object for additional configuration control (see below for nested schema)
+            multiagent: (Attributes) Multiagent orchestration configuration. (see below for nested schema)
+            multiagent_20261001: (Attributes) (see below for nested schema)
+            name: (String) Human-readable name for the agent.
+            none: (Attributes) (see below for nested schema)
+            only: (Attributes) (see below for nested schema)
+            permission_policy: |-
+                (String) Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                Available values: "always_allow", "always_ask", "auto".
+            predefined_agents: (Attributes List) Predefined agents that this agent can spawn as session threads. At most 20. Defaults to null. Null and an empty list both mean no predefined agents. This list is separate from workflows.predefined_agents, and an agent in one list is not added to the other. (see below for nested schema)
+            read: (Attributes) (see below for nested schema)
+            region: (String) Region or state name.
+            role_arn: (String) The IAM role's ARN, e.g. "arn:aws:iam::123456789012:role/my-agent-runner". Maximum 2048 characters.
+            self: (Attributes) If this entry is replaced with another agent outside Terraform, the plan does not show the change. (see below for nested schema)
+            server_tool_results: '(Attributes) Which of the web_search and web_fetch tools'' results contribute URLs that may be fetched: "all" (the default), "none", or an only or except list. Each name in a list must be "web_search" or "web_fetch". (see below for nested schema)'
+            service_account: (Attributes) (see below for nested schema)
+            skill_id: (String) Identifier of the Anthropic skill (e.g., "xlsx").
+            skills: (Attributes List) Skills available to the agent. (see below for nested schema)
+            speed: |-
+                (String) Inference speed mode. fast provides significantly faster output token generation at premium pricing. Defaults to standard. Not all models support fast; invalid combinations are rejected at create time.
+                Available values: "standard", "fast".
+            subagents: (Attributes) Whether the agent can spawn session threads. Defaults to enabled. (see below for nested schema)
+            system: (String) System prompt for the agent.
+            timezone: (String) IANA timezone identifier, e.g. "America/Los_Angeles".
+            tools: (Attributes List) Tool configurations available to the agent. Maximum of 256 tools across all toolsets allowed. (see below for nested schema)
+            updated_at: (String) A timestamp in RFC 3339 format
+            url: (Attributes) (see below for nested schema)
+            url_sources: (Attributes) Which sources contribute URLs the tool may fetch. Omit to allow every source. (see below for nested schema)
+            user_input: |-
+                (String) Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                Available values: "all", "none".
+            user_location: (Attributes) Approximate user location for search result localization. (see below for nested schema)
+            version: (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+            web_fetch: (Attributes) (see below for nested schema)
+            web_search: (Attributes) (see below for nested schema)
+            workflows: (Attributes) Whether the agent can start workflow runs. Defaults to enabled. (see below for nested schema)
+            write: (Attributes) (see below for nested schema)
+        importStatements:
+            - terraform import anthropic_beta_agent.example_beta_agent '<agent_id>'
+    anthropic_beta_bedrock_agent:
+        subCategory: ""
+        description: A Managed Agents agent on Amazon Bedrock.
+        name: anthropic_beta_bedrock_agent
+        title: anthropic_beta_bedrock_agent Resource - Anthropic
+        examples:
+            - name: example_beta_bedrock_agent
+              manifest: |-
+                {
+                  "description": "A general-purpose starter agent.",
+                  "execution_identity": {
+                    "aws_role": {
+                      "role_arn": "arn:aws:iam::111122223333:role/ExampleAgentRole"
+                    }
+                  },
+                  "metadata": {
+                    "foo": "bar"
+                  },
+                  "model": {
+                    "id": "us.anthropic.claude-sonnet-5-5"
+                  },
+                  "multiagent": {
+                    "coordinator": {
+                      "agents": [
+                        {
+                          "self": {}
+                        }
+                      ]
+                    }
+                  },
+                  "name": "My First Agent",
+                  "skills": [
+                    {
+                      "sandbox_path": {
+                        "path": "/workspace/skills"
+                      }
+                    }
+                  ],
+                  "system": "You are a general-purpose agent that can research, write code, run commands, and use connected tools to complete the user's task end to end.",
+                  "tools": [
+                    {
+                      "agent_toolset_20260401": {}
+                    }
+                  ]
+                }
+        argumentDocs:
+            agent: (Attributes) (see below for nested schema)
+            agent_toolset_20260401: (Attributes) (see below for nested schema)
+            agents: (Attributes List) Agents the coordinator may spawn as session threads. 1–20 entries. Each entry is an agent ID string, a versioned {"type":"agent","id","version"} reference, or {"type":"self"} to allow recursive self-invocation. Entries must reference distinct agents (after resolving self and string forms); at most one self. No two entries can name agents with the same name, in any letter case. Referenced agents must exist, must not be archived, and must not themselves have multiagent set (depth limit 1). (see below for nested schema)
+            all: (Attributes) (see below for nested schema)
+            allowed_domains: (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+            archived_at: (String) When the agent was archived. Null if not archived.
+            arn: (String) The IAM role's ARN.
+            aws_agentcore_gateway: (Attributes) (see below for nested schema)
+            aws_role: (Attributes) (see below for nested schema)
+            bash: (Attributes) (see below for nested schema)
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            blocked_domains: (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+            city: (String) City name.
+            client_tool_results: '(Attributes) Which custom tools'' results contribute URLs that may be fetched: "all" (the default), "none", or an only or except list. Each name in a list must be a custom tool in the same tools array. (see below for nested schema)'
+            configs: (Attributes List) Per-tool configuration overrides. (see below for nested schema)
+            coordinator: (Attributes) (see below for nested schema)
+            country: (String) Two-letter ISO 3166-1 country code, uppercase.
+            created_at: (String) When version 1 was created. The same on every version.
+            created_by: (Attributes) The caller that created the agent. The same on every version. Null when no creator was recorded. (see below for nested schema)
+            custom: (Attributes) (see below for nested schema)
+            default_config: (Attributes) Default configuration applied to all tools in this set. (see below for nested schema)
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the agent, which archives it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            description: (String) Description of what the agent does.
+            edit: (Attributes) (see below for nested schema)
+            effort: |-
+                (String) How hard Claude works on each inference call. Accepts a bare level string ("high") or {"type": "high"}. When omitted, the model's default level applies, if the model has one. An agent update that omits it and sends the stored model ID keeps the stored level, if the model still accepts that level.
+                Available values: "low", "medium", "high", "xhigh", "max".
+            enabled: (Boolean) Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+            except: (Attributes) (see below for nested schema)
+            execution_identity: |-
+                (Attributes) The IAM role, in your account, that a session of this agent can take when its create-session request names no role (see the text of execution_identity on create session), as an object: {"type": "aws_role", "role_arn": "<role ARN>"}. This field is required: if a create-agent request names no role, or an empty one, Amazon Bedrock refuses it with a 400 error. The role cannot be set, changed or removed after the agent is created: a different role needs a new agent. This field does not limit the roles of the agent's sessions: a create-session request can name another role. It is not the execution role of the session's sandbox. Only a caller that signs in as an IAM role can send a role, so only such a caller can create an agent.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource. (see below for nested schema)
+            gateway_arn: (String) ARN of the gateway. Each server of an agent names a different gateway.
+            glob: (Attributes) (see below for nested schema)
+            grep: (Attributes) (see below for nested schema)
+            id: (String) Unique identifier of the agent.
+            inference_geo: (String) Geographic region for model inference. When unset, requests fall through to the workspace's default_inference_geo.
+            input_schema: (String) JSON Schema defining the expected input parameters for the tool.
+            issuer: (String) The person's identity provider.
+            max_content_tokens: (Number) Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+            mcp_server_name: (String) Name of the MCP server. Must match a server name from the mcp_servers array. 1-255 characters.
+            mcp_servers: (Attributes List) MCP servers this agent connects to. Maximum 20. Names must be unique within the array. Every server must be referenced by an mcp_toolset in tools; unreferenced servers are rejected. Null is treated as an empty array. (see below for nested schema)
+            mcp_toolset: (Attributes) (see below for nested schema)
+            memory_toolset_20261030: (Attributes) (see below for nested schema)
+            metadata: (Map of String) Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+            model: '(Attributes) Model identifier. Amazon Bedrock takes an inference profile ID, such as us.anthropic.claude-sonnet-5-5. The prefix of the ID, such as us., eu. or global., decides where the model runs. Amazon Bedrock refuses these with a 400 error: a Claude model name (claude-sonnet-5-5), an ID with no geography prefix (anthropic.claude-sonnet-5-5) and an inference profile ARN. Send the inference profile ID as a string, or as id in an object. (see below for nested schema)'
+            mount_path: '(String) Where the folder is mounted in the sandbox: a path under /mnt/ of letters, digits, ., _, - and /, with no empty, "." or ".." segment and no trailing /. Up to 1024 characters, and up to 255 characters in each segment. A segment is the text between two /, or the text after the last /. Not /mnt/workspace, /mnt/memory, or anything under either.'
+            multiagent: '(Attributes) Multiagent orchestration configuration. Amazon Bedrock supports only the coordinator type: a request with any other type fails with a 400 error. (see below for nested schema)'
+            name: (String) Human-readable name for the agent.
+            none: (Attributes) (see below for nested schema)
+            only: (Attributes) (see below for nested schema)
+            path: (String) Absolute path of the folder. Up to 1024 printable ASCII characters, with no ".." segment and no template variable. Not /mnt/memory or anything under it, because sessions write there.
+            permission_policy: |-
+                (String) Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                Available values: "always_allow", "always_ask", "auto".
+            person_actor: (Attributes) (see below for nested schema)
+            read: (Attributes) (see below for nested schema)
+            region: (String) AWS Region of the bucket, such as us-east-1.
+            resource_arn: (String) ARN of the agent itself, not of an IAM role. It never changes. Null for an agent that was created without one.
+            role_actor: (Attributes) (see below for nested schema)
+            role_arn: (String) The IAM role's ARN, e.g. "arn:aws:iam::123456789012:role/my-agent-runner". Maximum 2048 characters.
+            role_id: (String) The IAM role's unique ID.
+            s3_mount: (Attributes) (see below for nested schema)
+            s3_uri: '(String) The S3 folder, as s3://bucket/folder/ with one or more folder names. Up to 1024 characters, with any {session_id} filled in. The bucket must be a general purpose bucket. Use the bucket''s name, not an access point alias. A folder name can be the template variable {session_id}. Send those characters as written: the service replaces them with each session''s own ID when that session is created.'
+            sandbox_path: (Attributes) (see below for nested schema)
+            self: (Attributes) If this entry is replaced with another agent outside Terraform, the plan does not show the change. (see below for nested schema)
+            server_tool_results: '(Attributes) Which of the web_search and web_fetch tools'' results contribute URLs that may be fetched: "all" (the default), "none", or an only or except list. Each name in a list must be "web_search" or "web_fetch". (see below for nested schema)'
+            skills: (Attributes List) Folders of skills available to the agent. Maximum 20. Null is treated as an empty array. (see below for nested schema)
+            speed: |-
+                (String) Inference speed mode. fast provides significantly faster output token generation at premium pricing. Defaults to standard. Not all models support fast; invalid combinations are rejected at create time.
+                Available values: "standard", "fast".
+            subject: (String) The person's subject at that identity provider.
+            system: (String) System prompt for the agent.
+            timezone: (String) IANA timezone identifier, e.g. "America/Los_Angeles".
+            tools: '(Attributes List) Tool configurations available to the agent. Maximum 128. Null is treated as an empty array. web_fetch and web_search are not supported on Amazon Bedrock: a configs entry that names either fails with a 400 error. (see below for nested schema)'
+            type: |-
+                (String) Optional. Must equal name.
+                Available values: "memory_list", "memory_read", "memory_search", "memory_write", "memory_str_replace", "memory_append", "memory_delete".
+            updated_at: (String) When this version was written.
+            url_sources: (Attributes) Which sources contribute URLs the tool may fetch. Omit to allow every source. (see below for nested schema)
+            user_input: |-
+                (String) Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                Available values: "all", "none".
+            user_location: (Attributes) Approximate user location for search result localization. (see below for nested schema)
+            version: (Number) The agent's current version. Starts at 1 and increments when an update changes the agent.
+            web_fetch: (Attributes) (see below for nested schema)
+            web_search: (Attributes) (see below for nested schema)
+            write: (Attributes) (see below for nested schema)
+        importStatements:
+            - terraform import anthropic_beta_bedrock_agent.example_beta_bedrock_agent '<agent_id>'
+    anthropic_beta_bedrock_memory:
+        subCategory: ""
+        description: A text document at a path inside a memory store. content is null when the response uses view=basic. content_size_bytes and content_sha256 are always set, so you can detect changes without fetching the content. To retrieve, update, or delete a memory, pass its ID, which stays the same when its path changes. See the memory guide https://platform.claude.com/docs/en/managed-agents/memory#view-and-edit-memories to learn more about working with memories.
+        name: anthropic_beta_bedrock_memory
+        title: anthropic_beta_bedrock_memory Resource - Anthropic
+        examples:
+            - name: example_beta_bedrock_memory
+              manifest: |-
+                {
+                  "content": "Prefers short answers, with dates in ISO 8601 format.",
+                  "memory_store_id": "${anthropic_beta_bedrock_memory_store.example_beta_bedrock_memory_store.id}",
+                  "path": "/preferences/formatting.md"
+                }
+              references:
+                memory_store_id: anthropic_beta_bedrock_memory_store.example_beta_bedrock_memory_store.id
+        argumentDocs:
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            content: (String) The UTF-8 text content of the new memory. Pass "" to create an empty memory.
+            content_sha256: (String) Lowercase hex SHA-256 digest of the UTF-8 content bytes (64 characters). The server applies no normalization, so clients can compute the same hash locally for staleness checks and as the value for a content_sha256 precondition on update. Always populated, regardless of view.
+            content_size_bytes: (Number) The size of the memory's content in UTF-8 bytes. It is set regardless of view.
+            created_at: (String) When this memory was created, in RFC 3339 format.
+            id: (String) The unique ID of the memory (mem_...). It stays the same when the memory's path changes.
+            memory_store_id: |-
+                (String) The ID of the memory store to create the memory in (memstore_...).
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            memory_version_id: (String) The ID of the memory version that holds the memory's current content (memver_...).
+            path: (String) The path of the new memory, such as /projects/foo/notes.md. Paths are case-sensitive.
+            precondition: (Attributes) The condition that the memory must meet for the update to apply. Omit it to update unconditionally.
+            updated_at: (String) When the memory was last changed, in RFC 3339.
+        importStatements:
+            - terraform import anthropic_beta_bedrock_memory.example_beta_bedrock_memory '<memory_store_id>/<memory_id>'
+    anthropic_beta_bedrock_memory_store:
+        subCategory: ""
+        description: 'A memory_store on Amazon Bedrock: a named container for agent memories. Attach a store to a session via resources[].'
+        name: anthropic_beta_bedrock_memory_store
+        title: anthropic_beta_bedrock_memory_store Resource - Anthropic
+        examples:
+            - name: example_beta_bedrock_memory_store
+              manifest: |-
+                {
+                  "description": "Per-user preferences and project context.",
+                  "name": "User Preferences"
+                }
+        argumentDocs:
+            archived_at: (String) When the memory store was archived. Null if it hasn't been.
+            arn: (String) The IAM role's ARN.
+            backend: |-
+                (Attributes) Where the store's memories are kept. Omitted and null mean {"type": "managed"}. Can't be changed after create.
+                Cannot be updated in place: configuring a different value replaces (destroys and re-creates) the resource. (see below for nested schema)
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            created_at: (String) When the memory store was created.
+            created_by: (Attributes) The caller that created the memory store. Null when no creator was recorded. (see below for nested schema)
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the memory store, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            description: (String) Free-text description of what the store contains, up to 1,024 characters. Shown to the agent in sessions that attach the store, so word it to be useful to the agent.
+            id: (String) The unique ID of the memory store (memstore_...). Use it to attach the store to a session.
+            issuer: (String) The person's identity provider.
+            managed: (Attributes) (see below for nested schema)
+            metadata: (Map of String) Key-value pairs for your own use. At most 16 pairs, keys up to 64 characters, values up to 512 characters.
+            name: (String) The name of the memory store, 1 to 255 characters long, without control characters. Names don't have to be unique. Shown to the agent in sessions that attach the store.
+            person_actor: (Attributes) (see below for nested schema)
+            resource_arn: (String) ARN of the memory store itself, not of an IAM role. It never changes. Null for a store that was created without one.
+            role_actor: (Attributes) (see below for nested schema)
+            role_id: (String) The IAM role's unique ID.
+            subject: (String) The person's subject at that identity provider.
+            updated_at: (String) When the memory store was last changed. Archiving the store sets it too, the first time only.
+        importStatements:
+            - terraform import anthropic_beta_bedrock_memory_store.example_beta_bedrock_memory_store '<memory_store_id>'
+    anthropic_beta_claude_tag_bundle_target:
+        subCategory: ""
+        description: One Bundle attached to one Slack channel or one Slack workspace. More types of target can be added.
+        name: anthropic_beta_claude_tag_bundle_target
+        title: anthropic_beta_claude_tag_bundle_target Resource - Anthropic
+        examples:
+            - name: example_beta_claude_tag_bundle_target
+              manifest: |-
+                {
+                  "bundle_id": "capp_011CZkZjLP1cWxj5EtMmdgbq",
+                  "slack_channel_id": "slch_01SvpyRQK3nN6eH9uhRA7n1q",
+                  "type": "slack_channel"
+                }
+        argumentDocs:
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to experimental-claude-tag-2026-10-21 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            bundle_id: |-
+                (String) The Bundle's identifier, starting with capp_.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            created_at: (String) Time the Bundle was attached.
+            id: (String) The Bundle Target's identifier. Starts with btgt_. No two Bundle Targets have the same one, and the same Bundle and target always give the same one, also after a detach and a new attach. It is opaque.
+            slack_channel_id: |-
+                (String) The identifier of the Slack channel to attach the Bundle to, starting with slch_. It is the channel object's id, not Slack's channel_id.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            slack_workspace_id: |-
+                (String) The identifier of the Slack workspace to attach the Bundle to, starting with slws_.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            type: |-
+                (String) Available values: "slack_channel", "slack_workspace".
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+        importStatements:
+            - terraform import anthropic_beta_claude_tag_bundle_target.example_beta_claude_tag_bundle_target '<bundle_id>/<target_id>'
+    anthropic_beta_claude_tag_slack_channel:
+        subCategory: ""
+        description: A Slack channel set up for Claude Tag, with the settings it stores or, with include_inherited, the settings that apply in it. If the channel is already set up, this resource takes it over. The first apply clears the stored enabled, instructions, model, environment_id and guest_policy that settings leaves out, and the plan does not list them. A cleared setting is inherited, and its old value cannot be restored. Clearing enabled can turn Claude on in a channel where it was off, or off in a channel where it was on, so set enabled to the value you want. Clearing a guest_policy of restrict can let Claude answer in the channel while a Slack guest is in it. reply_mode keeps its current value when settings leaves it out. To see what is stored first, import the channel and run a plan. To keep a setting, add it to settings. The API can refuse to clear guest_policy, and refuses to clear an environment_id that names a restricted runner pool. The apply then fails and changes nothing, so add the stored value to settings. Destroying the resource removes the channel from Claude Tag, with the sessions and memory it had before. Before you destroy or replace it, apply deletion_protection = false, and enabled = false too if Claude is on in the channel.
+        name: anthropic_beta_claude_tag_slack_channel
+        title: anthropic_beta_claude_tag_slack_channel Resource - Anthropic
+        examples:
+            - name: example_beta_claude_tag_slack_channel
+              manifest: |-
+                {
+                  "settings": {
+                    "enabled": true,
+                    "instructions": "Keep replies short."
+                  },
+                  "slack": {
+                    "channel_id": "C0456EFGH",
+                    "workspace_id": "T0123ABCD"
+                  }
+                }
+        argumentDocs:
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to experimental-claude-tag-2026-10-21 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            channel_id: (String) Slack's identifier for the channel, starting with C or G, such as C0456EFGH.
+            created_at: (String) Time the channel was set up, by whichever route. It does not change for as long as id does not.
+            default: (Attributes) (see below for nested schema)
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the Claude Tag Slack channel, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            enabled: (Boolean) Whether Claude is on. true on a channel turns Claude on in it even when its workspace stores false. Null clears it.
+            environment_id: '(String) The environment Claude''s sessions run in: the identifier of an active environment of the organization, starting with env_, or of a self-hosted runner pool of the organization that every member may use, starting with ccpool_. Null clears it.'
+            guest_policy: |-
+                (String) What Claude does in a channel while a Slack guest is in it. Null clears it.
+                Available values: "allow", "restrict", "channel_only".
+            id: '(String) The channel''s identifier. Starts with slch_. It does not change for as long as the channel is set up, with one exception: a channel that is not configured can get a new one. A channel that is removed and set up again also has a new one. The old one keeps returning 404; look the channel up by its Slack identifiers for the new one.'
+            instructions: (String) Instructions for Claude, up to 8,192 characters after leading and trailing white space is trimmed. Null or blank text clears them.
+            model: '(String) The model Claude uses: the identifier of a model, or the name of a model line, that the organization is entitled to for Claude Tag. Null clears it.'
+            reply_mode: |-
+                (String) How Claude takes part in the channel: automatic, mention_only, always_awake or thread. Only a channel takes one: an update of a workspace that sends a value is refused, and one that sends null changes nothing. Null never clears it: sent to a channel that stores none it changes nothing, and sent to a channel that stores one it is refused, because a stored reply mode can be changed but never cleared; a caller that wants Claude's default behavior sends automatic.
+                Available values: "automatic", "mention_only", "always_awake", "thread".
+            settings: (Attributes) The channel's own settings. If you leave out enabled, instructions, model, environment_id or guest_policy, Terraform clears it, so it is inherited. The first apply does this too, and a cleared setting cannot be restored. To see what is stored first, import the channel and run a plan. reply_mode keeps its current value when you leave it out. (see below for nested schema)
+            slack: |-
+                (Attributes) Slack's own identifiers for the channel to set up. The organization must own the workspace.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource. (see below for nested schema)
+            slack_channel: (Attributes) (see below for nested schema)
+            slack_channel_id: (String) The channel's identifier, starting with slch_.
+            slack_default: (Attributes) (see below for nested schema)
+            slack_grid_channel: (Attributes) (see below for nested schema)
+            slack_parent_channel: (Attributes) (see below for nested schema)
+            slack_workspace: (Attributes) (see below for nested schema)
+            slack_workspace_id: (String) The workspace's identifier, starting with slws_.
+            sources: (Attributes) For each setting, the settings level its value in settings comes from. (see below for nested schema)
+            updated_at: (String) Time Claude Tag's record of the channel last changed. It moves on every change to a setting, and can also move when something no response holds changes, so a later value says to read the channel again, not that a setting changed. Attaching or detaching a Bundle does not by itself move it.
+            workspace_id: (String) Slack's identifier for the workspace the channel is in, starting with T, such as T0123ABCD.
+        importStatements:
+            - terraform import anthropic_beta_claude_tag_slack_channel.example_beta_claude_tag_slack_channel '<id>'
+    anthropic_beta_claude_tag_slack_workspace:
+        subCategory: ""
+        description: A Slack workspace the organization has connected, itself or through its Slack Enterprise Grid, with the settings it stores or, with include_inherited, the settings that apply in it. A Slack workspace can already store settings, for example from claude.ai. The first apply clears the stored enabled, instructions, model, environment_id and guest_policy that settings leaves out, and the plan does not list them. A cleared setting is inherited, and its old value cannot be restored. Clearing enabled can turn Claude on in a workspace where it was off, or off in a workspace where it was on, so set enabled to the value you want. A workspace connected in claude.ai stores enabled = false until Claude Tag is launched there. Clearing it can turn Claude on before that setup has saved a monthly spend limit for Claude Tag, so check the limit in claude.ai, in Settings under Usage. Clearing a guest_policy of restrict can let Claude answer in the workspace's channels while a Slack guest is in them. To see what is stored first, import the workspace and run a plan. To keep a setting, add it to settings. The API can refuse to clear guest_policy, and refuses to clear an environment_id that names a restricted runner pool. The apply then fails and changes nothing, so add the stored value to settings. Destroying this resource removes it from the Terraform state but does not change it in the API. To clear the workspace's settings, apply settings = {} before you remove the resource.
+        name: anthropic_beta_claude_tag_slack_workspace
+        title: anthropic_beta_claude_tag_slack_workspace Resource - Anthropic
+        examples:
+            - name: example_beta_claude_tag_slack_workspace
+              manifest: |-
+                {
+                  "id": "slws_01Hq8TzW5mKc2YbX7vNd4RfJ",
+                  "settings": {
+                    "enabled": true,
+                    "instructions": "Keep replies short."
+                  }
+                }
+        argumentDocs:
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to experimental-claude-tag-2026-10-21 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            channel_id: (String) Slack's identifier for the channel, starting with C or G, such as C0456EFGH.
+            created_at: (String) Time the workspace was set up, by whichever route. It does not change for as long as id does not.
+            default: (Attributes) (see below for nested schema)
+            enabled: (Boolean) Whether Claude is on. true on a channel turns Claude on in it even when its workspace stores false. Null clears it.
+            environment_id: '(String) The environment Claude''s sessions run in: the identifier of an active environment of the organization, starting with env_, or of a self-hosted runner pool of the organization that every member may use, starting with ccpool_. Null clears it.'
+            guest_policy: |-
+                (String) What Claude does in a channel while a Slack guest is in it. Null clears it.
+                Available values: "allow", "restrict", "channel_only".
+            id: (String) The workspace's identifier, starting with slws_.
+            instructions: (String) Instructions for Claude, up to 8,192 characters after leading and trailing white space is trimmed. Null or blank text clears them.
+            model: '(String) The model Claude uses: the identifier of a model, or the name of a model line, that the organization is entitled to for Claude Tag. Null clears it.'
+            reply_mode: |-
+                (String) How Claude takes part in the channel: automatic, mention_only, always_awake or thread. Only a channel takes one: an update of a workspace that sends a value is refused, and one that sends null changes nothing. Null never clears it: sent to a channel that stores none it changes nothing, and sent to a channel that stores one it is refused, because a stored reply mode can be changed but never cleared; a caller that wants Claude's default behavior sends automatic.
+                Available values: "automatic", "mention_only", "always_awake", "thread".
+            settings: (Attributes) The workspace's own settings. If you leave a setting out, Terraform clears it, so it is inherited. The first apply does this too, and a cleared setting cannot be restored. To see what is stored first, import the workspace and run a plan. (see below for nested schema)
+            slack: (Attributes) Slack's own identifier for the workspace. (see below for nested schema)
+            slack_channel: (Attributes) (see below for nested schema)
+            slack_channel_id: (String) The channel's identifier, starting with slch_.
+            slack_default: (Attributes) (see below for nested schema)
+            slack_grid_channel: (Attributes) (see below for nested schema)
+            slack_parent_channel: (Attributes) (see below for nested schema)
+            slack_workspace: (Attributes) (see below for nested schema)
+            slack_workspace_id: (String) The workspace's identifier, starting with slws_.
+            sources: (Attributes) For each setting, the settings level its value in settings comes from. (see below for nested schema)
+            updated_at: (String) Time Claude Tag's record of the workspace last changed. It moves on every change to a setting, and can also move when something no response holds changes, so a later value says to read the workspace again, not that a setting changed. Attaching or detaching a Bundle does not by itself move it.
+            workspace_id: (String) Slack's identifier for the workspace, starting with T, such as T0123ABCD.
+        importStatements:
+            - terraform import anthropic_beta_claude_tag_slack_workspace.example_beta_claude_tag_slack_workspace '<id>'
+    anthropic_beta_deployment:
+        subCategory: ""
+        description: 'A deployment is a configured instance of an agent — it binds the agent to everything needed to run it autonomously: an environment, credentials, initial events, and an optional schedule. Write-only arguments are never stored in Terraform state or shown in plan output, and setting one needs Terraform 1.11 or later. Terraform cannot see when a write-only value changes, so to send a new value, also change the argument''s _wo_version companion.'
+        name: anthropic_beta_deployment
+        title: anthropic_beta_deployment Resource - Anthropic
+        examples:
+            - name: example_beta_deployment
+              manifest: |-
+                {
+                  "agent": {
+                    "agent": {
+                      "id": "agent_011CZkYpogX7uDKUyvBTophP"
+                    }
+                  },
+                  "environment_id": "env_011CZkZ9X2dpNyB7HsEFoRfW",
+                  "initial_events": [
+                    {
+                      "user_message": {
+                        "content": [
+                          {
+                            "text": {
+                              "text": "Compile yesterday's orders into report.md."
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "name": "Daily order report",
+                  "schedule": {
+                    "cron": {
+                      "expression": "0 9 * * 1-5",
+                      "timezone": "America/Los_Angeles"
+                    }
+                  }
+                }
+        argumentDocs:
+            access: |-
+                (String) Access mode for the mounted store. Defaults to read_write. read_only mounts the store as a read-only filesystem.
+                Available values: "read_write", "read_only".
+            agent: (Attributes) Agent to deploy, given as an agent object with the agent's id and an optional version. The agent must exist and not be archived. (see below for nested schema)
+            amount: '(String) Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied.'
+            archived_at: (String) Time the deployment was archived. Null if not archived.
+            authorization_token_wo: (String, Sensitive, Write-only) GitHub authorization token used to clone the repository. Required for private repositories; optional for public ones.
+            authorization_token_wo_version: '(Number) Terraform never stores authorization_token_wo, so it cannot tell when the value changes. Set this to any number and change it whenever authorization_token_wo changes: a change sends the configured authorization_token_wo to the API in place. It is not sent to the API itself.'
+            base64: (Attributes) (see below for nested schema)
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            branch: (Attributes) (see below for nested schema)
+            budget: (Attributes) Enforced spend ceiling stamped onto each session created from this deployment, copied at session-creation time. Omit to leave sessions uncapped. The deployment agent's model must have a public list price, or the request is rejected; a multiagent roster is re-validated in full when each fire copies the cap, which fails closed the same way. (see below for nested schema)
+            checkout: (Attributes) Branch or commit to check out. Defaults to the repository's default branch. (see below for nested schema)
+            commit: (Attributes) (see below for nested schema)
+            content: (Attributes List) System content blocks to append. Text-only. (see below for nested schema)
+            context: (String) Additional context about the document for the model.
+            created_at: (String) Time the deployment was created.
+            cron: (Attributes) (see below for nested schema)
+            currency: |-
+                (String) Uppercase ISO-4217 currency code. USD is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced.
+                Available values: "USD".
+            data: (String) Base64-encoded document data.
+            description: (String) Description of what the deployment does.
+            document: (Attributes) (see below for nested schema)
+            environment_id: (String) ID of the environment defining the container configuration for sessions created from this deployment.
+            error: (Attributes) (see below for nested schema)
+            expression: '(String) 5-field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily).'
+            file: (Attributes) (see below for nested schema)
+            file_id: (String) ID of the rubric file.
+            github_repository: (Attributes) (see below for nested schema)
+            id: (String) Unique identifier for this deployment.
+            image: (Attributes) (see below for nested schema)
+            initial_events: (Attributes List) Events to send to each session immediately after creation. At least 1, maximum 50. (see below for nested schema)
+            instructions: (String) Per-attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars.
+            last_run_at: (String) Time the most recent scheduled run actually started. Null until one completes; preserved after the deployment is archived. Manual runs do not update this.
+            limit: (Attributes) (see below for nested schema)
+            manual: (Attributes) (see below for nested schema)
+            max_iterations: (Number) Eval→revision cycles before giving up. Default 3, max 20.
+            max_list_cost: (Attributes) Maximum list cost the session may accrue. List price is used regardless of any negotiated discount, so the cap fires at or before the actual charge. (see below for nested schema)
+            media_type: (String) MIME type of the document (e.g., "application/pdf").
+            memory_store: (Attributes) (see below for nested schema)
+            memory_store_id: (String) The memory store ID (memstore_...). Must belong to the caller's organization and workspace.
+            metadata: (Map of String) Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+            mount_path: (String) Mount path in the container. Defaults to /mnt/session/uploads/<file_id>.
+            name: (String) Human-readable name for the deployment.
+            paused_reason: (Attributes) Why the deployment is paused. Non-null exactly when status is paused; null otherwise. (see below for nested schema)
+            resources: (Attributes List) Resources (e.g. repositories, files) to mount into each session's container. Maximum 500. (see below for nested schema)
+            rubric: (Attributes) How to grade the outcome. Text or file reference. (see below for nested schema)
+            schedule: (Attributes) Optional recurring cron schedule. When present, the deployment fires automatically. Both expression and timezone are required when schedule is set. (see below for nested schema)
+            sha: (String) Full commit SHA to check out.
+            source: (Attributes) The source of the document data. (see below for nested schema)
+            status: |-
+                (String) Computed status of the deployment: active or paused. Archived deployments report active with archived_at set.
+                Available values: "active", "paused".
+            system_message: (Attributes) (see below for nested schema)
+            text: (Attributes) (see below for nested schema)
+            timezone: (String) Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database.
+            title: (String) The title of the document.
+            upcoming_runs_at: (List of String) Up to 5 timestamps of upcoming cron occurrences. Non-empty for active and paused deployments (reflects what the schedule would do if unpaused); empty once the deployment is archived (archived_at set). Each fire is offset by a small per-schedule jitter, so a run will actually start at or shortly after its listed time.
+            updated_at: (String) Time the deployment was last updated.
+            url: (Attributes) (see below for nested schema)
+            user_define_outcome: (Attributes) (see below for nested schema)
+            user_message: (Attributes) (see below for nested schema)
+            vault_ids: (List of String) Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50.
+            version: (Number) The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or id changes.
+        importStatements:
+            - terraform import anthropic_beta_deployment.example_beta_deployment '<deployment_id>'
+    anthropic_beta_environment:
+        subCategory: ""
+        description: Unified Environment resource for both cloud and self-hosted environments.
+        name: anthropic_beta_environment
+        title: anthropic_beta_environment Resource - Anthropic
+        examples:
+            - name: example_beta_environment
+              manifest: |-
+                {
+                  "config": {
+                    "cloud": {
+                      "networking": {
+                        "limited": {
+                          "allow_package_managers": true,
+                          "allowed_hosts": [
+                            "api.example.com"
+                          ]
+                        }
+                      },
+                      "packages": {
+                        "pip": [
+                          "pandas",
+                          "numpy"
+                        ]
+                      }
+                    }
+                  },
+                  "description": "Python environment with data-analysis packages.",
+                  "name": "python-data-analysis"
+                }
+        argumentDocs:
+            allow_mcp_servers: (Boolean) Permits outbound access to MCP server endpoints configured on the agent, beyond those listed in the allowed_hosts array. Defaults to false.
+            allow_package_managers: (Boolean) Permits outbound access to public package registries (PyPI, npm, etc.) beyond those listed in the allowed_hosts array. Defaults to false on creation. Must be true when packages are specified.
+            allowed_hosts: (List of String) Specifies domains the container can reach.
+            apt: (List of String) Ubuntu/Debian packages to install
+            archived_at: (String) RFC 3339 timestamp when environment was archived, or null if not archived
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            cargo: (List of String) Rust packages to install
+            cloud: (Attributes) Environment type (see below for nested schema)
+            config: (Attributes) Environment configuration (see below for nested schema)
+            created_at: (String) RFC 3339 timestamp when environment was created
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the environment, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            description: (String) Optional description of the environment
+            gem: (List of String) Ruby packages to install
+            go: (List of String) Go packages to install
+            id: (String) Environment identifier (e.g., 'env_...')
+            limited: (Attributes) Network policy type (see below for nested schema)
+            metadata: (Map of String) User-provided metadata key-value pairs
+            name: (String) Human-readable name for the environment
+            networking: (Attributes) Network configuration policy. Omit on update to preserve the existing value. (see below for nested schema)
+            npm: (List of String) Node.js packages to install
+            packages: (Attributes) Package manager configuration. Under limited networking, requires networking.allow_package_managers to be true. Omit on update to preserve the existing value. (see below for nested schema)
+            pip: (List of String) Python packages to install
+            scope: |-
+                (String) The visibility scope for this environment. 'organization' makes the environment visible to all accounts. 'account' restricts visibility to the owning account only. API organizations support only 'organization'; 'account' is rejected. If not specified, defaults based on organization type.
+                Available values: "organization", "account".
+            self_hosted: (Attributes) Environment type (see below for nested schema)
+            type: |-
+                (String) Package configuration type
+                Available values: "packages".
+            unrestricted: (Attributes) Network policy type (see below for nested schema)
+            updated_at: (String) RFC 3339 timestamp when environment was last updated
+        importStatements:
+            - terraform import anthropic_beta_environment.example_beta_environment '<environment_id>'
+    anthropic_beta_memory:
+        subCategory: ""
+        description: A text document at a path inside a memory store. content is null when the response uses view=basic. content_size_bytes and content_sha256 are always set, so you can detect changes without fetching the content. To retrieve, update, or delete a memory, pass its ID, which stays the same when its path changes. See the memory guide https://platform.claude.com/docs/en/managed-agents/memory#view-and-edit-memories to learn more about working with memories.
+        name: anthropic_beta_memory
+        title: anthropic_beta_memory Resource - Anthropic
+        examples:
+            - name: example_beta_memory
+              manifest: |-
+                {
+                  "content": "Re-run a failed job once before you investigate; a second failure is not a flake.",
+                  "memory_store_id": "${anthropic_beta_memory_store.example_beta_memory_store.id}",
+                  "path": "/runbooks/flaky-jobs.md"
+                }
+              references:
+                memory_store_id: anthropic_beta_memory_store.example_beta_memory_store.id
+        argumentDocs:
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to agent-memory-2026-07-22 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            content: (String) The UTF-8 text content of the new memory. Pass "" to create an empty memory.
+            content_sha256: (String) Lowercase hex SHA-256 digest of the UTF-8 content bytes (64 characters). The server applies no normalization, so clients can compute the same hash locally for staleness checks and as the value for a content_sha256 precondition on update. Always populated, regardless of view.
+            content_size_bytes: (Number) The size of the memory's content in UTF-8 bytes. It is set regardless of view.
+            created_at: (String) When this memory was created, in RFC 3339 format.
+            id: (String) The unique ID of the memory (mem_...). It stays the same when the memory's path changes.
+            memory_store_id: |-
+                (String) The ID of the memory store to create the memory in (memstore_...).
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            memory_version_id: (String) The ID of the memory version that holds the memory's current content (memver_...).
+            path: (String) The path of the new memory, such as /projects/foo/notes.md. Paths are case-sensitive.
+            precondition: (Attributes) The condition that the memory must meet for the update to apply. Omit it to update unconditionally.
+            updated_at: (String) When the memory was last changed, in RFC 3339.
+        importStatements:
+            - terraform import anthropic_beta_memory.example_beta_memory '<memory_store_id>/<memory_id>'
+    anthropic_beta_memory_store:
+        subCategory: ""
+        description: 'A memory_store: a named container for agent memories, scoped to a workspace. Attach a store to a session via resources[] to mount it as a directory the agent can read and write.'
+        name: anthropic_beta_memory_store
+        title: anthropic_beta_memory_store Resource - Anthropic
+        examples:
+            - name: example_beta_memory_store
+              manifest: |-
+                {
+                  "description": "Runbooks the agent reads before acting and extends with what it learns.",
+                  "name": "team-runbooks"
+                }
+        argumentDocs:
+            archived_at: (String) When the memory store was archived, in RFC 3339, or null if it hasn't been.
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to agent-memory-2026-07-22 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            created_at: (String) When the memory store was created, in RFC 3339.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the memory store, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            description: (String) Free-text description of what the store contains, up to 1,024 characters. Included in the agent's system prompt when the store is attached, so word it to be useful to the agent.
+            id: (String) The unique ID of the memory store (memstore_...). Use it to attach the store to a session.
+            metadata: (Map of String) Key-value pairs for your own use, such as the end user that the store belongs to. The agent doesn't see them.
+            name: (String) The name of the memory store, 1 to 255 characters long, without control characters. Names don't have to be unique in a workspace.
+            updated_at: (String) When the memory store was last changed, in RFC 3339.
+        importStatements:
+            - terraform import anthropic_beta_memory_store.example_beta_memory_store '<memory_store_id>'
+    anthropic_beta_organization_webhook:
+        subCategory: ""
+        description: 'A webhook endpoint that belongs to the organization rather than to one of its workspaces: an HTTPS URL that receives a signed request for each event it subscribes to. It needs an organization-level credential. The API returns a 404 if Anthropic has not enabled the feature for your organization, or if the org:admin token is tied to a workspace other than the default one. The signing secret is not an attribute, so Terraform does not store it. After the endpoint is created, regenerate the secret with the API (POST /v1/organizations/webhooks/{webhook_endpoint_id}/regenerate_signing_secret, with the resource''s id) and store the value it returns. Deliveries can start as soon as the endpoint is created, so the receiver cannot verify them until the secret is regenerated and stored. A replacement creates a new endpoint with a new secret, so regenerate the secret again after one.'
+        name: anthropic_beta_organization_webhook
+        title: anthropic_beta_organization_webhook Resource - Anthropic
+        examples:
+            - name: example_beta_organization_webhook
+              manifest: |-
+                {
+                  "enabled_events": [
+                    "user_profile.enforcement_action_opened",
+                    "user_profile.enforcement_action_resolved"
+                  ],
+                  "name": "Enforcement actions",
+                  "url": "https://example.com/anthropic-webhooks"
+                }
+        argumentDocs:
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to webhooks-2026-10-07 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            created_at: (String) When the endpoint was created, in RFC 3339 format.
+            description: (String) Notes about the endpoint. Removing description from the configuration keeps the current value; to clear it, set it to "".
+            disabled_reason: (String) Why Anthropic disabled the endpoint automatically. An empty string when the endpoint is enabled, or when you disabled it.
+            enabled_events: (Set of String) The event types to deliver to the endpoint. Must list at least one.
+            id: (String) ID of the webhook endpoint.
+            name: (String) A short label for the endpoint. Removing name from the configuration keeps the current value; to clear it, set it to "".
+            state: (String) Whether deliveries are sent to the endpoint.
+            updated_at: (String) When the endpoint was last changed, in RFC 3339 format.
+            url: (String) The HTTPS URL that deliveries are sent to.
+        importStatements:
+            - terraform import anthropic_beta_organization_webhook.example_beta_organization_webhook '<webhook_endpoint_id>'
+    anthropic_beta_rbac_group:
+        subCategory: ""
+        name: anthropic_beta_rbac_group
+        title: anthropic_beta_rbac_group Resource - Anthropic
+        examples:
+            - name: example_beta_rbac_group
+              manifest: |-
+                {
+                  "name": "Engineering"
+                }
+        argumentDocs:
+            created_at: (String) RFC 3339 timestamp of when the RBAC Group was created.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the RBAC group, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            id: (String) ID of the RBAC Group.
+            name: (String) Name of the RBAC Group. Not uniqueness-enforced.
+            role_ids: (List of String) RBAC Role IDs attached to this RBAC Group. Role attachment is managed in the admin settings and is read-only on this API. null means role data was temporarily unavailable — retry to distinguish from an empty list.
+            source_type: |-
+                (String) How the RBAC Group was created: "direct" for groups created directly (for example, in the organization's admin settings), "scim" for groups provisioned by the identity provider.
+                Available values: "direct", "scim".
+            updated_at: (String) RFC 3339 timestamp of when the RBAC Group was last updated.
+        importStatements:
+            - terraform import anthropic_beta_rbac_group.example_beta_rbac_group '<rbac_group_id>'
+    anthropic_beta_rbac_group_member:
+        subCategory: ""
+        name: anthropic_beta_rbac_group_member
+        title: anthropic_beta_rbac_group_member Resource - Anthropic
+        examples:
+            - name: example_beta_rbac_group_member
+              manifest: |-
+                {
+                  "rbac_group_id": "${anthropic_beta_rbac_group.example_beta_rbac_group.id}",
+                  "user_id": "user_01WxYzAbCdEfGhJkMnPqRsTu"
+                }
+              references:
+                rbac_group_id: anthropic_beta_rbac_group.example_beta_rbac_group.id
+        argumentDocs:
+            created_at: (String) RFC 3339 timestamp of when the User was added to the RBAC Group.
+            email: (String) Email of the User.
+            id: (String) ID of the User.
+            rbac_group_id: |-
+                (String) ID of the RBAC Group.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            user_id: |-
+                (String) ID of the User.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+        importStatements:
+            - terraform import anthropic_beta_rbac_group_member.example_beta_rbac_group_member '<rbac_group_id>/<user_id>'
+    anthropic_beta_skill:
+        subCategory: ""
+        description: 'A Claude skill: a directory of files with a SKILL.md at its root. This is the beta version of anthropic_skill. Changing a file publishes a new version. Changing the name in SKILL.md, together with its directory, replaces the skill. Destroying or replacing the skill deletes every published version. If someone publishes a version outside Terraform, the next apply publishes your files again.'
+        name: anthropic_beta_skill
+        title: anthropic_beta_skill Resource - Anthropic
+        examples:
+            - name: example_beta_skill
+              manifest: |-
+                {
+                  "display_name": "House SQL style",
+                  "file": [
+                    {
+                      "content": "---\nname: sql-style\ndescription: Write SQL that follows the team's house style.\n---\n\nLowercase keywords, one clause per line, CTEs over nested subqueries.\n",
+                      "path": "sql-style/SKILL.md"
+                    },
+                    {
+                      "content": "- lowercase keywords\n- one clause per line\n- prefer CTEs\n",
+                      "path": "sql-style/conventions.md"
+                    }
+                  ]
+                }
+            - name: from_directory
+              manifest: |-
+                {
+                  "dynamic": {
+                    "file": [
+                      {
+                        "content": [
+                          {
+                            "path": "${file.value}",
+                            "source": "${path.module}/${file.value}"
+                          }
+                        ],
+                        "for_each": "${fileset(path.module, \"runbooks/**\")}"
+                      }
+                    ]
+                  }
+                }
+              references:
+                dynamic.content.path: file.value
+        argumentDocs:
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            content: (String) The file's content as UTF-8 text. Set exactly one of content and source.
+            created_at: (String) When the skill was created.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the skill, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            display_name: (String) Single-line label for the skill, at most 255 characters. Defaults to the name in SKILL.md. Changing it replaces the skill, which deletes every published version.
+            file: (Block Set) A file in the skill. Put all files in one top-level directory, with SKILL.md at its root. Declare every file, because a new version contains only the files declared here. (see below for nested schema)
+            id: (String) Unique identifier for the skill.
+            latest_version_id: (String) ID of the skill's newest version.
+            path: (String) Path of the file in the skill, such as "my-skill/SKILL.md".
+            source: '(String) Where the skill comes from: custom for a skill that Terraform manages.'
+            source_sha256: (Map of String) The SHA-256 of each file whose content comes from source, as lowercase hex, keyed by the file's path.
+            type: (String) Object type.
+            updated_at: (String) When the skill (its latest version) was last updated.
+        importStatements:
+            - terraform import anthropic_beta_skill.example_beta_skill '<skill_id>'
+    anthropic_beta_spend_limit:
+        subCategory: ""
+        description: 'A configured spend limit: a cap on metered spend for one scope and period.'
+        name: anthropic_beta_spend_limit
+        title: anthropic_beta_spend_limit Resource - Anthropic
+        examples:
+            - name: example_beta_spend_limit
+              manifest: |-
+                {
+                  "amount": "50000",
+                  "period": "monthly",
+                  "scope": {
+                    "user": {
+                      "user_id": "user_01WxYzAbCdEfGhJkMnPqRsTu"
+                    }
+                  }
+                }
+        argumentDocs:
+            amount: '(String) Limit amount as a non-negative integer decimal string in the minor unit of the organization''s billing currency (cents for USD): "50000" is $500.00.'
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            created_at: (String) RFC 3339 datetime at which the spend limit was created.
+            currency: (String) ISO 4217 code of the organization's billing currency; the unit for amount.
+            id: (String) Unique tagged ID of the spend limit (spl_...).
+            is_enabled: (Boolean) Read-only. false when extra usage is switched off for this organization (organization limit); amount is kept and applies again when it's switched back on. Always true for other limits.
+            organization: (Attributes) (see below for nested schema)
+            period: (String) Length of the window the limit resets over. amount caps spend within each period.
+            scope: (Attributes) What the limit applies to. Claude Enterprise organizations set user limits. Claude Console organizations set organization and workspace limits. Any other combination returns 400. Setting organization and workspace limits through the API is in an early access preview. To request access, contact your Anthropic account team.
+            updated_at: (String) RFC 3339 datetime at which the spend limit was last modified.
+            user: (Attributes) Scope type. Always user for this scope. (see below for nested schema)
+            user_id: (String) Tagged ID of the member the spend limit applies to.
+            workspace: (Attributes) Scope type. Always workspace for this scope. (see below for nested schema)
+            workspace_id: (String) Tagged ID of the workspace the spend limit applies to.
+        importStatements:
+            - terraform import anthropic_beta_spend_limit.example_beta_spend_limit '<spend_limit_id>'
+    anthropic_beta_telemetry_destination:
+        subCategory: ""
+        description: 'An OpenTelemetry destination: an OTLP/HTTP endpoint, the request headers sent with every delivery to it, what the exported spans contain, and which workspaces it covers. A destination belongs to an organization. A workspace''s spans go to every enabled destination that covers it. Write-only arguments are never stored in Terraform state or shown in plan output, and setting one needs Terraform 1.11 or later. Terraform cannot see when a write-only value changes, so to send a new value, also change the argument''s _wo_version companion.'
+        name: anthropic_beta_telemetry_destination
+        title: anthropic_beta_telemetry_destination Resource - Anthropic
+        examples:
+            - name: example_beta_telemetry_destination
+              manifest: |-
+                {
+                  "endpoint_url": "https://gateway.example.com",
+                  "workspaces": {
+                    "all": {}
+                  }
+                }
+        argumentDocs:
+            all: (Attributes) (see below for nested schema)
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to telemetry-destinations-2026-08-11 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            content_mode: (String) What the exported spans contain. Defaults to metadata_only on create.
+            created_at: (String) Time the destination was created.
+            delivery_health: (Attributes) The most recent delivery results for this destination. (see below for nested schema)
+            disabled: (Attributes) (see below for nested schema)
+            display_name: (String) Human-readable name for the destination. Optional. 1 to 255 characters.
+            enabled: (Boolean) Whether the destination receives traces. Defaults to true on create. It cannot be null.
+            endpoint_url: (String) The base URL of your collector's OTLP/HTTP endpoint, for example https://gateway.example.com.
+            exclude: (Attributes) (see below for nested schema)
+            header_names: (List of String) Names of the registered request headers. Header values are write-only and are never returned.
+            headers_wo: (Map of String, Sensitive, Write-only) Request headers that the API sends with every delivery, typically your collector's authentication header (for example authorization).
+            headers_wo_version: '(Number) Terraform never stores headers_wo, so it cannot tell when the value changes. Set this to any number and change it whenever headers_wo changes: a change sends the configured headers_wo to the API in place. It is not sent to the API itself.'
+            id: (String) The unique ID of the destination (tdst_...).
+            include: (Attributes) (see below for nested schema)
+            last_error: (String) A message that describes the most recent failed delivery to the destination, or null if no delivery has failed yet.
+            last_error_at: (String) Time of the failure that last_error describes. Changes together with last_error. Null until a delivery first fails.
+            last_success_at: (String) Time of the most recent successful delivery to the destination, or null if no delivery has succeeded yet.
+            max_content_bytes: (Number) The most bytes of content that one exported span can contain, from 1 up to the API's maximum. null sets no bound, so only the API's maximum applies.
+            reason: |-
+                (String) Whether a caller or the API disabled the destination and, when the API did, why. Read-only.
+                Available values: "caller", "sustained_failure", "invalid_address", "redirect".
+            state: (Attributes) Whether the destination receives deliveries.
+            traces: (Attributes) The settings for the traces that the destination receives. If you leave it out, every setting takes its default. (see below for nested schema)
+            updated_at: (String) Time of the last change to the destination's configuration or state. Changes to delivery_health don't change it.
+            workspace_ids: (Set of String) The IDs of the workspaces on the destination's list (wrkspc_...), at most 100. Without IDs, include covers no workspace and exclude covers all of them. The order of the IDs does not count. An archived workspace can't be added. One already on the list can stay, but a replacement fails until you remove it from the configuration.
+            workspaces: (Attributes) Which of the organization's workspaces the destination covers.
+        importStatements:
+            - terraform import anthropic_beta_telemetry_destination.example_beta_telemetry_destination '<destination_id>'
+    anthropic_beta_tunnel:
+        subCategory: ""
+        description: An MCP tunnel, which lets Anthropic reach MCP servers inside a private network. MCP server URLs whose host is a subdomain of the tunnel's domain go through it. A tunnel refuses MCP traffic until it has a certificate (anthropic_beta_tunnel_certificate). Use a workload identity federation token with the scope workspace:manage_tunnels or org:admin. The API refuses API keys and ant auth login logins. A tunnel belongs to the token's workspace. Tunnels work only for organizations that Anthropic has enabled. The tunnel's token is not an attribute, so Terraform does not store it. Get it from the Console or the API.
+        name: anthropic_beta_tunnel
+        title: anthropic_beta_tunnel Resource - Anthropic
+        examples:
+            - name: example_beta_tunnel
+              manifest: |-
+                {
+                  "display_name": "Internal MCP servers"
+                }
+        argumentDocs:
+            archived_at: (String) RFC 3339 datetime string indicating when the tunnel was archived. Null if it is not archived.
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to mcp-tunnels-2026-06-22 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            created_at: (String) RFC 3339 datetime string indicating when the tunnel was created.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the tunnel, which archives it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            display_name: (String) Optional human-readable name for the tunnel (1-255 characters).
+            domain: (String) Anthropic-assigned hostname for the tunnel. MCP server URLs whose host is a subdomain of this value are routed through the tunnel. Globally unique and never reused, even after the tunnel is archived.
+            id: (String) Unique identifier for the tunnel, prefixed with tnl_.
+        importStatements:
+            - terraform import anthropic_beta_tunnel.example_beta_tunnel '<tunnel_id>'
+    anthropic_beta_tunnel_certificate:
+        subCategory: ""
+        description: A CA certificate attached to a tunnel. The server certificate of the gateway in your network must chain to it. A tunnel holds at most two certificates that are not archived, so that one can replace the other without a gap. The API accepts the same credentials and organizations as for anthropic_beta_tunnel.
+        name: anthropic_beta_tunnel_certificate
+        title: anthropic_beta_tunnel_certificate Resource - Anthropic
+        examples:
+            - name: example_beta_tunnel_certificate
+              manifest: |-
+                {
+                  "ca_certificate_pem": "${var.tunnel_ca_pem}",
+                  "lifecycle": [
+                    {
+                      "create_before_destroy": true
+                    }
+                  ],
+                  "tunnel_id": "${anthropic_beta_tunnel.example_beta_tunnel.id}"
+                }
+              references:
+                ca_certificate_pem: var.tunnel_ca_pem
+                tunnel_id: anthropic_beta_tunnel.example_beta_tunnel.id
+        argumentDocs:
+            archived_at: (String) RFC 3339 datetime string indicating when the certificate was archived. Null if it is still in the trusted set.
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to mcp-tunnels-2026-06-22 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            ca_certificate_pem: (String) PEM-encoded X.509 CA certificate. Must contain exactly one certificate and no private-key material. Maximum 8KB.
+            created_at: (String) RFC 3339 datetime string indicating when the certificate was registered.
+            expires_at: (String) RFC 3339 datetime string indicating when the certificate expires, or null if it does not expire.
+            fingerprint: (String) Lowercase hex SHA-256 fingerprint of the certificate's DER encoding.
+            id: (String) Unique identifier for the certificate, prefixed with tcrt_.
+            tunnel_id: |-
+                (String) ID of the tunnel (tnl_...).
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+        importStatements:
+            - terraform import anthropic_beta_tunnel_certificate.example_beta_tunnel_certificate '<tunnel_id>/<certificate_id>'
+    anthropic_beta_vault:
+        subCategory: ""
+        description: A vault that stores credentials for use by agents during sessions.
+        name: anthropic_beta_vault
+        title: anthropic_beta_vault Resource - Anthropic
+        examples:
+            - name: example_beta_vault
+              manifest: |-
+                {
+                  "display_name": "Example vault",
+                  "metadata": {
+                    "environment": "production"
+                  }
+                }
+        argumentDocs:
+            archived_at: (String) When the vault was archived. Null if not archived.
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            created_at: (String) A timestamp in RFC 3339 format
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the vault, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            display_name: (String) Human-readable name for the vault. 1-255 characters.
+            id: (String) The unique ID of the vault (vlt_...).
+            metadata: (Map of String) Arbitrary key-value metadata to attach to the vault. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+            updated_at: (String) A timestamp in RFC 3339 format
+        importStatements:
+            - terraform import anthropic_beta_vault.example_beta_vault '<vault_id>'
+    anthropic_beta_vault_credential:
+        subCategory: ""
+        description: A credential stored in a vault. Sensitive fields are never returned in responses. Write-only arguments are never stored in Terraform state or shown in plan output, and setting one needs Terraform 1.11 or later. Terraform cannot see when a write-only value changes, so to send a new value, also change the argument's _wo_version companion.
+        name: anthropic_beta_vault_credential
+        title: anthropic_beta_vault_credential Resource - Anthropic
+        examples:
+            - name: example_beta_vault_credential
+              manifest: |-
+                {
+                  "auth": {
+                    "static_bearer": {
+                      "mcp_server_url": "https://example-server.modelcontextprotocol.io/sse",
+                      "token_wo": "bearer_exampletoken",
+                      "token_wo_version": 1
+                    }
+                  },
+                  "display_name": "Example credential",
+                  "metadata": {
+                    "environment": "production"
+                  },
+                  "vault_id": "${anthropic_beta_vault.example_beta_vault.id}"
+                }
+              references:
+                vault_id: anthropic_beta_vault.example_beta_vault.id
+        argumentDocs:
+            access_token_wo: (String, Sensitive, Write-only) The OAuth access token to send to the MCP server.
+            access_token_wo_version: '(Number) Terraform never stores access_token_wo, so it cannot tell when the value changes. Set this to any number and change it whenever access_token_wo changes: a change sends the configured access_token_wo to the API in place. It is not sent to the API itself.'
+            allowed_hosts: (List of String) The destination hosts of the outbound requests that the credential's secret is substituted into.
+            archived_at: (String) When the credential was archived. Null if not archived.
+            auth: (Attributes) Authentication configuration for the credential. (see below for nested schema)
+            betas: (List of String) Values to send in the anthropic-beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place. If the API stops accepting a value, correct the list and run terraform apply -refresh=false.
+            body: (Boolean) Substitute when the placeholder appears in the request body. Defaults to false when header is true.
+            client_id: |-
+                (String) The OAuth client ID to use when refreshing the access token. It can't be changed after the credential is created.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            client_secret_basic: '(Attributes) Cannot be added or removed in place: configuring or removing it replaces (destroys and re-creates) the resource. (see below for nested schema)'
+            client_secret_post: '(Attributes) Cannot be added or removed in place: configuring or removing it replaces (destroys and re-creates) the resource. (see below for nested schema)'
+            client_secret_wo: (String, Sensitive, Write-only) The OAuth client secret, sent to token_endpoint with HTTP Basic authentication.
+            client_secret_wo_version: '(Number) Terraform never stores client_secret_wo, so it cannot tell when the value changes. Set this to any number and change it whenever client_secret_wo changes: a change sends the configured client_secret_wo to the API in place. It is not sent to the API itself.'
+            created_at: (String) A timestamp in RFC 3339 format
+            display_name: (String) Human-readable name for the credential. Up to 255 characters.
+            environment_variable: (Attributes) (see below for nested schema)
+            expires_at: (String) When access_token_wo expires, in RFC 3339.
+            header: (Boolean) Substitute when the placeholder appears in a request header value. Defaults to false when body is true.
+            id: (String) The unique ID of the credential (vcrd_...).
+            injection_location: (Attributes) Where in the outbound request the secret value may be substituted. (see below for nested schema)
+            limited: (Attributes) (see below for nested schema)
+            mcp_oauth: (Attributes) (see below for nested schema)
+            mcp_server_url: |-
+                (String, Sensitive) URL of the MCP server this credential authenticates against.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            metadata: (Map of String) Arbitrary key-value metadata to attach to the credential. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+            networking: (Attributes) Outbound hosts the secret value is substituted on. (see below for nested schema)
+            none: '(Attributes) Cannot be updated in place: changing it replaces (destroys and re-creates) the resource. (see below for nested schema)'
+            refresh: |-
+                (Attributes) Refresh token configuration, if the credential supports token refresh.
+                Cannot be added or removed in place: configuring or removing it replaces (destroys and re-creates) the resource. (see below for nested schema)
+            refresh_token_wo: (String, Sensitive, Write-only) The OAuth refresh token that the API uses to get a new access token when the current one expires.
+            refresh_token_wo_version: '(Number) Terraform never stores refresh_token_wo, so it cannot tell when the value changes. Set this to any number and change it whenever refresh_token_wo changes: a change sends the configured refresh_token_wo to the API in place. It is not sent to the API itself.'
+            resource: |-
+                (String) OAuth resource indicator.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            scope: (String) OAuth scope for the refresh request.
+            secret_name: |-
+                (String) Name of the environment variable. Immutable after create.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            secret_value_wo: (String, Sensitive, Write-only) The secret to substitute into the agent's outbound requests. It's write-only and never returned in responses.
+            secret_value_wo_version: '(Number) Terraform never stores secret_value_wo, so it cannot tell when the value changes. Set this to any number and change it whenever secret_value_wo changes: a change sends the configured secret_value_wo to the API in place. It is not sent to the API itself.'
+            static_bearer: (Attributes) (see below for nested schema)
+            token_endpoint: |-
+                (String, Sensitive) Token endpoint URL used to refresh the access token.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            token_endpoint_auth: (Attributes) (see below for nested schema)
+            token_wo: (String, Sensitive, Write-only) The static bearer token to send to the MCP server, such as an API key or personal access token.
+            token_wo_version: '(Number) Terraform never stores token_wo, so it cannot tell when the value changes. Set this to any number and change it whenever token_wo changes: a change sends the configured token_wo to the API in place. It is not sent to the API itself.'
+            unrestricted: (Attributes) (see below for nested schema)
+            updated_at: (String) A timestamp in RFC 3339 format
+            vault_id: |-
+                (String) Identifier of the vault to create the credential in.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+        importStatements:
+            - terraform import anthropic_beta_vault_credential.example_beta_vault_credential '<vault_id>/<credential_id>'
+    anthropic_compliance_settings:
+        subCategory: ""
+        description: Whether the Compliance API is turned on for the organization. Destroying this resource removes it from the Terraform state but does not change it in the API. To turn the Compliance API off, apply state = "disabled" before you remove the resource.
+        name: anthropic_compliance_settings
+        title: anthropic_compliance_settings Resource - Anthropic
+        examples:
+            - name: example_compliance_settings
+              manifest: |-
+                {
+                  "state": "enabled"
+                }
+        argumentDocs:
+            state: |-
+                (String) Desired state. Accepts the string shorthand "enabled" or "disabled" in place of the object form; the response always returns the canonical object form.
+                Available values: "enabled", "disabled".
+        importStatements: []
+    anthropic_external_key:
+        subCategory: ""
+        description: CMEK external key config belonging to the caller's organization. Configs are organization-scoped. Workspaces attach to a config; once any workspace references it, the provider fields become effectively immutable (existing encrypted data needs the config for decrypt).
+        name: anthropic_external_key
+        title: anthropic_external_key Resource - Anthropic
+        examples:
+            - name: example_external_key
+              manifest: |-
+                {
+                  "provider_config": {
+                    "aws": {
+                      "kms_arn": "arn:aws:kms:us-east-1:111122223333:key/abcd1234-5678-90ab-cdef-000011112222"
+                    }
+                  }
+                }
+        argumentDocs:
+            attachment: |-
+                (String) Whether any workspace uses this config to encrypt its data — counting live and archived workspaces (an archived workspace's data remains encrypted under the config), excluding deleted ones. Only an attached config is used by the encryption path; an unattached config is inert and can be deleted.
+                Available values: "attached", "unattached".
+            aws: (Attributes) (see below for nested schema)
+            azure: (Attributes) (see below for nested schema)
+            client_id: (String) Azure AD application (client) ID. Omit to use Anthropic's multitenant app. Provide only if using a single-tenant app registration in the customer's directory.
+            created_at: (String)
+            display_name: (String) Human-friendly display name.
+            gcp: (Attributes) (see below for nested schema)
+            geo: (String) Data residency geo. Only us is supported.
+            id: '(String) Identifier of the external key config: a tagged ID prefixed ekey_, or, on Claude Platform on AWS, an AWS KMS key''s ARN.'
+            key_name: (String) Name of the key within the vault.
+            kms_arn: (String) Full ARN of the AWS KMS key. On Claude Platform on AWS, alias ARNs are rejected, and your organization's own key must be a single-Region key.
+            provider_config: (Attributes) KMS provider identity and auth coordinates.
+            region: (String) AWS region. Derived from kms_arn if omitted.
+            tenant_id: (String) Azure AD tenant ID.
+            updated_at: (String)
+            user_profile_id: '(String) ID of a user profile to bind the key to. A user profile represents one of your customers: bind a customer''s key to that customer''s user profile. A key bound to a user profile can only be attached to a Workspace that has the same user profile, and the binding cannot be changed later. Omit this field only for your organization''s own key, never a customer''s. A key created without a user profile ID can''t be attached to a Workspace that has a user profile, and you can''t add one to the key later.'
+            vault_uri: (String) Key Vault data-plane URI — https://{vault-name}.vault.azure.net or https://{hsm-name}.managedhsm.azure.net.
+        importStatements:
+            - terraform import anthropic_external_key.example_external_key '<external_key_id>'
+    anthropic_federation_issuer:
+        subCategory: ""
+        description: Registered external OIDC identity provider. Records an external IdP the organization trusts for the RFC 7523 jwt-bearer grant. The issuer_url must match the JWT iss claim exactly.
+        name: anthropic_federation_issuer
+        title: anthropic_federation_issuer Resource - Anthropic
+        examples:
+            - name: example_federation_issuer
+              manifest: |-
+                {
+                  "issuer_url": "https://token.actions.githubusercontent.com",
+                  "name": "github-actions"
+                }
+        argumentDocs:
+            archived_at: (String) If set, all rules referencing this issuer reject token exchange.
+            archived_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that archived this issuer.
+            ca_cert_pem: (String) Optional custom CA (PEM) for TLS verification of the JWKS fetch.
+            check_jti: (Boolean) Whether the jwt-bearer exchange enforces JTI single-use (replay protection) for tokens from this issuer. Defaults to true. Applies only to assertions carrying a jti claim; tokens without one are accepted without single-use enforcement.
+            consecutive_failures: (Number) Consecutive fetch failures since the last success.
+            created_at: (String) When this issuer was created.
+            created_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that created this issuer.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the federation issuer, which archives it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            discovery: (Attributes) (see below for nested schema)
+            discovery_base: (String) Set when the discovery URL differs from issuer_url.
+            explicit_url: (Attributes) (see below for nested schema)
+            id: (String) Tagged ID of the federation issuer.
+            inline: (Attributes) (see below for nested schema)
+            issuer_url: (String) The iss claim value to match against.
+            jwks: (Attributes) How signing keys are obtained. Defaults to OIDC discovery. (see below for nested schema)
+            jwks_polling_disabled_at: '(String) If set, Anthropic''s JWKS poller has paused polling for this issuer after repeated fetch failures. Re-enable by sending jwks_polling_disabled: false via the issuer update endpoint (POST) once the upstream JWKS endpoint is fixed. An OAuth caller cannot send this when the issuer backs a rule with any scope other than workspace:developer or workspace:inference; use a Console session.'
+            keys: (String) Inline JWK objects.
+            last_fetched_at: (String) When the last successful fetch completed.
+            max_jwt_lifetime_seconds: (Number) Maximum allowed iat→exp spread for assertions from this issuer (1-176400 seconds, i.e. up to 49h). Defaults to 3600 (1h). Assertions must carry both iat and exp; a missing iat is rejected.
+            name: (String) Slug identifier (lowercase, digits, hyphens). Unique within the organization; a duplicate name returns 409.
+            next_poll_at: (String) When the next fetch is scheduled. Null if paused.
+            poll_status: (Attributes) Live state of Anthropic's JWKS polling for this issuer. Populated on both single-issuer retrieval and list responses, including archived issuers. Typically null for inline-key issuers (no polling), or when poll status is temporarily unavailable or polling has not started yet. (see below for nested schema)
+            updated_at: (String) When this issuer was last updated.
+            updated_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that last updated this issuer.
+            url: (String) JWKS endpoint.
+        importStatements:
+            - terraform import anthropic_federation_issuer.example_federation_issuer '<federation_issuer_id>'
+    anthropic_federation_rule:
+        subCategory: ""
+        description: Authorization rule binding an external OIDC identity to Anthropic. Evaluates the match conditions and mints an OAuth access token for the resolved target, scoped to a single workspace where the rule is enabled (chosen by the caller at exchange time when the rule is enabled for more than one). For rules enabled via workspace_ids or applies_to_all_workspaces, the target service account must be a member of that workspace (it is implicitly a member of the default workspace); rules carrying only the legacy workspace_id binding do not enforce this.
+        name: anthropic_federation_rule
+        title: anthropic_federation_rule Resource - Anthropic
+        examples:
+            - name: example_federation_rule
+              manifest: |-
+                {
+                  "issuer_id": "fdis_01SDCCSbTxrXDpWc1phhtcfK",
+                  "match": {
+                    "claims": {
+                      "event_name": "push",
+                      "ref": "refs/heads/main",
+                      "repository_id": "123456789",
+                      "repository_owner_id": "987654321"
+                    }
+                  },
+                  "name": "prod-deploy-pipeline",
+                  "oauth_scope": "workspace:developer",
+                  "target": {
+                    "service_account": {
+                      "service_account_id": "svac_01SDCCSbTxrXDpWc1phhtcfK"
+                    }
+                  },
+                  "workspace_id": "wrkspc_01AbCdEfGhJkLmNpQrStUvWx"
+                }
+        argumentDocs:
+            applies_to_all_workspaces: (Boolean) When true, enable this rule for every workspace in the org (including workspaces created later).
+            archived_at: (String) If set, this rule is archived and rejects token exchange.
+            archived_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that archived this rule.
+            audience: (String) Exact match against the aud claim (any element if array). When omitted, the JWT's aud must still equal Anthropic's expected audience for the issuer; setting this field overrides that default.
+            claims: '(Map of String) Exact-match {claim: value} pairs against top-level claims. Only string-valued claims can be matched; use condition for non-string claims.'
+            condition: (String) CEL expression over claims for logic the structural fields can't express. Must evaluate to a boolean and may reference only the claims variable; a constant-true expression (such as true) is rejected with 400.
+            created_at: (String) When this rule was created.
+            created_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that created this rule.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the federation rule, which archives it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            description: (String) Optional free-text description.
+            id: (String) Tagged ID of the federation rule.
+            issuer_id: |-
+                (String) Tagged ID of the federation issuer.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            issuer_name: (String) Issuer's display name at read time.
+            match: (Attributes) Conditions the verified JWT must satisfy for this rule to apply. At least one of subject_prefix (other than a wildcard-only value like *), claims, or condition is required; audience alone is not sufficient, and neither is an iss entry in claims that equals the issuer's own issuer_url. (see below for nested schema)
+            name: (String) Slug identifier (lowercase, digits, hyphens). Unique within the organization; a duplicate name returns 409.
+            oauth_scope: (String) Space-separated OAuth scopes. OAuth callers may only set workspace:developer or workspace:inference; other scopes (such as org:admin) require a Console session.
+            service_account: (Attributes) (see below for nested schema)
+            service_account_id: (String) Tagged ID of the service account to mint tokens for.
+            service_account_name: (String) Service account's display name at read time. Ignored on writes.
+            subject_prefix: '(String) Match the verified JWT sub claim. Exact match unless the value ends with *, in which case it is a prefix match. Example: repo:my-org/my-repo:ref:refs/heads/main.'
+            target: (Attributes) Identity that tokens minted via this rule act as. Currently always a service_account target. (see below for nested schema)
+            token_lifetime_seconds: (Number) Lifetime in seconds for access tokens minted via this rule (60-86400). Defaults to 3600 (1h). Minted tokens are capped at max(60, min(this value, 2 × remaining assertion validity)) seconds.
+            updated_at: (String) When this rule was last updated.
+            updated_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that last updated this rule.
+            workspace_id: (String) ID of the workspace to enable this rule in. Required unless applies_to_all_workspaces is true. Changing it disables the rule in the old workspace. Removing it leaves the rule's workspaces as they are. To add workspaces, use anthropic_federation_rule_workspace.
+            workspace_ids: (List of String) Tagged IDs of the workspaces this rule is enabled for. May be empty for older rules that only carry the legacy workspace_id binding. Ignored at exchange time when applies_to_all_workspaces is true (the list may still be non-empty).
+        importStatements:
+            - terraform import anthropic_federation_rule.example_federation_rule '<federation_rule_id>'
+    anthropic_federation_rule_workspace:
+        subCategory: ""
+        name: anthropic_federation_rule_workspace
+        title: anthropic_federation_rule_workspace Resource - Anthropic
+        examples:
+            - name: example_federation_rule_workspace
+              manifest: |-
+                {
+                  "federation_rule_id": "${anthropic_federation_rule.example_federation_rule.id}",
+                  "workspace_id": "wrkspc_01AbCdEfGhJkLmNpQrStUvWx"
+                }
+              references:
+                federation_rule_id: anthropic_federation_rule.example_federation_rule.id
+        argumentDocs:
+            created_at: (String) When this workspace was enabled for the rule.
+            created_by_actor_id: (String) Tagged ID (user_... or svac_...) of the actor that enabled this workspace for the rule, if known.
+            federation_rule_id: |-
+                (String) ID of the federation rule.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            id: (String) Tagged ID of the workspace to enable this rule for.
+            workspace_id: |-
+                (String) Tagged ID of the workspace to enable this rule for.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            workspace_name: (String) Workspace display name. Populated when listing; null in the enable response.
+        importStatements:
+            - terraform import anthropic_federation_rule_workspace.example_federation_rule_workspace '<federation_rule_id>/<workspace_id>'
+    anthropic_rbac_group:
+        subCategory: ""
+        name: anthropic_rbac_group
+        title: anthropic_rbac_group Resource - Anthropic
+        examples:
+            - name: example_rbac_group
+              manifest: |-
+                {
+                  "name": "Engineering"
+                }
+        argumentDocs:
+            created_at: (String) RFC 3339 timestamp of when the RBAC Group was created.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the RBAC group, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            id: (String) ID of the RBAC Group.
+            name: (String) Name of the RBAC Group. Not uniqueness-enforced.
+            role_ids: (List of String) RBAC Role IDs attached to this RBAC Group. Role attachment is managed in the admin settings and is read-only on this API. null means role data was temporarily unavailable — retry to distinguish from an empty list.
+            source_type: |-
+                (String) How the RBAC Group was created: "direct" for groups created directly (for example, in the organization's admin settings), "scim" for groups provisioned by the identity provider.
+                Available values: "direct", "scim".
+            updated_at: (String) RFC 3339 timestamp of when the RBAC Group was last updated.
+        importStatements:
+            - terraform import anthropic_rbac_group.example_rbac_group '<rbac_group_id>'
+    anthropic_rbac_group_member:
+        subCategory: ""
+        name: anthropic_rbac_group_member
+        title: anthropic_rbac_group_member Resource - Anthropic
+        examples:
+            - name: example_rbac_group_member
+              manifest: |-
+                {
+                  "rbac_group_id": "${anthropic_rbac_group.example_rbac_group.id}",
+                  "user_id": "user_01WxYzAbCdEfGhJkMnPqRsTu"
+                }
+              references:
+                rbac_group_id: anthropic_rbac_group.example_rbac_group.id
+        argumentDocs:
+            created_at: (String) RFC 3339 timestamp of when the User was added to the RBAC Group.
+            email: (String) Email of the User.
+            id: (String) ID of the User.
+            rbac_group_id: |-
+                (String) ID of the RBAC Group.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            user_id: |-
+                (String) ID of the User.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+        importStatements:
+            - terraform import anthropic_rbac_group_member.example_rbac_group_member '<rbac_group_id>/<user_id>'
+    anthropic_service_account:
+        subCategory: ""
+        description: 'Named non-human identity within the caller''s organization. A service account is a pure identity: name + org. Authorization lives on whatever references it (federation rules).'
+        name: anthropic_service_account
+        title: anthropic_service_account Resource - Anthropic
+        examples:
+            - name: example_service_account
+              manifest: |-
+                {
+                  "name": "ci-deploy-bot"
+                }
+        argumentDocs:
+            archived_at: (String) If set, this service account is archived.
+            archived_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that archived this service account.
+            created_at: (String) When this service account was created.
+            created_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that created this service account.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the service account, which archives it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            description: (String) Optional free-text description.
+            id: (String) Tagged ID of the service account.
+            name: |-
+                (String) Slug identifier (lowercase, digits, hyphens). Unique within the organization; a duplicate name returns 409.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            organization_role: |-
+                (String) Org-level role. Defaults to developer.
+                Available values: "admin", "developer".
+            updated_at: (String) When this service account was last updated.
+            updated_by_actor_id: (String) Tagged ID (user_/svac_) of the actor that last updated this service account.
+        importStatements:
+            - terraform import anthropic_service_account.example_service_account '<service_account_id>'
+    anthropic_skill:
+        subCategory: ""
+        description: 'A Claude skill: a directory of files with a SKILL.md at its root. Changing a file publishes a new version. Changing the name in SKILL.md, together with its directory, replaces the skill. Destroying or replacing the skill deletes every published version. If someone publishes a version outside Terraform, the next apply publishes your files again.'
+        name: anthropic_skill
+        title: anthropic_skill Resource - Anthropic
+        examples:
+            - name: example_skill
+              manifest: |-
+                {
+                  "display_name": "House SQL style",
+                  "file": [
+                    {
+                      "content": "---\nname: sql-style\ndescription: Write SQL that follows the team's house style.\n---\n\nLowercase keywords, one clause per line, CTEs over nested subqueries.\n",
+                      "path": "sql-style/SKILL.md"
+                    },
+                    {
+                      "content": "- lowercase keywords\n- one clause per line\n- prefer CTEs\n",
+                      "path": "sql-style/conventions.md"
+                    }
+                  ]
+                }
+            - name: from_directory
+              manifest: |-
+                {
+                  "dynamic": {
+                    "file": [
+                      {
+                        "content": [
+                          {
+                            "path": "${file.value}",
+                            "source": "${path.module}/${file.value}"
+                          }
+                        ],
+                        "for_each": "${fileset(path.module, \"runbooks/**\")}"
+                      }
+                    ]
+                  }
+                }
+              references:
+                dynamic.content.path: file.value
+        argumentDocs:
+            content: (String) The file's content as UTF-8 text. Set exactly one of content and source.
+            created_at: (String) When the skill was created.
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the skill, which deletes it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            display_name: (String) Single-line label for the skill, at most 255 characters. Defaults to the name in SKILL.md. Changing it replaces the skill, which deletes every published version.
+            file: (Block Set) A file in the skill. Put all files in one top-level directory, with SKILL.md at its root. Declare every file, because a new version contains only the files declared here. (see below for nested schema)
+            id: (String) Unique identifier for the skill.
+            latest_version_id: (String) ID of the skill's newest version.
+            path: (String) Path of the file in the skill, such as "my-skill/SKILL.md".
+            source: '(String) Where the skill comes from: custom for a skill that Terraform manages.'
+            source_sha256: (Map of String) The SHA-256 of each file whose content comes from source, as lowercase hex, keyed by the file's path.
+            type: (String) Object type.
+            updated_at: (String) When the skill (its latest version) was last updated.
+        importStatements:
+            - terraform import anthropic_skill.example_skill '<skill_id>'
+    anthropic_workspace:
+        subCategory: ""
+        name: anthropic_workspace
+        title: anthropic_workspace Resource - Anthropic
+        examples:
+            - name: example_workspace
+              manifest: |-
+                {
+                  "display_color": "#6C5BB9",
+                  "name": "Workspace Name",
+                  "tags": {
+                    "env": "prod",
+                    "team": "platform"
+                  }
+                }
+        argumentDocs:
+            allowed_inference_geos: |-
+                (List of String) Permitted inference geo values. Defaults to 'unrestricted' if omitted, which allows all geos. Use the string 'unrestricted' to allow all geos, or a list of specific geos.
+                Here the API value "unrestricted" is the one-element list ["unrestricted"].
+            archived_at: (String) RFC 3339 datetime string indicating when the Workspace was archived, or null if the Workspace is not archived.
+            compartment_id: |-
+                (String) Identifier for this Workspace's encryption compartment. When you configure an
+                AWS KMS customer-managed encryption key (CMEK) that isn't bound to a user
+                profile, reference this value in your KMS key-policy condition so the key is
+                scoped to this compartment. On GCP and Azure, Anthropic enforces the compartment
+                binding automatically; you do not need to reference this value in your key
+                configuration. See the CMEK integration guide for the required key
+                configuration; unless your organization is on Claude Platform on AWS, it
+                includes a separate value used during key validation. On Claude Platform on AWS
+                there is no separate validation value: your organization's own key is validated
+                against this Workspace's own value when it is attached, so if its key policy
+                uses the compartment condition, add this value to it before attaching the key.
+            created_at: (String) RFC 3339 datetime string indicating when the Workspace was created.
+            data_residency: '(Attributes) Data residency configuration for the workspace. If omitted, defaults to workspace_geo: "us", allowed_inference_geos: "unrestricted", and default_inference_geo: "global". (see below for nested schema)'
+            default_inference_geo: |-
+                (String) Default inference geo applied when requests omit the parameter. Defaults to 'global' if omitted. Must be a member of allowed_inference_geos unless allowed_inference_geos is "unrestricted".
+                Available values: "global", "us".
+            deletion_protection: (Boolean) Whether Terraform refuses to destroy or replace the workspace, which archives it. Defaults to true. To destroy or replace it, set this to false and apply that change first.
+            display_color: (String) Hex color code representing the Workspace in the Anthropic Console.
+            external_key_id: |-
+                (String) ID of the customer-managed encryption key (CMEK) configuration to use for this
+                Workspace. Setting this field requires CMEK to be enabled for your
+                organization. When set, data stored for this Workspace is encrypted with the
+                referenced key. Create key configurations with the External Keys API. On
+                Claude Platform on AWS the value for an AWS KMS key is the key's ARN, and your
+                organization's own key must be a single-Region key in the same Region as the
+                Workspace. If that key is outside the Workspace's AWS account, it can be attached
+                only by updating an active Workspace. On that platform the key is validated
+                against this Workspace when it is attached, so a key-policy problem is reported
+                as an error on this request. This field is write-once: once a key is attached to
+                a Workspace it cannot be detached or replaced. To rotate key material, rotate
+                the underlying key on your cloud KMS; the external_key_id stays the same.
+            id: (String) ID of the Workspace.
+            name: (String) Name of the Workspace.
+            tags: (Map of String) User-defined tags as string key-value pairs. Keys may not begin with anthropic.
+            user_profile_id: (String) ID of a user profile to attach to the Workspace. Every inference request through the Workspace must then name this user profile; the API rejects a request that names none or a different one. The user profile can't be replaced or removed later; only deleting the user profile clears it.
+            workspace_geo: |-
+                (String) Geographic region for workspace data storage. Immutable after creation. Defaults to 'us' if omitted.
+                Available values: "us".
+                This value can only be set when the resource is created: a plan that changes it fails.
+        importStatements:
+            - terraform import anthropic_workspace.example_workspace '<workspace_id>'
+    anthropic_workspace_member:
+        subCategory: ""
+        name: anthropic_workspace_member
+        title: anthropic_workspace_member Resource - Anthropic
+        examples:
+            - name: example_workspace_member
+              manifest: |-
+                {
+                  "user_id": "user_01WxYzAbCdEfGhJkMnPqRsTu",
+                  "workspace_id": "${anthropic_workspace.example_workspace.id}",
+                  "workspace_role": "workspace_admin"
+                }
+              references:
+                workspace_id: anthropic_workspace.example_workspace.id
+        argumentDocs:
+            id: (String) ID of the User.
+            user_id: |-
+                (String) ID of the User.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            workspace_id: |-
+                (String) ID of the Workspace.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            workspace_role: |-
+                (String) Role of the new Workspace Member. Cannot be workspace_billing.
+                Available values: "workspace_admin", "workspace_developer", "workspace_restricted_developer", "workspace_user".
+        importStatements:
+            - terraform import anthropic_workspace_member.example_workspace_member '<workspace_id>/<user_id>'
+    anthropic_workspace_service_account:
+        subCategory: ""
+        name: anthropic_workspace_service_account
+        title: anthropic_workspace_service_account Resource - Anthropic
+        examples:
+            - name: example_workspace_service_account
+              manifest: |-
+                {
+                  "service_account_id": "svac_01SDCCSbTxrXDpWc1phhtcfK",
+                  "workspace_id": "${anthropic_workspace.example_workspace.id}",
+                  "workspace_role": "workspace_admin"
+                }
+              references:
+                workspace_id: anthropic_workspace.example_workspace.id
+        argumentDocs:
+            created_by_actor_id: (String) Tagged ID (user_.../svac_...) of the actor who created this membership.
+            id: (String) Tagged service account ID to add.
+            implicit: (Boolean) True when this is the implicit default-workspace membership every service account has when no explicit membership exists. Implicit memberships have role workspace_user and cannot be removed.
+            service_account_id: |-
+                (String) Tagged service account ID to add.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            workspace_id: |-
+                (String) ID of the workspace.
+                Cannot be updated in place: changing it replaces (destroys and re-creates) the resource.
+            workspace_role: |-
+                (String) Role to assign to the service account in this workspace.
+                Available values: "workspace_admin", "workspace_developer", "workspace_restricted_developer", "workspace_user".
+        importStatements:
+            - terraform import anthropic_workspace_service_account.example_workspace_service_account '<workspace_id>/<service_account_id>'
