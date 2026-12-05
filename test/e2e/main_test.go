@@ -39,15 +39,16 @@ const clusterName = "provider-cma-e2e"
 // poll is the provider's --poll; settling waits for three of them.
 const poll = 10 * time.Second
 
-// Fake values. None is a real credential; each must never appear in a
+// Fake values. None is a real credential, and each is kept low in entropy so
+// a secret scanner does not take it for one; each must never appear in a
 // managed resource, an event or the provider's log.
 const (
-	fakeAPIKey   = "sk-ant-api03-e2e-fake-key-7f3c9a"
-	fakeTokenV1  = "e2e-fake-bearer-one-51d2"
-	fakeTokenV2  = "e2e-fake-bearer-two-8e41"
-	fakeMCPURL   = "https://mcp.e2e.invalid/fake-sse-path-c07b"
+	fakeAPIKey   = "sk-ant-api03-e2e-fake-test-key-0000"
+	fakeTokenV1  = "e2e-fake-bearer-one-0000"
+	fakeTokenV2  = "e2e-fake-bearer-two-0000"
+	fakeMCPURL   = "https://mcp.e2e.invalid/fake-sse-path-0000"
 	tokenSecret  = "mcp-token"
-	credsSecret  = "anthropic-creds"
+	credsSecret  = "provider-creds"
 	providerConf = "fake"
 )
 
