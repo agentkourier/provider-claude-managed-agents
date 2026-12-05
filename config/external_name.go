@@ -12,6 +12,8 @@ import (
 
 // idParameters are the names the Anthropic Go SDK gives each resource's ID
 // parameter in its "missing required <name> parameter" error.
+//
+//nolint:gosec // G101 reads "credential" in a resource name as a hard-coded credential
 var idParameters = map[string]string{
 	"anthropic_beta_agent":            "agent_id",
 	"anthropic_beta_environment":      "environment_id",

@@ -19,11 +19,11 @@ import (
 )
 
 // observeEmptyID observes mg before its first create, when its external name
-// is empty, with the in-process provider's real Read. It returns the
-// observation's error, whether the resource was found, and the diagnostics
-// Read returned, which the not-found check judged. No request may reach the
+// is empty, with the in-process provider's real Read. It returns whether
+// the resource was found, the diagnostics Read returned, which the not-found
+// check judged, and the observation's error. No request may reach the
 // API: the SDK refuses an empty ID before sending one.
-func observeEmptyID(t *testing.T, tfName string, mg xpresource.Managed) (exists bool, err error, diags []*tfprotov6.Diagnostic) {
+func observeEmptyID(t *testing.T, tfName string, mg xpresource.Managed) (exists bool, diags []*tfprotov6.Diagnostic, err error) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -38,7 +38,7 @@ func observeEmptyID(t *testing.T, tfName string, mg xpresource.Managed) (exists 
 	}
 	h := newHarness(t, mg, r, srv.URL)
 	obs, err := h.connect().Observe(context.Background(), mg)
-	return obs.ResourceExists, err, diags
+	return obs.ResourceExists, diags, err
 }
 
 func named[T xpresource.Managed](mg T) T {
@@ -83,7 +83,7 @@ func TestEmptyIDReadsAsNotFound(t *testing.T) {
 		{"anthropic_beta_memory_store", named(&v1alpha1.MemoryStore{}), "missing required memory_store_id parameter"},
 	} {
 		t.Run(tc.tfName, func(t *testing.T) {
-			exists, err, diags := observeEmptyID(t, tc.tfName, tc.mg)
+			exists, diags, err := observeEmptyID(t, tc.tfName, tc.mg)
 			got := messages(diags)
 			t.Logf("Read's errors: %q", got)
 			if err != nil {
@@ -104,7 +104,7 @@ func TestEmptyIDReadsAsNotFound(t *testing.T) {
 // that is a missing argument, not a missing object, so Observe must fail
 // rather than report "does not exist" and let the reconciler create.
 func TestMissingVaultIDIsNotNotFound(t *testing.T) {
-	exists, err, diags := observeEmptyID(t, "anthropic_beta_vault_credential", named(&v1alpha1.VaultCredential{}))
+	exists, diags, err := observeEmptyID(t, "anthropic_beta_vault_credential", named(&v1alpha1.VaultCredential{}))
 	got := messages(diags)
 	t.Logf("Read's errors: %q", got)
 	if len(got) != 1 || !strings.Contains(got[0], "missing required vault_id parameter") {
