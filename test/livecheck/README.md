@@ -57,8 +57,8 @@ the provider polled in that time; the run says so.
 
 ## What it creates, and how it cleans up
 
-Every name starts with the run's prefix, `livecheck-<8 hex digits>`, printed first: the namespace, every resource in
-it, and every object in the API (agent and environment names, vault, credential and skill display names, memory store
+Every name starts with the run's prefix, `livecheck-<8 hex digits>`, printed first: the namespace, every managed
+resource in it, and every object in the API (agent and environment names, vault, credential and skill display names, memory store
 names).
 
 In the cluster: a namespace named after the prefix (labelled `livecheck.agentkourier.dev/run`), a Secret holding the API
@@ -152,23 +152,19 @@ Set `runtimeConfigRef` back afterwards: the package's default poll is 5 minutes.
 
 ### The key from .env
 
-`make livecheck` reads `.env` at the root of the checkout when there is one, with `set -a`, so a key kept there is
-exported to the livecheck without being typed or printed. `.env` and `.env.*` are gitignored. `.env` is read as shell:
-keep it to `NAME=value` lines. Without make:
-
-```sh
-set -a; . ./.env; set +a
-cd test/livecheck && go run .
-```
+`make livecheck` builds the livecheck into `.cache/livecheck/` and runs it from the root of the checkout, after reading
+`.env` there when there is one, with `set -a`, so a key kept there is exported to the livecheck without being typed or
+printed. `.env` and `.env.*` are gitignored. `.env` is read as shell: keep it to `NAME=value` lines. A relative path
+in it or on the command line (`KUBECONFIG`, `LIVECHECK_PROVIDER_LOG`) is taken from the root of the checkout.
 
 ### Against the fake API
 
-`go run . --fake` serves `test/fakeapi` on 127.0.0.1 and points the ProviderConfig at it: the same flow, no API key, no
-API call. Only a provider on the host can reach it, so use the first setup above:
+`make livecheck LIVECHECK_FLAGS=--fake` serves `test/fakeapi` on 127.0.0.1 and points the ProviderConfig at it: the
+same flow, no API key, no API call. Only a provider on the host can reach it, so use the first setup above:
 
 ```sh
-cd test/livecheck
-LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e LIVECHECK_PROVIDER_LOG=$PWD/../../.cache/livecheck/provider.log go run . --fake
+LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e LIVECHECK_PROVIDER_LOG=.cache/livecheck/provider.log \
+  make livecheck LIVECHECK_FLAGS=--fake
 ```
 
 What it observes is then the fake's guesses, not the API's.
@@ -183,8 +179,9 @@ Each check prints one line as it ends, and the run ends with a summary and what 
   API is the defect the livecheck exists to find; it usually needs a late-initialization fix in the provider's config.
 - `skip`: an earlier step of the same kind failed, so this one did not run.
 
-The exit code is 0 when every check passed, 1 when one failed or looped or the run could not finish (the cleanup's
-errors included), and 2 when it refused to start.
+The livecheck's exit code is 0 when every check passed, 1 when one failed or looped or the run could not finish (the
+cleanup's errors included), and 2 when it refused to start. `make` shows it as `Error 1` or `Error 2`, and itself exits
+2 on either; script against the binary, `.cache/livecheck/livecheck`, to tell them apart.
 
 The "Observed" list is what the run saw of the real API: the shapes the fake guessed (a credential's `auth` as returned,
 `injection_location`, `networking`, whether an MCP server's URL is returned), the refusals' messages, an agent's version

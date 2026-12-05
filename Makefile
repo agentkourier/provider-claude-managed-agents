@@ -77,17 +77,17 @@ e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 
 # --- livecheck (test/livecheck/README.md) ------------------------------------------------------------------------
 # The real API, owner-run, never in CI: make test runs only the livecheck's offline tests. It reads .env at the root
-# of the checkout when there is one (set -a exports what it sets), so a key kept there is never typed or printed.
-# It refuses to start unless ANTHROPIC_API_KEY and LIVECHECK_CLUSTER_CONTEXT are set.
+# of the checkout when there is one (set -a exports what it sets), so a key kept there is never typed or printed. The
+# livecheck is built and then run from the root, so its exit code is its own and relative paths (KUBECONFIG,
+# LIVECHECK_PROVIDER_LOG) resolve against the root. It refuses to start, exit code 2, unless ANTHROPIC_API_KEY and
+# LIVECHECK_CLUSTER_CONTEXT are set (the context alone with LIVECHECK_FLAGS=--fake).
+LIVECHECK_BIN := $(CURDIR)/.cache/livecheck/livecheck
+LIVECHECK_FLAGS ?=
 .PHONY: livecheck
 
 livecheck: ## Run the livecheck against the real API (needs ANTHROPIC_API_KEY, LIVECHECK_CLUSTER_CONTEXT; reads .env)
-	@set -a; [ ! -f .env ] || . ./.env; set +a; \
-	if [ -z "$$ANTHROPIC_API_KEY" ] || [ -z "$$LIVECHECK_CLUSTER_CONTEXT" ]; then \
-		echo "livecheck: needs ANTHROPIC_API_KEY and LIVECHECK_CLUSTER_CONTEXT (see $(LIVECHECK_DIR)/README.md)" >&2; \
-		exit 2; \
-	fi; \
-	cd $(LIVECHECK_DIR) && go run .
+	@mkdir -p $(dir $(LIVECHECK_BIN)) && go build -C $(LIVECHECK_DIR) -o $(LIVECHECK_BIN) .
+	@set -a; [ ! -f .env ] || . ./.env; set +a; exec $(LIVECHECK_BIN) $(LIVECHECK_FLAGS)
 
 # --- packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ---------------------------------
 # The crossplane CLI is a tool of its own module, tools/go.mod: in the provider's go.mod its dependencies (Helm v3,

@@ -12,12 +12,13 @@
 // replacement refused. It reports each check as pass, fail, loop or skip, and
 // what it observed of the API.
 //
-//	ANTHROPIC_API_KEY=... LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e go run .
+//	LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e make livecheck   # from the root; the key from .env
 //
-// It refuses to start, before any call, unless both are set. It makes API
-// calls only and starts no session. On exit, even after a failure or an
-// interrupt, it deletes its namespace and archives or deletes every API object
-// whose name starts with the run's prefix. See README.md.
+// It refuses to start, before any call, unless ANTHROPIC_API_KEY and
+// LIVECHECK_CLUSTER_CONTEXT are set. It makes API calls only and starts no
+// session. On exit, even after a failure or an interrupt, it deletes the
+// namespace it made and archives or deletes every API object whose name starts
+// with the run's prefix. See README.md.
 //
 // With --fake it serves test/fakeapi itself and points the ProviderConfig at
 // it, so the flow runs with no API key; the provider must then run on the
