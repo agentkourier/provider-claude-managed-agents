@@ -112,7 +112,11 @@ func (p *providerProcess) stopLeftover(ctx context.Context) error {
 		return os.Remove(p.pidPath)
 	}
 	bin := lines[1]
-	out, err := exec.CommandContext(ctx, "ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	// -ww: the whole command, however long the binary's path. The PID
+	// could still be reused between this check and the kill; for that to
+	// matter, the provider would have to exit and the PID go to another
+	// process within that moment.
+	out, err := exec.CommandContext(ctx, "ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if command := strings.TrimSpace(string(out)); err == nil && (command == bin || strings.HasPrefix(command, bin+" ")) {
 		fmt.Fprintf(os.Stderr, "stopping provider %d (%s) left by an earlier run\n", pid, bin)
 		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {

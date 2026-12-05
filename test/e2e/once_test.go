@@ -525,11 +525,47 @@ func adoptEmptyVariants(t *testing.T) {
 // adopted with a spec that leaves mcpServers out. The API never returns the
 // server's URL, so late-init could only copy the server without it and the
 // next update would remove it: the provider refuses, with Synced=False naming
-// mcpServers and urlSecretRef, and writes nothing. Once the spec declares the
-// server with its URL from a Secret, the agent is adopted within the write
-// budget, settles and keeps its URL.
+// mcpServers and urlSecretRef, and writes nothing. A refused agent can still
+// be deleted. Once the spec declares the server with its URL from a Secret,
+// the agent is adopted within the write budget, settles and keeps its URL.
 func adoptMCPServers(t *testing.T) {
-	const name = "adopt-mcp"
+	t.Run("refused-then-deleted", func(t *testing.T) {
+		t.Parallel()
+		mg, id := refusedMCPAdoption(t, "adopt-mcp-deleted")
+		remove(t, mg)
+		gone(t, mg)
+		if !e2e.api.Archived(id) {
+			t.Errorf("the refused agent %s was not archived with its resource: %v", id, requestsFor(id))
+		}
+	})
+	t.Run("refused-then-declared", func(t *testing.T) {
+		t.Parallel()
+		const name = "adopt-mcp-declared"
+		mg, id := refusedMCPAdoption(t, name)
+		change(t, mg, func() {
+			mg.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
+				Name: str("tools"), URLSecretRef: selector(name, "url"),
+			}}}
+		})
+		ready(t, mg)
+		settle(t, id)
+		if got := e2e.api.ObjectWrites(id); got > adoptionWriteBudget {
+			t.Errorf("adoption made %d API writes, want at most %d: %v", got, adoptionWriteBudget, requestsFor(id))
+		}
+		if mcpServerURL(id) != fakeAdoptedMCPURL {
+			t.Error("the adopted agent's MCP server URL changed")
+		}
+		remove(t, mg)
+		gone(t, mg)
+	})
+}
+
+// refusedMCPAdoption seeds an agent with a URL MCP server, adopts it with a
+// spec that leaves mcpServers out, and waits for the refusal: Synced=False,
+// and across one more poll no write, the spec without mcpServers and the URL
+// kept. A Secret named name holds the URL.
+func refusedMCPAdoption(t *testing.T, name string) (*v1alpha1.Agent, string) {
+	t.Helper()
 	id, err := e2e.api.Seed(fakeapi.Agents, "", map[string]any{"name": name, "model": "claude-fake-model",
 		"system": promptOne, "mcp_servers": []any{map[string]any{"type": "url", "name": "tools", "url": fakeAdoptedMCPURL}}})
 	if err != nil {
@@ -545,7 +581,6 @@ func adoptMCPServers(t *testing.T) {
 		return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, "refusing to adopt") &&
 			strings.Contains(c.Message, "mcpServers") && strings.Contains(c.Message, "urlSecretRef"), conditions(mg)
 	})
-	// One more poll: still refused, the spec and the agent untouched.
 	polls(t, id, 1)
 	get(t, mg)
 	if mg.Spec.ForProvider.McpServers != nil {
@@ -557,20 +592,5 @@ func adoptMCPServers(t *testing.T) {
 	if mcpServerURL(id) != fakeAdoptedMCPURL {
 		t.Fatal("the refused adoption changed the agent's MCP server URL")
 	}
-
-	change(t, mg, func() {
-		mg.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
-			Name: str("tools"), URLSecretRef: selector(name, "url"),
-		}}}
-	})
-	ready(t, mg)
-	settle(t, id)
-	if got := e2e.api.ObjectWrites(id); got > adoptionWriteBudget {
-		t.Errorf("adoption made %d API writes, want at most %d: %v", got, adoptionWriteBudget, requestsFor(id))
-	}
-	if mcpServerURL(id) != fakeAdoptedMCPURL {
-		t.Error("the adopted agent's MCP server URL changed")
-	}
-	remove(t, mg)
-	gone(t, mg)
+	return mg, id
 }
