@@ -229,3 +229,25 @@ func TestTerraformProviderVersionMatchesGoMod(t *testing.T) {
 		t.Errorf("go.mod does not replace %s with the fork", upstream)
 	}
 }
+
+// TestNoVersionLifecycle guards cmd/generator, which runs Upjet's namespaced
+// pipeline without pipeline.Run's two post-generation hooks (storage version
+// and lifecycle markers). Both act only on a resource with previous versions
+// or explicit served or deprecated versions; until the generator runs them, no
+// resource may have any.
+func TestNoVersionLifecycle(t *testing.T) {
+	for name, r := range GetProviderNamespaced().Resources {
+		if len(r.PreviousVersions) != 0 {
+			t.Errorf("%s has previous versions %v; cmd/generator skips the hook that marks the storage version", name, r.PreviousVersions)
+		}
+		if r.HasExplicitServedVersions() {
+			t.Errorf("%s sets its served versions; cmd/generator skips the hook that marks them", name)
+		}
+		if d := r.GetDeprecatedVersions(); len(d) != 0 {
+			t.Errorf("%s deprecates versions %v; cmd/generator skips the hook that marks them", name, d)
+		}
+		if r.CRDStorageVersion() != Version || r.CRDHubVersion() != Version {
+			t.Errorf("%s stores %s with hub %s, want %s for both", name, r.CRDStorageVersion(), r.CRDHubVersion(), Version)
+		}
+	}
+}

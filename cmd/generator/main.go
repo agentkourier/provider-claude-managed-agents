@@ -6,7 +6,12 @@
 // whenever it runs, so this runs the namespaced pipeline alone, with the
 // directories pipeline.Run gives it. pipeline.Run also registers two
 // post-generation hooks this cannot (they are unexported); both act only on
-// resources with previous API versions, which this provider has none of.
+// resources with previous API versions, which this provider has none of
+// (config's TestNoVersionLifecycle fails if one appears).
+//
+// On every Upjet bump, re-diff upjet's pkg/pipeline/run.go (pipeline.Run)
+// against this file: a new step there, a new hook or a new directory, is not
+// picked up here.
 package main
 
 import (
