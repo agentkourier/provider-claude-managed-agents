@@ -9,7 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,6 +160,37 @@ func get(t *testing.T, mg client.Object) {
 	if err := e2e.kube.Get(context.Background(), key(mg), mg); err != nil {
 		t.Fatalf("getting %s: %v", mg.GetName(), err)
 	}
+	record(mg)
+}
+
+// seen holds the last copy the tests read of every managed resource, and the
+// events about each one deleted, so noSecretLeaks also scans what a scenario
+// has since deleted.
+var seen = struct {
+	sync.Mutex
+	copies map[string][]byte
+}{copies: map[string][]byte{}}
+
+// record keeps a copy of obj, as JSON, under its type and name.
+func record(obj client.Object) {
+	recordAs(fmt.Sprintf("%T %s", obj, obj.GetName()), obj)
+}
+
+func recordAs(what string, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	seen.Lock()
+	defer seen.Unlock()
+	seen.copies[what] = b
+}
+
+// seenCopies returns what record kept, by what it was.
+func seenCopies() map[string][]byte {
+	seen.Lock()
+	defer seen.Unlock()
+	return maps.Clone(seen.copies)
 }
 
 // change applies mutate to the latest copy of mg and updates it, retrying
@@ -176,9 +209,23 @@ func change(t *testing.T, mg client.Object, mutate func()) {
 	}
 }
 
+// remove deletes mg, after keeping its last copy and the events about it for
+// noSecretLeaks.
 func remove(t *testing.T, mg client.Object) {
 	t.Helper()
-	if err := e2e.kube.Delete(context.Background(), mg); err != nil {
+	ctx := context.Background()
+	if err := e2e.kube.Get(ctx, key(mg), mg); err == nil {
+		record(mg)
+	}
+	var l corev1.EventList
+	if err := e2e.kube.List(ctx, &l, client.InNamespace(mg.GetNamespace())); err == nil {
+		for _, e := range l.Items {
+			if e.InvolvedObject.Name == mg.GetName() {
+				recordAs("event "+e.Name, e)
+			}
+		}
+	}
+	if err := e2e.kube.Delete(ctx, mg); err != nil {
 		t.Fatalf("deleting %s: %v", mg.GetName(), err)
 	}
 }
@@ -202,6 +249,7 @@ func ready(t *testing.T, mg xpresource.Managed) string {
 		if err := e2e.kube.Get(context.Background(), key(mg), mg); err != nil {
 			return false, err.Error()
 		}
+		record(mg)
 		ok := mg.GetCondition(xpv2.TypeReady).Status == corev1.ConditionTrue &&
 			mg.GetCondition(xpv2.TypeSynced).Status == corev1.ConditionTrue && externalName(mg) != ""
 		return ok, conditions(mg) + " external-name=" + externalName(mg)

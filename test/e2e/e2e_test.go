@@ -68,15 +68,15 @@ func selected() []kindCase {
 	return out
 }
 
-// TestE2E runs every scenario on every kind in parallel, then the ones that
-// restart the provider or need it to themselves, and last the scan for
-// secrets.
+// TestE2E runs every scenario on every kind, and the scenarios that run once,
+// all in parallel; then the ones that restart the provider or need it to
+// themselves; and last the scan for secrets.
 func TestE2E(t *testing.T) {
 	kinds := selected()
-	if slices.ContainsFunc(kinds, func(kc kindCase) bool { return kc.kind == fakeapi.Credentials }) {
+	if kindSelected(fakeapi.Credentials) {
 		parentVaultID = ready(t, create2(t, vaultCase.newMR(credentialParent)))
 	}
-	t.Run("kinds", func(t *testing.T) {
+	t.Run("parallel", func(t *testing.T) {
 		for _, kc := range kinds {
 			t.Run(kc.name, func(t *testing.T) {
 				t.Parallel()
@@ -91,10 +91,25 @@ func TestE2E(t *testing.T) {
 				}
 			})
 		}
+		for _, o := range onceScenarios {
+			if !slices.ContainsFunc(o.needs, func(k fakeapi.Kind) bool { return !kindSelected(k) }) {
+				t.Run(o.name, func(t *testing.T) {
+					t.Parallel()
+					o.run(t)
+				})
+			}
+		}
 	})
-	t.Run("environment-source-refused", environmentSourceRefused)
-	t.Run("restart-mid-create", restartMidCreate)
+	if kindSelected(fakeapi.Agents) {
+		t.Run("environment-source-refused", environmentSourceRefused)
+		t.Run("restart-mid-create", restartMidCreate)
+	}
 	t.Run("no-secret-in-resources-events-logs", noSecretLeaks)
+}
+
+// kindSelected reports whether E2E_KINDS selects the kind k.
+func kindSelected(k fakeapi.Kind) bool {
+	return slices.ContainsFunc(selected(), func(kc kindCase) bool { return kc.kind == k })
 }
 
 func create2(t *testing.T, mg xpresource.Managed) xpresource.Managed {
@@ -145,7 +160,7 @@ func drift(t *testing.T, kc kindCase, name string) {
 	if err := kc.drift(id); err != nil {
 		t.Fatalf("console edit: %v", err)
 	}
-	eventually(t, 2*time.Minute, "the console edit to be put back", func() (bool, string) { return kc.driftUndone(id), "" })
+	eventually(t, 2*time.Minute, "the console edit to be put back", func() (bool, string) { return kc.driftUndone(id, name), "" })
 	settle(t, id)
 	if got := e2e.api.ObjectWrites(id) - writes; got != 1 {
 		t.Errorf("%d writes to put the console edit back, want 1: %v", got, requestsFor(id))
@@ -544,13 +559,13 @@ func restartMidCreate(t *testing.T) {
 	}
 }
 
-// noSecretLeaks scans every managed resource, every event, the provider's
-// log and the fake's log for the fake key, tokens and MCP URL.
+// noSecretLeaks scans every managed resource, every event, the copies the
+// tests kept of resources and events since deleted, the provider's log and the
+// fake's log for every fake secret.
 func noSecretLeaks(t *testing.T) {
 	ctx := context.Background()
-	secrets := map[string]string{"API key": fakeAPIKey, "token v1": fakeTokenV1, "token v2": fakeTokenV2, "MCP URL": fakeMCPURL}
 	scan := func(where, text string) {
-		for what, v := range secrets {
+		for what, v := range fakeSecrets {
 			if strings.Contains(text, v) {
 				t.Errorf("the %s appears in %s", what, where)
 			}
@@ -573,6 +588,11 @@ func noSecretLeaks(t *testing.T) {
 	for _, e := range evs.Items {
 		b, _ := json.Marshal(e)
 		scan("event "+e.Name, string(b))
+	}
+	copies := seenCopies()
+	t.Logf("scanning %d copies kept as the tests went", len(copies))
+	for what, b := range copies {
+		scan("the copy of "+what, string(b))
 	}
 	log, err := e2e.provider.log()
 	if err != nil {

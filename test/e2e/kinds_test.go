@@ -30,9 +30,9 @@ type kindCase struct {
 	edit   func(mg xpresource.Managed)
 	edited func(id string) bool
 	// drift changes the object outside the provider; driftUndone reports
-	// whether the spec has been put back.
+	// whether the spec of the resource named name has been put back.
 	drift       func(id string) error
-	driftUndone func(id string) bool
+	driftUndone func(id, name string) bool
 	// protect sets spec.forProvider.deletionProtection; nil for a kind
 	// without it.
 	protect func(mg xpresource.Managed, v *bool)
@@ -79,7 +79,7 @@ var agentCase = kindCase{
 	edit:        func(mg xpresource.Managed) { mg.(*v1alpha1.Agent).Spec.ForProvider.System = str(promptTwo) },
 	edited:      func(id string) bool { return field(id, "system") == promptTwo },
 	drift:       func(id string) error { return e2e.api.Edit(id, map[string]any{"system": console}) },
-	driftUndone: func(id string) bool { return field(id, "system") == promptOne },
+	driftUndone: func(id, _ string) bool { return field(id, "system") == promptOne },
 	protect:     func(mg xpresource.Managed, v *bool) { mg.(*v1alpha1.Agent).Spec.ForProvider.DeletionProtection = v },
 }
 
@@ -100,12 +100,9 @@ var vaultCase = kindCase{
 		s, _ := field(id, "display_name").(string)
 		return strings.HasSuffix(s, " edited")
 	},
-	drift: func(id string) error { return e2e.api.Edit(id, map[string]any{"display_name": console}) },
-	driftUndone: func(id string) bool {
-		s, _ := field(id, "display_name").(string)
-		return s != console
-	},
-	protect: func(mg xpresource.Managed, v *bool) { mg.(*v1alpha1.Vault).Spec.ForProvider.DeletionProtection = v },
+	drift:       func(id string) error { return e2e.api.Edit(id, map[string]any{"display_name": console}) },
+	driftUndone: func(id, name string) bool { return field(id, "display_name") == name },
+	protect:     func(mg xpresource.Managed, v *bool) { mg.(*v1alpha1.Vault).Spec.ForProvider.DeletionProtection = v },
 }
 
 // credentialParent is the Vault every credential case's credential is in.
@@ -145,11 +142,8 @@ var credentialCase = kindCase{
 		s, _ := field(id, "display_name").(string)
 		return strings.HasSuffix(s, " edited")
 	},
-	drift: func(id string) error { return e2e.api.Edit(id, map[string]any{"display_name": console}) },
-	driftUndone: func(id string) bool {
-		s, _ := field(id, "display_name").(string)
-		return s != console
-	},
+	drift:       func(id string) error { return e2e.api.Edit(id, map[string]any{"display_name": console}) },
+	driftUndone: func(id, name string) bool { return field(id, "display_name") == name },
 }
 
 var environmentCase = kindCase{
@@ -164,7 +158,7 @@ var environmentCase = kindCase{
 	edit:        func(mg xpresource.Managed) { mg.(*v1alpha1.Environment).Spec.ForProvider.Description = str(promptTwo) },
 	edited:      func(id string) bool { return field(id, "description") == promptTwo },
 	drift:       func(id string) error { return e2e.api.Edit(id, map[string]any{"description": console}) },
-	driftUndone: func(id string) bool { return field(id, "description") == promptOne },
+	driftUndone: func(id, _ string) bool { return field(id, "description") == promptOne },
 	protect: func(mg xpresource.Managed, v *bool) {
 		mg.(*v1alpha1.Environment).Spec.ForProvider.DeletionProtection = v
 	},
@@ -182,7 +176,7 @@ var memoryStoreCase = kindCase{
 	edit:        func(mg xpresource.Managed) { mg.(*v1alpha1.MemoryStore).Spec.ForProvider.Description = str(promptTwo) },
 	edited:      func(id string) bool { return field(id, "description") == promptTwo },
 	drift:       func(id string) error { return e2e.api.Edit(id, map[string]any{"description": console}) },
-	driftUndone: func(id string) bool { return field(id, "description") == promptOne },
+	driftUndone: func(id, _ string) bool { return field(id, "description") == promptOne },
 	protect: func(mg xpresource.Managed, v *bool) {
 		mg.(*v1alpha1.MemoryStore).Spec.ForProvider.DeletionProtection = v
 	},
@@ -228,7 +222,7 @@ var skillCase = kindCase{
 		name, _ := field(id, "display_name").(string)
 		return e2e.api.PublishSkillVersion(id, skillFiles(name, console))
 	},
-	driftUndone: func(id string) bool {
+	driftUndone: func(id, _ string) bool {
 		for p, c := range e2e.api.SkillFiles(id) {
 			if strings.HasSuffix(p, "/notes.md") {
 				return c == promptOne

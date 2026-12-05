@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced"
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/v1beta1"
 	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
 )
 
@@ -43,14 +44,39 @@ const poll = 10 * time.Second
 // a secret scanner does not take it for one; each must never appear in a
 // managed resource, an event or the provider's log.
 const (
-	fakeAPIKey   = "sk-ant-api03-e2e-fake-test-key-0000"
-	fakeTokenV1  = "e2e-fake-bearer-one-0000"
-	fakeTokenV2  = "e2e-fake-bearer-two-0000"
-	fakeMCPURL   = "https://mcp.e2e.invalid/fake-sse-path-0000"
+	fakeAPIKey        = "sk-ant-api03-e2e-fake-test-key-0000"
+	fakeClusterAPIKey = "sk-ant-api03-e2e-fake-test-key-2222"
+	fakeTokenV1       = "e2e-fake-bearer-one-0000"
+	fakeTokenV2       = "e2e-fake-bearer-two-0000"
+	fakeMCPURL        = "https://mcp.e2e.invalid/fake-sse-path-0000"
+	// The agent's MCP server URLs, which upstream marks sensitive.
+	fakeAgentMCPURL    = "https://mcp.e2e.invalid/fake-agent-path-0000"
+	fakeAgentMCPURLTwo = "https://mcp.e2e.invalid/fake-agent-path-1111"
+	// An OAuth credential's values.
+	fakeAccessToken   = "e2e-fake-access-one-0000"
+	fakeRefreshToken  = "e2e-fake-refresh-one-0000"
+	fakeRefreshTwo    = "e2e-fake-refresh-two-0000"
+	fakeTokenEndpoint = "https://auth.e2e.invalid/fake-token-path-0000"
+	// An environment variable credential's value.
+	fakeSecretValue = "e2e-fake-env-value-0000"
+	// The values the fake echoes back in a refusal.
+	fakeEchoToken  = "e2e-fake-echoed-token-0000"
+	fakeEchoMCPURL = "https://mcp.e2e.invalid/fake-echoed-path-0000"
+
 	tokenSecret  = "mcp-token"
 	credsSecret  = "provider-creds"
 	providerConf = "fake"
 )
+
+// fakeSecrets names every fake value noSecretLeaks looks for.
+var fakeSecrets = map[string]string{
+	"API key": fakeAPIKey, "cluster API key": fakeClusterAPIKey,
+	"token v1": fakeTokenV1, "token v2": fakeTokenV2, "MCP URL": fakeMCPURL,
+	"agent MCP URL": fakeAgentMCPURL, "agent MCP URL two": fakeAgentMCPURLTwo,
+	"access token": fakeAccessToken, "refresh token": fakeRefreshToken, "refresh token two": fakeRefreshTwo,
+	"token endpoint": fakeTokenEndpoint, "secret value": fakeSecretValue,
+	"echoed token": fakeEchoToken, "echoed MCP URL": fakeEchoMCPURL,
+}
 
 // suite is the state the tests share.
 type suite struct {
@@ -220,10 +246,28 @@ func newKubeClient(kubeconfig string) (client.Client, error) {
 // what an earlier one left.
 const runLabel = "e2e.agentkourier.dev/provider-cma"
 
-// removeOldRuns deletes every namespace this test made, after stripping the
-// finalizers of the managed resources in it: no provider has to be running,
+// removeOldRuns deletes every namespace and ClusterProviderConfig this test
+// made, after stripping the finalizers of the managed resources in each
+// namespace and of the ClusterProviderConfigs: no provider has to be running,
 // and no API call is made for them.
 func removeOldRuns(ctx context.Context, kube client.Client) error {
+	var cpcs v1beta1.ClusterProviderConfigList
+	if err := kube.List(ctx, &cpcs, client.HasLabels{runLabel}); err != nil {
+		return err
+	}
+	for i := range cpcs.Items {
+		pc := &cpcs.Items[i]
+		if len(pc.GetFinalizers()) > 0 {
+			patch := client.MergeFrom(pc.DeepCopy())
+			pc.SetFinalizers(nil)
+			if err := client.IgnoreNotFound(kube.Patch(ctx, pc, patch)); err != nil {
+				return err
+			}
+		}
+		if err := client.IgnoreNotFound(kube.Delete(ctx, pc)); err != nil {
+			return err
+		}
+	}
 	var nss corev1.NamespaceList
 	if err := kube.List(ctx, &nss, client.HasLabels{runLabel}); err != nil {
 		return err
