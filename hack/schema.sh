@@ -9,12 +9,15 @@
 # configuration (no registry download, no init), and scrapes the resource docs
 # the module ships.
 #
-# Needs: go, and terraform at TERRAFORM_VERSION on PATH. The schema's JSON
+# Needs: go, and terraform at SCHEMA_TERRAFORM_VERSION on PATH. The schema's JSON
 # differs between Terraform versions, so any other version is refused: a
 # different one would make generate-check fail for everyone else.
 set -euo pipefail
 
-: "${TERRAFORM_VERSION:?set TERRAFORM_VERSION, the Terraform version the schema is dumped with}"
+: "${SCHEMA_TERRAFORM_VERSION:?set SCHEMA_TERRAFORM_VERSION, the Terraform version the schema is dumped with}"
+
+# No update or security-bulletin check against HashiCorp's checkpoint service.
+export CHECKPOINT_DISABLE=1
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -23,8 +26,8 @@ module=github.com/anthropics/terraform-provider-anthropic
 source_address=anthropics/anthropic
 
 have=$(terraform version | sed -n '1s/^Terraform v//p')
-if [[ "$have" != "$TERRAFORM_VERSION" ]]; then
-	echo "schema.sh: terraform is $have; the schema is dumped with $TERRAFORM_VERSION" >&2
+if [[ "$have" != "$SCHEMA_TERRAFORM_VERSION" ]]; then
+	echo "schema.sh: terraform is $have; the schema is dumped with $SCHEMA_TERRAFORM_VERSION" >&2
 	exit 1
 fi
 
