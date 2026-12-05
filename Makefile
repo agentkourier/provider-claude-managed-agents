@@ -66,6 +66,16 @@ e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vaul
 e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
 
+# --- demo (kind, real workspace) ----------------------------------------------------------------------------------
+# hack/demo.sh says what it makes and needs. Its cluster, provider-cma-demo, is its own: never the e2e's.
+.PHONY: demo demo-down
+
+demo: ## Run the provider from its package in a kind cluster (provider-cma-demo) against a real workspace (ANTHROPIC_API_KEY; Docker)
+	hack/demo.sh
+
+demo-down: ## Delete the demo's objects from the workspace, then its kind cluster (provider-cma-demo)
+	hack/demo.sh --down
+
 # --- packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ---------------------------------
 # The crossplane CLI is a tool of its own module, tools/go.mod: in the provider's go.mod its dependencies (Helm v3,
 # kubectl) need k8s.io/api packages that the provider's Kubernetes version no longer has.
