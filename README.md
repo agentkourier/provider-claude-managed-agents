@@ -29,14 +29,17 @@ v2 is required. There are no cluster-scoped managed resources.
   only change is a package that exports it (`go.mod` replaces upstream with the fork's tag `v0.1.0-xp.1`).
 - **Beta, passed through.** Upstream is a public beta, and its README warns of breaking changes
   ([upstream](https://github.com/anthropics/terraform-provider-anthropic/blob/v0.1.0/README.md)). The arguments,
-  defaults, validation and API calls of each resource are upstream's; the changes this provider makes are the ones
-  this README lists. A newer upstream release reaches this provider only by regeneration (below).
+  defaults, plan modifiers and API calls of each resource are upstream's; upstream's schema validators are not, because
+  they never run here (see [What the provider refuses](#what-the-provider-refuses)). The other changes this provider
+  makes are the ones this README lists. A newer upstream release reaches this provider only by regeneration (below).
 - **Prerelease.** There is no release yet. The resources are `v1alpha1`.
 
 ### Tested with
 
 Not yet run against the real API. The provider's end-to-end tests run in CI against a fake API, in a kind cluster
-(kind v0.33.0's default node, Kubernetes v1.37.0) that holds the CRDs, with the provider running outside the cluster.
+that holds the CRDs, with the provider running outside the cluster. CI installs kind v0.33.0
+([hack/ci/install-kind-tools.sh](hack/ci/install-kind-tools.sh)), whose default node image is `kindest/node:v1.37.0`
+(Kubernetes v1.37.0, as the kind v0.33.0 binary names it).
 The demo below, the first run of the provider from its own package and image, has not run yet. This line will name
 the real-API check's results once it has run.
 
@@ -56,8 +59,9 @@ spec:
 
 The package declares Crossplane's `SafeStart` capability, so Crossplane runs its controllers only for managed resource
 definitions that are active. The Crossplane 2.5.0 Helm chart activates every one by default
-(`provider.defaultActivations: ["*"]`, Crossplane's); if your cluster activates them selectively, activate
-`*.managedagents.anthropic.m.agentkourier.dev`.
+(`provider.defaultActivations: ["*"]` in
+[its values](https://github.com/crossplane/crossplane/blob/v2.5.0/cluster/charts/crossplane/values.yaml)); if your
+cluster activates them selectively, activate `*.managedagents.anthropic.m.agentkourier.dev`.
 
 The provider's flags are set through a `DeploymentRuntimeConfig` named by the Provider's `spec.runtimeConfigRef`; the
 container is `package-runtime`:
@@ -104,9 +108,10 @@ The credentials are a Secret key holding JSON:
   ([upstream](https://github.com/anthropics/terraform-provider-anthropic/blob/v0.1.0/docs/index.md)). Upstream is
   configured on every reconcile, so a set `organization_id` costs at least one identity request on each.
 - `base_url` is optional and points the provider at another API address (the tests use it for a fake API).
-- Any other key, a value that is not a string, or anything after the JSON object is refused. The message never
-  quotes the Secret: it names an unknown key or trailing data by byte offset, and a non-string value by its key. The
-  refusal shows in the resource's `Synced=False` condition and no API call is made.
+- A key whose value is JSON `null` is treated as absent (so a null `api_key` is refused as missing).
+- Any other key, a value that is neither a string nor `null`, or anything after the JSON object is refused. The
+  message never quotes the Secret: it names an unknown key or trailing data by byte offset, and a non-string value by
+  its key. The refusal shows in the resource's `Synced=False` condition and no API call is made.
 
 Upstream's other platforms (AWS, Google Cloud, Bedrock), its `ant` CLI profiles and workload identity federation are
 not wired.
@@ -219,10 +224,11 @@ carries the Secret's current value.
 Set `crossplane.io/external-name` to the object's ID on a new resource. The provider manages that object instead of
 creating one.
 
-- **No write on adoption.** The first reconcile copies the object's values into the spec (late initialization) and
-  saves the spec; it does not update the object, so values set in the Console and left out of the spec are kept. A
-  VaultCredential whose `auth` is in `spec.forProvider` is the exception: its write-only values cannot be read, so
-  adoption makes one update that sends the Secret's values.
+- **No write on adoption itself.** The first reconcile copies the object's values into the fields the spec leaves
+  out (late initialization) and saves the spec; it does not update the object, so values set in the Console and left
+  out of the spec are kept. Values the spec declares differently from the object are written on the next reconcile,
+  as any change would be. A VaultCredential whose `auth` is in `spec.forProvider` makes one update on adoption even
+  when nothing differs: its write-only values cannot be read, so the update sends the Secret's values.
 - **VaultCredential.** Its external name is the credential's ID alone; its vault comes from the spec (`vaultId`,
   `vaultIdRef` or `vaultIdSelector`).
 - **Skill.** An adopted skill is taken over at its live version: its declared files are not published on adoption,
@@ -240,14 +246,15 @@ creating one.
   A resource refused from its first check never gets Crossplane's finalizer, so deleting it removes only the resource
   and leaves the agent as it was.
 - **VaultCredential `networking`.** The provider does not copy a credential's `auth` from the object into the spec.
-  A spec that declares `auth.environmentVariable` but leaves out its `networking` sends no `networking` on the first
-  update, which clears it. On an adoption that update always happens (above), and it may widen the hosts the secret is
-  sent to. What the API does with a cleared `networking` has not been checked against the real API. Declare
-  `networking`, or declare `auth` only in `spec.initProvider`.
+  A spec that declares `auth.environmentVariable` but leaves out its `networking` sends `networking: null` on the
+  first update, which clears it. Upstream's validator that requires `networking` alongside `secretName` and
+  `secretValueWo` does not run here (below), so nothing refuses that spec first. On an adoption that update always
+  happens (above), and it may widen the hosts the secret is sent to. What the API does with a null `networking` has
+  not been checked against the real API. Declare `networking`, or declare `auth` only in `spec.initProvider`.
 
 ### What the provider refuses
 
-Each refusal ends the reconcile with `Synced=False` and the reason, and makes no API call for it.
+Each refusal below but the last ends the reconcile with `Synced=False` and the reason, and makes no API call for it.
 
 - **A Skill file's `source`.** Upstream reads `source`, a path, from the local disk, which inside the provider is the
   provider pod's. The field does not exist in the Skill CRD: the API server refuses it under strict field validation
@@ -260,8 +267,13 @@ Each refusal ends the reconcile with `Synced=False` and the reason, and makes no
 - **A change upstream can make only by replacing the object**, such as a VaultCredential's `vaultId` or an
   environment variable credential's `secretName`. The provider refuses it (`diff contains fields that require resource
   replacement`) and leaves the object as it is. To replace an object, delete the resource and create a new one.
-- **Upstream's own limits** pass through unchanged and are refused by upstream's validation or the API, with its
-  message in `Synced=False`. For example, an agent has at most 20 MCP servers. See
+- **Upstream's checks, where they run.** Upjet plans and applies each change through upstream's plan modifiers,
+  `ModifyPlan` and its create, update and delete functions, so their refusals (for example a protected object's
+  delete) come back in `Synced=False`. It never calls upstream's schema validation (`ValidateResourceConfig`), so
+  upstream's attribute validators (such as one field requiring another, or exactly one of two being set) do not
+  run. A spec they would refuse is sent, and only the API refuses it, after the call, with its message in
+  `Synced=False`. Limits upstream states only in an attribute's description, such as an agent's at most 20 MCP
+  servers, are likewise enforced only by the API. See
   [upstream's resource docs](https://github.com/anthropics/terraform-provider-anthropic/tree/v0.1.0/docs/resources).
 
 ## Limits
@@ -271,23 +283,27 @@ Each refusal ends the reconcile with `Synced=False` and the reason, and makes no
 | Poll interval: how often each resource is checked for drift | `5m` | A change made outside the provider stays until the next poll | `--poll` |
 | Reconcile rate, across the provider | `10` a second | Reconciles wait in the queue | `--max-reconcile-rate` (also each controller's concurrent reconciles) |
 | Sync period: the controller cache's full resync | `1h` | | `--sync` |
-| API calls of one reconcile (connect, observe, create, update, delete) | `3m` | The calls are cancelled, the resource reports `Synced=False`, and the next reconcile retries | Not configurable |
+| API calls of one reconcile (connect, observe, create, update, delete) | `3m` | The calls are cancelled, the resource reports `Synced=False`, and the next reconcile retries; a cut-off create is retried as a new create (below) | Not configurable |
 
 Every kind uses Upjet's synchronous connector: each create, update and delete runs inside the reconcile and its
-3-minute bound. A create cancelled after the API received it may have made an object whose ID the provider never
-recorded; see the next section.
+3-minute bound. A create cut off by that bound is recorded as failed (`crossplane.io/external-create-failed`), not
+pending, so the next reconcile creates again. If the API had already made the object, it is left in the workspace
+untracked, beside the new one: find it in the Console and remove it. A provider that stops mid-create is the other
+case, in the next section.
 
 Leader election is off by default; turn it on with `--leader-election` when the provider runs more than one replica.
 
 ## If the provider stops during a create
 
 Crossplane records that a create is pending before it calls the API. A provider that stops after that, before the ID
-is recorded, leaves the resource at `Synced=False` with `cannot determine creation result`, and never creates a second
-object. To resolve it, look in the Console for the object:
+or the create's result is recorded, leaves the resource at `Synced=False` with `cannot determine creation result`, and
+never creates a second object: it refuses while `crossplane.io/external-create-pending` is newer than any record of
+the create succeeding or failing. To resolve it, look in the Console for the object:
 
-- if it was made, set `crossplane.io/external-name` to its ID;
-- if not, remove the `crossplane.io/external-create-pending` annotation together with any other change to the
-  resource: removing the annotation alone does not start a reconcile.
+- if it was made, set `crossplane.io/external-name` to its ID and remove `crossplane.io/external-create-pending`, in
+  the same edit;
+- if not, remove `crossplane.io/external-create-pending` together with any other change to the resource: removing
+  the annotation alone does not start a reconcile.
 
 ## Bounding an Agent's model at admission
 
@@ -308,21 +324,36 @@ metadata:
     managedagents.agentkourier.dev/allowed-models: claude-opus-5-5, claude-sonnet-4-5
 ```
 
-- It reads `spec.forProvider.model.id` and `spec.initProvider.model.id`, since the provider sends a model given in
-  either.
-- It checks creates, and updates that change either model. An update that leaves the models as they were is admitted
-  even after the namespace stops allowing them, so the provider's own writes to an existing Agent are never refused.
-  An update that adds a model where there was none, as late initialization does for an adopted agent whose spec left
-  the model out, is checked.
+- It reads the agent's model (`model.id`) and its advisors' (`multiagent.multiagent20261001.advisor.enabled.model`
+  and each `multiagent.coordinator.agents[].advisor.model`), each in `spec.forProvider` and in `spec.initProvider`,
+  since the provider sends a model given in either.
+- On create it checks every model. On update it checks only the models the request adds: a model the stored Agent
+  already names, in either place, is admitted even after the namespace stops allowing it. So the provider's own
+  writes to an existing Agent are not refused for a model it already names, late initialization copying a model from
+  `spec.initProvider` into `spec.forProvider` included. A model added where there was none, as late initialization
+  does for an adopted agent whose spec left the model out, is checked.
+- A model matches an entry only as the same string: an alias and a dated model ID are different entries, so list
+  every spelling the namespace may use.
 - A refused request gets `Forbidden` with the model and the models the namespace allows.
-- Namespaces are cluster-scoped: whoever may label and annotate a namespace sets its bound, not the team writing
-  Agents in it, unless that team may also edit its Namespace.
-- It needs Kubernetes 1.30 or later, where ValidatingAdmissionPolicy is generally available.
+- The bound is per namespace, not per workspace. Namespaces are cluster-scoped: whoever may label and annotate a
+  namespace sets its bound, not the team writing Agents in it, unless that team may also edit its Namespace. An Agent
+  in an unlabelled namespace that names the same ClusterProviderConfig (see
+  [ClusterProviderConfig](#clusterproviderconfig)) reaches the same workspace unchecked.
+- It needs Kubernetes 1.30 or later: `admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy was introduced in
+  1.30 (k8s.io/api `admissionregistration/v1/types.go`), and the optional field selection (`.?`) the policy uses is
+  in the API server's CEL environment from 1.28 (k8s.io/apiserver `pkg/cel/environment/base.go`).
 
-The end-to-end tests install the file as it is and check what it admits.
+The end-to-end tests install the file and check what it admits; `config/examples_test.go` checks that it reads every
+model field of the Agent CRD, by paths the CRD has.
 
-**MCP server hosts cannot be checked at admission.** An Agent's MCP server URLs are read from Secrets and are not in
-the resource, so no admission policy on Agent can see them.
+What admission cannot see:
+
+- **Agents referenced by ID** (`multiagent.coordinator.agents[].agent.id`, and the `predefinedAgents` of
+  `multiagent.multiagent20261001`'s `subagents` and `workflows`). Their models are set on those agents, which the
+  policy checks only if they are Agent resources in a bound namespace.
+- **Inline agents.** With `inlineAgents` enabled in `subagents` or `workflows` (upstream's default), the agent defines
+  agents when it runs, with models no resource holds.
+- **MCP server hosts.** An Agent's MCP server URLs are read from Secrets and are not in the resource.
 
 ## Known gaps
 
@@ -336,13 +367,16 @@ the resource, so no admission policy on Agent can see them.
 
 `make demo` runs the provider in a kind cluster of its own, `provider-cma-demo`, installed by Crossplane 2.5.0 from
 the package this checkout builds, against a real workspace, and applies [examples/demo](examples/demo): an Environment,
-a Vault, a VaultCredential and an Agent. `make demo-down` deletes those objects from the workspace through the provider
-(they leave `deletionProtection` unset, so delete removes them), then the cluster.
+a Vault, a VaultCredential and an Agent. `make demo-down` removes those objects from the workspace through the provider
+(they leave `deletionProtection` unset, so deleting the resources archives the Agent and deletes the others), then the
+cluster.
 
 It needs Docker, kind, kubectl, Helm (v3 or v4), curl and Go, and `ANTHROPIC_API_KEY` set to a workspace API key; the
-script never prints the key or puts it on a command line. It uses only its own kubeconfig, `.cache/demo/kubeconfig`,
-and touches no other cluster. It starts no session, so it costs API calls only; the credential stores a placeholder
-token for a placeholder URL. [hack/demo.sh](hack/demo.sh) lists everything it makes.
+script never prints the key or puts it on a command line, and no command it runs inherits it. It always targets the
+default API address. It uses only its own kubeconfig, `.cache/demo/kubeconfig`, and context, and touches no other
+cluster. Crossplane's image and the kind node image are pinned by digest. It starts no session, so it costs API calls
+only; the credential stores a placeholder token for a placeholder URL. [hack/demo.sh](hack/demo.sh) lists everything
+it makes.
 
 ## Development
 
