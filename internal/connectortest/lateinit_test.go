@@ -462,8 +462,12 @@ func TestCreateWithInitProviderMCPServers(t *testing.T) {
 	}
 }
 
-// TestRefusedAdoptionDeletes: a refused adoption can still be deleted, as
-// the reconciler observes before it deletes.
+// TestRefusedAdoptionDeletes: a resource that carries the managed finalizer
+// and is refused can still be deleted, as the reconciler observes before it
+// deletes and the wrapper passes Upjet's observation through while deleting.
+// A resource refused from its first Observe never gets the finalizer
+// (crossplane-runtime adds it only after a successful Observe), so Kubernetes
+// removes it without any Delete call; the e2e covers that case.
 func TestRefusedAdoptionDeletes(t *testing.T) {
 	api, url := newFakeAPI(t)
 	id := seedMCPAgent(t, api)

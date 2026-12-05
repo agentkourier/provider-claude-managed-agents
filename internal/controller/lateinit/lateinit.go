@@ -48,7 +48,10 @@
 // there: Observe returns an error naming the path and the ways out (declare
 // it in one of the two, set management policies without LateInitialize and
 // let the update remove it, or delete the resource), and puts the spec back as
-// it was. crossplane-runtime reports either error as Synced=False and persists
+// it was. A resource refused from its first Observe never gets the managed
+// finalizer, which crossplane-runtime adds only after a successful Observe, so
+// deleting it removes only the resource and leaves the external object as it
+// was. crossplane-runtime reports either error as Synced=False and persists
 // and writes nothing. Under policies that never update (Observe and
 // LateInitialize) nothing would be removed, so it does not refuse. A path the
 // spec declares only in initProvider is planned from state, so declaring it
