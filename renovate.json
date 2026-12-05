@@ -92,15 +92,26 @@
     },
     {
       "customType": "regex",
-      "description": "Images pinned by tag and digest outside a Dockerfile: the release's BuildKit (in the workflows and the dry run's instructions) and SBOM generator",
+      "description": "Images pinned by tag and digest outside a Dockerfile: the release's BuildKit (in the workflows and the dry run's instructions) and SBOM generator, and the demo's registry",
       "managerFilePatterns": [
         "/^hack/release/release\\.sh$/",
+        "/^hack/demo\\.sh$/",
         "/^\\.github/workflows/release\\.yml$/",
         "/^\\.github/workflows/security\\.yml$/",
         "/^RELEASING\\.md$/"
       ],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n[^\\n]*?:(?<currentValue>[^\\s@:]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "The Crossplane chart hack/demo.sh installs. Only the version moves: the chart's sha256 pin on the line below it, and CROSSPLANE_IMAGE (Crossplane's image by tag and digest, which the script refuses unless its tag is the chart's version), are updated by hand in the same pull request (the comments beside them say so). KIND_NODE_IMAGE has no manager: it moves by hand with the kind release",
+      "managerFilePatterns": [
+        "/^hack/demo\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>helm) depName=(?<depName>\\S+) registryUrl=(?<registryUrl>\\S+)\\n[^\\n]*?=(?<currentValue>[0-9][^\\s\"]*)"
       ]
     }
   ]

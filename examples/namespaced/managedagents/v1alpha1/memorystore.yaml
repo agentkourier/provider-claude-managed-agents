@@ -1,0 +1,13 @@
+# A memory store an agent's sessions can read and extend.
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: MemoryStore
+metadata:
+  name: example-memory-store
+  namespace: default
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    name: team-runbooks
+    description: Runbooks the agent reads before acting and extends with what it learns.

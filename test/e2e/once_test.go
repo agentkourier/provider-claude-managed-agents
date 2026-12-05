@@ -44,6 +44,7 @@ var onceScenarios = []onceScenario{
 	{"forced-replacement-refused", []fakeapi.Kind{fakeapi.Vaults, fakeapi.Credentials}, forcedReplacementRefused},
 	{"adopt-empty-variants", []fakeapi.Kind{fakeapi.Agents, fakeapi.Environments}, adoptEmptyVariants},
 	{"adopt-mcp-servers", []fakeapi.Kind{fakeapi.Agents}, adoptMCPServers},
+	{"agent-model-policy", []fakeapi.Kind{fakeapi.Agents}, agentModelPolicy},
 }
 
 // secretObject makes a Secret in the run's namespace holding data.

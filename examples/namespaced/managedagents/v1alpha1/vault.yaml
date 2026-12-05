@@ -1,0 +1,14 @@
+# A vault, the container of the credentials an agent's sessions use. vaultcredential.yaml adds one to it.
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Vault
+metadata:
+  name: example-vault
+  namespace: default
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    displayName: Example vault
+    metadata:
+      environment: example

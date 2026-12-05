@@ -1,0 +1,24 @@
+# A cloud environment whose outbound traffic is limited to package managers and one host.
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Environment
+metadata:
+  name: example-environment
+  namespace: default
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    name: python-data-analysis
+    description: Python environment with data-analysis packages.
+    config:
+      cloud:
+        networking:
+          limited:
+            allowPackageManagers: true
+            allowedHosts:
+              - api.example.com
+        packages:
+          pip:
+            - pandas
+            - numpy
