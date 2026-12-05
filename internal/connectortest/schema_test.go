@@ -16,6 +16,7 @@ import (
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	fwschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -199,22 +200,32 @@ func emptyVariantParents(b tfBlock, prefix []string) []emptyVariantParent {
 
 // TestLateInitSensitiveRefused walks every served resource's schema for a
 // sensitive attribute the spec sets, nested under another attribute. The API
-// never returns its value, so an object late-init creates to hold it is
-// copied without it. lateinit.Connecter refuses an adoption in which late-init
-// creates an object that should hold a Secret reference from the kind's
-// connection details mapping and holds none (TestAdoptionRefusesUnfillableMCPServers).
-// Each attribute must be one of:
-//   - under a path the resource's late-init ignores, safely (safelyIgnored),
-//     so late-init never creates its parent;
-//   - in the mapping, so the connecter refuses, and sent on update: not
-//     write-only, and no change of it forces a replacement. An update never
-//     sends a write-only value (unless its version changes) or one the API
-//     takes only on create; refusing such an attribute would refuse an
-//     adoption that loses nothing, so one that late-init can reach fails here
-//     until the connecter learns to tell them apart.
+// never returns its value, so late-init would copy its parent without it, and
+// the next update would remove the value. Each must be one of:
+//   - under a path the resource's late-init ignores that is required, or
+//     optional and computed (safelyIgnored): the spec always holds a required
+//     one, and Terraform keeps the API's value of an optional and computed one
+//     the spec leaves out;
+//   - under an ignored path that is optional and not computed, reached through
+//     objects alone, and in the kind's connection details mapping: left out of
+//     both spec.forProvider and spec.initProvider while the object holds a
+//     value there, it would be planned null, and lateinit.Connecter refuses
+//     that case (TestAdoptionRefusesUndeclaredMCPServers);
+//   - not ignored, so late-init can create its parent, but never sent on
+//     update: write-only (sent only when its version changes), or one whose
+//     change Terraform plans as a replacement (which Upjet refuses), so
+//     nothing is removed.
 //
-// A top-level sensitive attribute needs neither: late-init creates no parent
-// for it, and left out of the spec it stays null in the plan as in state.
+// A top-level sensitive attribute needs none of these: late-init creates no
+// parent for it, and left out of the spec it stays null in the plan as in
+// state.
+//
+// notSentOnUpdate does not see every way an attribute escapes an update: a
+// plan modifier on a parent, the resource's own ModifyPlan, an attribute the
+// API takes only on create (the upstream model's create_only tag) without a
+// replacement, or a conditional RequiresReplaceIf. Each of those makes it
+// call an attribute sent when it is not, so this test asks for an ignore it
+// could do without: stricter than needed, never laxer.
 func TestLateInitSensitiveRefused(t *testing.T) {
 	schemas := loadSchemas(t)
 	pc := config.GetProviderNamespaced()
@@ -239,15 +250,21 @@ func TestLateInitSensitiveRefused(t *testing.T) {
 			}
 			key := strings.Join(p.mapped, ".")
 			found = append(found, name+"."+key)
-			if safelyIgnored(schemas[name], name, p.path) {
+			if at, ok := ignoredBy(name, p.path); ok {
+				_, mapped := mapping[key]
+				switch {
+				case safelyIgnored(schemas[name], name, p.path):
+				case !mapped:
+					t.Errorf("%s.%s is under %s, ignored, optional and not computed, and is not in the connection details mapping, so the connecter does not refuse a spec that leaves it out",
+						name, key, strings.Join(at, "."))
+				case strings.Contains(strings.Join(p.mapped[:len(at)-1], "."), "[*]"):
+					t.Errorf("%s.%s is under %s, ignored, through a list, which the connecter's refusal does not follow",
+						name, key, strings.Join(at, "."))
+				}
 				continue
 			}
-			if _, ok := mapping[key]; !ok {
-				t.Errorf("%s.%s is sensitive under a parent late-init can create, and the connecter does not refuse it: map it to a Secret reference, or ignore a parent in LateInitializer.IgnoredFields", name, key)
-				continue
-			}
-			if why := notSentOnUpdate(t, fw, p.path); why != "" {
-				t.Errorf("%s.%s is %s, so an update never sends it, yet late-init can create its parent and the connecter would refuse the adoption", name, key, why)
+			if notSentOnUpdate(t, fw, p.path) == "" {
+				t.Errorf("%s.%s is sensitive and sent on update, and late-init can create its parent without it: ignore a parent in LateInitializer.IgnoredFields", name, key)
 			}
 		}
 	}
@@ -293,8 +310,9 @@ func frameworkSchema(t *testing.T, r fwresource.Resource) fwschema.Schema {
 }
 
 // notSentOnUpdate returns why the attribute at path is never sent on update:
-// "write-only", or "replaced on change" when one of its plan modifiers
-// requires a replacement for any change. It returns "" for an attribute an
+// "write-only", or "replaced on change" when one of its plan modifiers is
+// stringplanmodifier.RequiresReplace, which requires a replacement for any
+// change. It returns "" for an attribute an
 // update sends.
 func notSentOnUpdate(t *testing.T, s fwschema.Schema, path []string) string {
 	t.Helper()
@@ -325,8 +343,10 @@ func notSentOnUpdate(t *testing.T, s fwschema.Schema, path []string) string {
 		// sensitive one is a string today.
 		t.Fatalf("%s is a %T, not a string attribute", strings.Join(path, "."), a)
 	}
-	// A plan modifier that requires a replacement for a change of a
-	// resource that exists, from one value to another.
+	// stringplanmodifier.RequiresReplace, unconditional: its description,
+	// and a replacement required for a change of a resource that exists,
+	// from one value to another. A conditional modifier does not count.
+	unconditional := stringplanmodifier.RequiresReplace().Description(context.Background())
 	exists := tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, map[string]tftypes.Value{})
 	for _, m := range sa.PlanModifiers {
 		req := planmodifier.StringRequest{
@@ -339,7 +359,7 @@ func notSentOnUpdate(t *testing.T, s fwschema.Schema, path []string) string {
 		var resp planmodifier.StringResponse
 		resp.PlanValue = req.PlanValue
 		m.PlanModifyString(context.Background(), req, &resp)
-		if resp.RequiresReplace {
+		if resp.RequiresReplace && m.Description(context.Background()) == unconditional {
 			return "replaced on change"
 		}
 	}

@@ -276,66 +276,148 @@ func seedMCPAgent(t *testing.T, api *fakeapi.Server) string {
 	return id
 }
 
-// TestAdoptionRefusesUnfillableMCPServers adopts an agent with a URL MCP
-// server with a spec that leaves the servers out of forProvider. The API
-// never returns the server's URL, so late-init could only write a server
-// without one into the spec, and the next update would remove the URL.
-// Observe refuses, naming what the spec must declare, and the spec stays as
-// it was; the reconciler persists nothing and does not update after an
-// Observe error. Declaring the servers only in initProvider, in any order,
-// does not help: late-init copies them into forProvider without their
-// references.
-func TestAdoptionRefusesUnfillableMCPServers(t *testing.T) {
-	two := []any{
-		map[string]any{"type": "url", "name": "a", "url": "https://a.example.invalid/fake"},
-		map[string]any{"type": "url", "name": "b", "url": "https://b.example.invalid/fake"},
+// twoServers are an agent's MCP servers as the API holds them.
+var twoServers = []any{
+	map[string]any{"type": "url", "name": "a", "url": "https://a.example.invalid/fake"},
+	map[string]any{"type": "url", "name": "b", "url": "https://b.example.invalid/fake"},
+}
+
+// serverURLs maps each of the agent's MCP servers, by name, to its URL.
+func serverURLs(api *fakeapi.Server, id string) map[string]any {
+	got, _ := api.Get(id)
+	out := map[string]any{}
+	servers, _ := got["mcp_servers"].([]any)
+	for _, s := range servers {
+		m, _ := s.(map[string]any)
+		out[m["name"].(string)] = m["url"]
 	}
+	return out
+}
+
+// initServers declares MCP servers in initProvider, each reading its URL from
+// the key of Secret mcp named after it.
+func initServers(names ...string) []v1alpha1.McpServersInitParameters {
+	var out []v1alpha1.McpServersInitParameters
+	for _, n := range names {
+		out = append(out, v1alpha1.McpServersInitParameters{URL: &v1alpha1.URLInitParameters{Name: new(n), URLSecretRef: ref("mcp", n)}})
+	}
+	return out
+}
+
+// TestAdoptionRefusesUndeclaredMCPServers adopts an agent with URL MCP
+// servers with a spec that declares mcpServers in neither forProvider nor
+// initProvider. Late-init ignores mcp_servers, as it could not copy their
+// URLs, so the plan would send no servers and the next update would remove
+// them. Observe refuses, naming what to declare, and the spec stays as it
+// was; the reconciler persists nothing and does not update after an Observe
+// error.
+func TestAdoptionRefusesUndeclaredMCPServers(t *testing.T) {
+	api, url := newFakeAPI(t)
+	id, err := api.Seed(fakeapi.Agents, "", map[string]any{"name": "docs-agent", "model": "claude-fake-model",
+		"mcp_servers": twoServers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded, _ := api.Get(id)
+	a := newAgent("docs-agent")
+	meta.SetExternalName(a, id)
+	spec := a.Spec.DeepCopy()
+	h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url)
+
+	for i := range 3 {
+		_, err := h.connect().Observe(context.Background(), a)
+		if err == nil {
+			t.Fatalf("Observe %d: no error, want a refusal", i)
+		}
+		for _, want := range []string{"refusing to late-initialize", "has mcpServers", "mcpServers[*].url.urlSecretRef", "delete the resource"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("Observe %d error = %q, want it to hold %s", i, err, want)
+			}
+		}
+	}
+	if !reflect.DeepEqual(&a.Spec, spec) {
+		t.Errorf("spec = %+v after the refusal, want it as it was", a.Spec)
+	}
+	got, _ := api.Get(id)
+	if !reflect.DeepEqual(got["mcp_servers"], seeded["mcp_servers"]) {
+		t.Errorf("mcp_servers = %v, want the adopted %v", got["mcp_servers"], seeded["mcp_servers"])
+	}
+}
+
+// TestAdoptionKeepsInitProviderMCPServers adopts an agent whose MCP servers
+// the spec declares only in initProvider. The path is initProvider's alone,
+// so Upjet plans it from state: adoption writes nothing, whatever the order
+// of the servers or the URLs their Secrets hold, and an update of another
+// field keeps each server's URL.
+func TestAdoptionKeepsInitProviderMCPServers(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		servers []any
 		init    []v1alpha1.McpServersInitParameters
-		refused string
+		secrets map[string]string
 	}{
-		{name: "left out", servers: two, refused: "mcpServers[0].url, mcpServers[1].url"},
-		{name: "only in initProvider, in another order", servers: two, init: []v1alpha1.McpServersInitParameters{
-			{URL: &v1alpha1.URLInitParameters{Name: new("b"), URLSecretRef: ref("mcp", "b")}},
-			{URL: &v1alpha1.URLInitParameters{Name: new("a"), URLSecretRef: ref("mcp", "a")}},
-		}, refused: "mcpServers[0].url, mcpServers[1].url"},
+		{name: "same order", init: initServers("a", "b"),
+			secrets: map[string]string{"a": "https://a.example.invalid/fake", "b": "https://b.example.invalid/fake"}},
+		{name: "another order", init: initServers("b", "a"),
+			secrets: map[string]string{"a": "https://a.example.invalid/fake", "b": "https://b.example.invalid/fake"}},
+		// initProvider is applied on create alone: the adopted object
+		// keeps its own URLs.
+		{name: "other URLs", init: initServers("a", "b"),
+			secrets: map[string]string{"a": "https://a.example.invalid/other", "b": "https://b.example.invalid/other"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api, url := newFakeAPI(t)
 			id, err := api.Seed(fakeapi.Agents, "", map[string]any{"name": "docs-agent", "model": "claude-fake-model",
-				"mcp_servers": tc.servers})
+				"mcp_servers": twoServers})
 			if err != nil {
 				t.Fatal(err)
 			}
-			seeded, _ := api.Get(id)
+			want := serverURLs(api, id)
 			a := newAgent("docs-agent")
 			a.Spec.InitProvider.McpServers = tc.init
 			meta.SetExternalName(a, id)
-			spec := a.Spec.DeepCopy()
 			h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url,
-				secretObj("mcp", map[string]string{"a": "https://a.example.invalid/fake", "b": "https://b.example.invalid/fake"}))
-
-			for i := range 3 {
-				_, err := h.connect().Observe(context.Background(), a)
-				if err == nil {
-					t.Fatalf("Observe %d: no error, want a refusal", i)
-				}
-				for _, want := range []string{tc.refused, "urlSecretRef", "delete the resource"} {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("Observe %d error = %q, want it to hold %s", i, err, want)
-					}
-				}
+				secretObj("mcp", tc.secrets))
+			h.settle(apiWrites{api})
+			if got := serverURLs(api, id); !reflect.DeepEqual(got, want) {
+				t.Errorf("servers after adoption = %v, want %v", got, want)
 			}
-			if !reflect.DeepEqual(&a.Spec, spec) {
-				t.Errorf("spec = %+v after the refusal, want it as it was", a.Spec)
+			a.Spec.ForProvider.Description = new("renamed")
+			if got := h.poll(); got != "update" {
+				t.Fatalf("poll after the change: %s, want update", got)
 			}
-			got, _ := api.Get(id)
-			if !reflect.DeepEqual(got["mcp_servers"], seeded["mcp_servers"]) {
-				t.Errorf("mcp_servers = %v, want the adopted %v", got["mcp_servers"], seeded["mcp_servers"])
+			h.settle(apiWrites{api})
+			if got := serverURLs(api, id); !reflect.DeepEqual(got, want) {
+				t.Errorf("servers after an update = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// TestCreateWithInitProviderMCPServers creates an agent whose MCP servers
+// are only in initProvider: one create, with the URL from the Secret, then it
+// settles, and an update of another field keeps the URL.
+func TestCreateWithInitProviderMCPServers(t *testing.T) {
+	api, url := newFakeAPI(t)
+	a := newAgent("docs-agent")
+	a.Spec.InitProvider.McpServers = initServers("docs")
+	h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url,
+		secretObj("mcp", map[string]string{"docs": fakeMCPURL}))
+	if got := h.poll(); got != "create" {
+		t.Fatalf("first poll: %s, want create", got)
+	}
+	h.settle(apiWrites{api})
+	id := meta.GetExternalName(a)
+	want := map[string]any{"docs": fakeMCPURL}
+	if got := serverURLs(api, id); !reflect.DeepEqual(got, want) {
+		t.Errorf("servers after the create = %v, want %v", got, want)
+	}
+	a.Spec.ForProvider.Description = new("renamed")
+	if got := h.poll(); got != "update" {
+		t.Fatalf("poll after the change: %s, want update", got)
+	}
+	h.settle(apiWrites{api})
+	if got := serverURLs(api, id); !reflect.DeepEqual(got, want) {
+		t.Errorf("servers after an update = %v, want %v", got, want)
 	}
 }
 
