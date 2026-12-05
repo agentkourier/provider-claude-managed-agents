@@ -1,0 +1,13 @@
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: MemoryStore
+metadata:
+  annotations:
+    meta.upbound.io/example-id: managedagents/v1alpha1/memorystore
+  labels:
+    testing.upbound.io/example-name: example_beta_memory_store
+  name: example-beta-memory-store
+  namespace: default
+spec:
+  forProvider:
+    description: Runbooks the agent reads before acting and extends with what it learns.
+    name: team-runbooks

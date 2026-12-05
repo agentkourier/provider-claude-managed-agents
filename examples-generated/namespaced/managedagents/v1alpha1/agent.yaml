@@ -1,0 +1,27 @@
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Agent
+metadata:
+  annotations:
+    meta.upbound.io/example-id: managedagents/v1alpha1/agent
+  labels:
+    testing.upbound.io/example-name: example_beta_agent
+  name: example-beta-agent
+  namespace: default
+spec:
+  forProvider:
+    description: A general-purpose starter agent.
+    metadata:
+      foo: bar
+    model:
+      effort: high
+      id: claude-opus-5-5
+      speed: standard
+    multiagent:
+      multiagent20261001:
+        workflows:
+          enabled: {}
+    name: My First Agent
+    system: You are a general-purpose agent that can research, write code, run commands,
+      and use connected tools to complete the user's task end to end.
+    tools:
+    - agentToolset20260401: {}

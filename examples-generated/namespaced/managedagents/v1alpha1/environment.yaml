@@ -1,0 +1,24 @@
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Environment
+metadata:
+  annotations:
+    meta.upbound.io/example-id: managedagents/v1alpha1/environment
+  labels:
+    testing.upbound.io/example-name: example_beta_environment
+  name: example-beta-environment
+  namespace: default
+spec:
+  forProvider:
+    config:
+      cloud:
+        networking:
+          limited:
+            allowPackageManagers: true
+            allowedHosts:
+            - api.example.com
+        packages:
+          pip:
+          - pandas
+          - numpy
+    description: Python environment with data-analysis packages.
+    name: python-data-analysis
