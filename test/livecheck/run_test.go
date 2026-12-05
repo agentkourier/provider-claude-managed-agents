@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
 	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
@@ -29,26 +32,21 @@ func newFakeKube(t *testing.T, objs ...client.Object) client.Client {
 	return fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
 }
 
-// A run that fails still cleans up: in the cluster, the namespace and the
-// managed resources in it, finalizers and all; in the API, every object named
-// with the run's prefix. Here the setup fails, as the namespace is already
-// there with a resource the provider holds by its finalizer.
+// A run that fails still cleans up: in the cluster, the namespace it made and
+// the managed resources in it, finalizers and all; in the API, every object
+// named with the run's prefix. Here the setup fails after the namespace is
+// made, as the provider's credentials Secret is already in it, beside a
+// resource the provider holds by its finalizer.
 func TestRunCleansUpAfterAFailure(t *testing.T) {
 	const prefix = "livecheck-22222222"
 	held := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: prefix + "-vault", Namespace: prefix,
 		Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
-	kube := newFakeKube(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: prefix}}, held)
+	kube := newFakeKube(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: credsSecret, Namespace: prefix}}, held)
 	api, ws := newFakeWorkspace(t)
 	made := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": prefix + "-vault"})
 	kept := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": "not the run's"})
 
-	var out bytes.Buffer
-	cfg, err := loadConfig(getenv(testVars), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := &livecheck{cfg: cfg, kube: kube, ws: ws, rep: newReport(&out), t: fast, prefix: prefix, ns: prefix,
-		values: map[string]string{}}
+	l := testRun(t, kube, ws, prefix)
 	// The caller's context is already cancelled: the cleanup runs anyway.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -68,6 +66,73 @@ func TestRunCleansUpAfterAFailure(t *testing.T) {
 	if api.Deleted(kept) {
 		t.Errorf("vault %s, not the run's, was deleted", kept)
 	}
+}
+
+// A namespace of the run's name that was already there is not the run's: the
+// setup fails on it, and the cleanup leaves it and what is in it alone, but
+// still sweeps the API.
+func TestRunLeavesANamespaceItDidNotMake(t *testing.T) {
+	const prefix = "livecheck-44444444"
+	theirs := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "theirs", Namespace: prefix,
+		Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+	kube := newFakeKube(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: prefix}}, theirs)
+	api, ws := newFakeWorkspace(t)
+	made := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": prefix + "-vault"})
+
+	l := testRun(t, kube, ws, prefix)
+	if err := l.run(testContext(t)); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("run = %v, want the setup's failure", err)
+	}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(theirs), theirs); err != nil ||
+		len(theirs.Finalizers) != 1 || theirs.DeletionTimestamp != nil {
+		t.Errorf("the namespace's vault resource was touched: %v, finalizers %v", err, theirs.Finalizers)
+	}
+	if err := kube.Get(context.Background(), client.ObjectKey{Name: prefix}, &corev1.Namespace{}); err != nil {
+		t.Errorf("the namespace is gone: %v", err)
+	}
+	if !api.Deleted(made) {
+		t.Errorf("the run's vault %s was not deleted", made)
+	}
+}
+
+// A check that panics fails, and the run still cleans up.
+func TestRunCleansUpAfterAPanic(t *testing.T) {
+	const prefix = "livecheck-66666666"
+	saved := onceChecks
+	t.Cleanup(func() { onceChecks = saved })
+	onceChecks = append(slices.Clone(saved), check{name: "panics", group: "panics",
+		run: func(context.Context, *livecheck) { panic("a bug in a check") }})
+	kube := newFakeKube(t)
+	api, ws := newFakeWorkspace(t)
+	made := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": prefix + "-vault"})
+
+	l := testRun(t, kube, ws, prefix)
+	l.cfg.only = []string{"panics"}
+	if err := l.run(testContext(t)); err != nil {
+		t.Fatalf("run = %v", err)
+	}
+	l.rep.summary()
+	if !l.rep.failed() || !strings.Contains(l.rep.out.(*bytes.Buffer).String(), "fail panics: panic: a bug in a check") {
+		t.Errorf("the panic is not a failed check:\n%s", l.rep.out)
+	}
+	var nss corev1.NamespaceList
+	if err := kube.List(context.Background(), &nss); err != nil || len(nss.Items) != 0 {
+		t.Errorf("namespaces left: %v %v", nss.Items, err)
+	}
+	if !api.Deleted(made) {
+		t.Errorf("the run's vault %s was not deleted", made)
+	}
+}
+
+// testRun returns a run with the test's config, printing to a buffer.
+func testRun(t *testing.T, kube client.Client, ws *workspace, prefix string) *livecheck {
+	t.Helper()
+	cfg, err := loadConfig(getenv(testVars), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &livecheck{cfg: cfg, kube: kube, ws: ws, rep: newReport(&bytes.Buffer{}), t: fast, prefix: prefix, ns: prefix,
+		values: map[string]string{}}
 }
 
 // A run through run(): it connects, checks the CRDs, makes its namespace and
@@ -141,5 +206,37 @@ func TestReport(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("summary does not say %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// A held resource is deleted before its finalizers are stripped: stripped
+// first, a live resource's reconciler would put its finalizer back before the
+// delete.
+func TestDeleteAndStrip(t *testing.T) {
+	held := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "held", Namespace: "ns",
+		Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+	s, err := newScheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	kube := fake.NewClientBuilder().WithScheme(s).WithObjects(held).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.DeleteOption) error {
+			calls = append(calls, "delete")
+			return c.Delete(ctx, o, opts...)
+		},
+		Patch: func(ctx context.Context, c client.WithWatch, o client.Object, p client.Patch, opts ...client.PatchOption) error {
+			calls = append(calls, "patch")
+			return c.Patch(ctx, o, p, opts...)
+		},
+	}).Build()
+	if err := deleteAndStrip(context.Background(), kube, held.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(calls) != "[delete patch]" {
+		t.Errorf("calls = %v, want the delete, then the patch that strips the finalizers", calls)
+	}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(held), held); !kerrors.IsNotFound(err) {
+		t.Errorf("the held resource is still there: %v", err)
 	}
 }

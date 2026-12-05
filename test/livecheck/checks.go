@@ -233,45 +233,51 @@ func (l *livecheck) credentialAuthTypes(ctx context.Context) {
 	}
 	var wg sync.WaitGroup
 	for _, c := range cases {
-		wg.Go(func() {
-			name := l.prefix + "-" + c.name
-			mg := l.newCredential(name, name, c.auth)
-			var id string
-			l.steps(ctx, group+"/"+c.name, []step{
-				{"create-settle", func(ctx context.Context) error {
-					var err error
-					if id, err = l.createSettle(ctx, mg); err != nil {
-						return err
-					}
-					obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, id)
-					if err != nil {
-						return err
-					}
-					l.rep.note("credential "+c.name+" auth, as returned", "%s", l.shape(obj["auth"]))
-					return nil
-				}},
-				{"networking-dropped", func(ctx context.Context) error {
-					if c.name != "environment-variable" {
-						return nil
-					}
-					return l.networkingDropped(ctx, mg, id)
-				}},
-				{"delete", func(ctx context.Context) error {
-					if err := l.deleteAndWait(ctx, mg); err != nil {
-						return err
-					}
-					return l.removed(ctx, kCredential, false, l.parentVaultID, id)
-				}},
-			})
-		})
+		wg.Go(func() { l.guard(group+"/"+c.name, func() { l.credentialAuthType(ctx, group, c.name, c.auth) }) })
 	}
 	wg.Go(func() {
-		name := l.prefix + "-no-networking"
-		mg := l.newCredential(name, name, envVar(nil))
-		start := time.Now()
-		l.rep.record(group+"/environment-variable-without-networking", start, l.withoutNetworking(ctx, mg))
+		l.guard(group+"/environment-variable-without-networking", func() {
+			name := l.prefix + "-no-networking"
+			mg := l.newCredential(name, name, envVar(nil))
+			start := time.Now()
+			l.rep.record(group+"/environment-variable-without-networking", start, l.withoutNetworking(ctx, mg))
+		})
 	})
 	wg.Wait()
+}
+
+// credentialAuthType runs the steps of one auth type's credential: create and
+// settle, drop networking (environment_variable alone), delete.
+func (l *livecheck) credentialAuthType(ctx context.Context, group, authName string, auth *v1alpha1.AuthParameters) {
+	name := l.prefix + "-" + authName
+	mg := l.newCredential(name, name, auth)
+	var id string
+	l.steps(ctx, group+"/"+authName, []step{
+		{"create-settle", func(ctx context.Context) error {
+			var err error
+			if id, err = l.createSettle(ctx, mg); err != nil {
+				return err
+			}
+			obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, id)
+			if err != nil {
+				return err
+			}
+			l.rep.note("credential "+authName+" auth, as returned", "%s", l.shape(obj["auth"]))
+			return nil
+		}},
+		{"networking-dropped", func(ctx context.Context) error {
+			if authName != "environment-variable" {
+				return nil
+			}
+			return l.networkingDropped(ctx, mg, id)
+		}},
+		{"delete", func(ctx context.Context) error {
+			if err := l.deleteAndWait(ctx, mg); err != nil {
+				return err
+			}
+			return l.removed(ctx, kCredential, false, l.parentVaultID, id)
+		}},
+	})
 }
 
 // createSettle creates a credential in the parent vault, waits for it to be

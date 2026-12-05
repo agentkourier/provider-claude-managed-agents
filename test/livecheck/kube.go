@@ -35,6 +35,8 @@ const (
 	valuesSecret = "livecheck-values"
 	// providerConfig is the namespaced ProviderConfig every resource names.
 	providerConfig = "livecheck"
+	// kubeRequestTimeout bounds each request to the cluster.
+	kubeRequestTimeout = 30 * time.Second
 )
 
 // newScheme returns a scheme with Kubernetes' types and the provider's.
@@ -58,6 +60,9 @@ func newKube(cfg config) (client.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load the context %q: %w", cfg.clusterContext, err)
 	}
+	// Each request has its own limit, so that a cluster that stops answering
+	// cannot hold the cleanup past its own.
+	rest.Timeout = kubeRequestTimeout
 	s, err := newScheme()
 	if err != nil {
 		return nil, err
@@ -132,15 +137,17 @@ func items(l client.ObjectList) []client.Object {
 // the Secret holding the API key (and the base URL, when the run has one) as
 // the provider reads its credentials; the Secret of made-up values the
 // resources read; and the ProviderConfig. The key goes to the cluster in the
-// Secret's body and nowhere else.
-func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, cfg config, values map[string]string) error {
+// Secret's body and nowhere else. owned reports whether it made the namespace,
+// even when a later create failed: a namespace that was already there (its
+// create refused) is not the run's, and the cleanup leaves it alone.
+func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, cfg config, values map[string]string) (owned bool, err error) {
 	creds := map[string]string{"api_key": string(cfg.apiKey)}
 	if cfg.baseURL != "" {
 		creds["base_url"] = cfg.baseURL
 	}
 	credsJSON, err := json.Marshal(creds)
 	if err != nil {
-		return fmt.Errorf("encode the provider's credentials: %w", err)
+		return false, fmt.Errorf("encode the provider's credentials: %w", err)
 	}
 	objs := []client.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: prefix}}},
@@ -159,18 +166,21 @@ func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, 
 			}},
 		},
 	}
-	for _, o := range objs {
+	for i, o := range objs {
 		if err := kube.Create(ctx, o); err != nil {
 			// The error names the object, never its data.
-			return fmt.Errorf("create %T %s: %w", o, o.GetName(), err)
+			return owned, fmt.Errorf("create %T %s: %w", o, o.GetName(), err)
 		}
+		// The namespace is first: once its create succeeds, it is the run's.
+		owned = owned || i == 0
 	}
-	return nil
+	return owned, nil
 }
 
 // cleanupCluster removes what a run made in the cluster, whatever state it is
-// in: it strips the finalizers of every managed resource, ProviderConfigUsage
-// and ProviderConfig in the namespace, deletes them and the namespace, and
+// in: it deletes every managed resource, ProviderConfigUsage and
+// ProviderConfig in the namespace and strips what finalizers hold them,
+// deletes the namespace, and
 // waits up to two minutes for the namespace to go. It removes nothing in the
 // API: a resource whose finalizer it strips leaves its object, which sweep
 // removes. It goes on past a failure and returns every error joined.
@@ -185,7 +195,7 @@ func cleanupCluster(ctx context.Context, kube client.Client, ns string, tick tim
 			continue
 		}
 		for _, o := range items(l) {
-			if err := stripAndDelete(ctx, kube, o); err != nil {
+			if err := deleteAndStrip(ctx, kube, o); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -206,17 +216,26 @@ func cleanupCluster(ctx context.Context, kube client.Client, ns string, tick tim
 	return errors.Join(append(errs, err)...)
 }
 
-// stripAndDelete removes o's finalizers and deletes it.
-func stripAndDelete(ctx context.Context, kube client.Client, o client.Object) error {
-	if len(o.GetFinalizers()) > 0 {
-		patch := client.MergeFrom(o.DeepCopyObject().(client.Object))
-		o.SetFinalizers(nil)
-		if err := client.IgnoreNotFound(kube.Patch(ctx, o, patch)); err != nil {
-			return fmt.Errorf("strip the finalizers of %T %s: %w", o, o.GetName(), err)
-		}
-	}
+// deleteAndStrip deletes o and then removes the finalizers of what is left
+// of it. The delete comes first: while o is live, its reconciler would put a
+// stripped finalizer back before the delete.
+func deleteAndStrip(ctx context.Context, kube client.Client, o client.Object) error {
 	if err := client.IgnoreNotFound(kube.Delete(ctx, o)); err != nil {
 		return fmt.Errorf("delete %T %s: %w", o, o.GetName(), err)
+	}
+	if err := kube.Get(ctx, client.ObjectKeyFromObject(o), o); err != nil {
+		if kerrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("get %T %s after its delete: %w", o, o.GetName(), err)
+	}
+	if len(o.GetFinalizers()) == 0 {
+		return nil
+	}
+	patch := client.MergeFrom(o.DeepCopyObject().(client.Object))
+	o.SetFinalizers(nil)
+	if err := client.IgnoreNotFound(kube.Patch(ctx, o, patch)); err != nil {
+		return fmt.Errorf("strip the finalizers of %T %s: %w", o, o.GetName(), err)
 	}
 	return nil
 }

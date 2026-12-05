@@ -53,29 +53,26 @@ type check struct {
 // checkTimeout bounds one kind's steps, or one check, together.
 const checkTimeout = 25 * time.Minute
 
+// Cleanup's time limits: the cluster's part, the namespace's wait included,
+// and then the API's sweep, each with its own.
+const (
+	clusterCleanupTimeout = 3 * time.Minute
+	sweepTimeout          = 5 * time.Minute
+)
+
 // run makes the namespace, runs every selected check at once, scans for
 // secrets, and prints the summary. Whatever happens, even when ctx is
-// cancelled, it then removes what it made: the namespace and everything in it,
-// and every API object whose name starts with the run's prefix. The removal's
-// errors are returned with the run's.
+// cancelled or a check panics, it then removes what it made: the namespace and
+// everything in it, if the run made the namespace, and every API object whose
+// name starts with the run's prefix. The removal's errors are returned with
+// the run's.
 func (l *livecheck) run(ctx context.Context) (err error) {
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-		defer cancel()
-		l.rep.logf("cleanup", "removing namespace %s and the API objects named %s*", l.ns, l.prefix)
-		if cerr := cleanupCluster(cleanup, l.kube, l.ns, l.t.tick); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("cleanup of the cluster: %w", cerr))
-		}
-		removed, serr := l.ws.sweep(cleanup, l.prefix)
-		for _, s := range removed {
-			l.rep.logf("cleanup", "removed %s %s (%s)", s.kind, s.id, s.name)
-		}
-		if serr != nil {
-			err = errors.Join(err, fmt.Errorf("cleanup of the API: %w; remove what is left by its name, %s*, by hand",
-				serr, l.prefix))
-		}
-	}()
-	if err := setupNamespace(ctx, l.kube, l.ns, l.prefix, l.cfg, l.values); err != nil {
+	// owned is set once the run has made its namespace: a namespace of that
+	// name that was already there is not the run's to remove.
+	owned := false
+	defer func() { err = errors.Join(err, l.cleanup(ctx, owned)) }()
+	owned, err = setupNamespace(ctx, l.kube, l.ns, l.prefix, l.cfg, l.values)
+	if err != nil {
 		return err
 	}
 	l.rep.logf("setup", "namespace %s, ProviderConfig %s, poll %s, provider log %s", l.ns, providerConfig, l.t.poll,
@@ -92,7 +89,7 @@ func (l *livecheck) run(ctx context.Context) (err error) {
 		wg.Go(func() {
 			cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 			defer cancel()
-			c.run(cctx, l)
+			l.guard(c.name, func() { c.run(cctx, l) })
 		})
 	}
 	wg.Wait()
@@ -100,6 +97,48 @@ func (l *livecheck) run(ctx context.Context) (err error) {
 	l.rep.record("no-secret-leaks", start, l.noSecretLeaks(ctx))
 	l.rep.note("credential scope", "%s", l.ws.scope(l.cfg.apiKey))
 	return nil
+}
+
+// cleanup removes what the run made, on a context of its own that ctx's
+// cancellation does not reach: the namespace and everything in it when owned,
+// and then, even when that failed or ran out of time, every API object named
+// with the run's prefix.
+func (l *livecheck) cleanup(ctx context.Context, owned bool) error {
+	var errs []error
+	if owned {
+		l.rep.logf("cleanup", "removing namespace %s and everything in it", l.ns)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clusterCleanupTimeout)
+		if err := cleanupCluster(cctx, l.kube, l.ns, l.t.tick); err != nil {
+			errs = append(errs, fmt.Errorf("cleanup of the cluster: %w", err))
+		}
+		cancel()
+	} else {
+		l.rep.logf("cleanup", "namespace %s was not made by this run: left as it is", l.ns)
+	}
+	l.rep.logf("cleanup", "removing the API objects named %s-*", l.prefix)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepTimeout)
+	defer cancel()
+	removed, err := l.ws.sweep(sctx, l.prefix)
+	for _, s := range removed {
+		l.rep.logf("cleanup", "removed %s %s (%s)", s.kind, s.id, s.name)
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("cleanup of the API: %w; remove what is left by its name, %s-*, by hand",
+			err, l.prefix))
+	}
+	return errors.Join(errs...)
+}
+
+// guard runs f, and records a panic in it as a failure of the check name, so
+// that a bug in one check neither stops the others nor skips the cleanup.
+func (l *livecheck) guard(name string, f func()) {
+	start := time.Now()
+	defer func() {
+		if r := recover(); r != nil {
+			l.rep.record(name, start, fmt.Errorf("panic: %v", r))
+		}
+	}()
+	f()
 }
 
 // checks returns the checks LIVECHECK_ONLY selects: per kind, and the ones
