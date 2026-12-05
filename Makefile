@@ -63,3 +63,20 @@ e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vaul
 
 e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+
+# ---- Packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ----
+# The crossplane CLI is a tool of its own module, tools/go.mod: in the provider's go.mod its dependencies (Helm v3,
+# kubectl) need k8s.io/api packages that the provider's Kubernetes version no longer has.
+CROSSPLANE := go tool -modfile=$(CURDIR)/tools/go.mod crossplane
+IMAGE      ?= provider-claude-managed-agents:dev
+XPKG_FILE  := _output/provider-claude-managed-agents-$(VERSION).xpkg
+
+.PHONY: image xpkg
+
+image: ## Build the controller image for this host's platform, tagged IMAGE (default provider-claude-managed-agents:dev; Docker)
+	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
+xpkg: image ## Build the Crossplane package from package/ with that image embedded as its runtime, to _output/
+	@mkdir -p _output
+	$(CROSSPLANE) xpkg build --package-root=package --examples-root=examples --embed-runtime-image=$(IMAGE) \
+		--package-file=$(XPKG_FILE)

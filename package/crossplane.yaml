@@ -1,7 +1,24 @@
+# The package's metadata. `make xpkg` builds the package from this directory with the controller image embedded as its
+# runtime (crossplane xpkg build --embed-runtime-image), so the package image is also the image the provider's pod
+# runs: Crossplane v2 takes a Provider's runtime image from the package source, and this kind has no controller image
+# field. The binary's flags have their defaults (--poll=5m among them); a DeploymentRuntimeConfig changes them.
 apiVersion: meta.pkg.crossplane.io/v1
 kind: Provider
 metadata:
   name: provider-claude-managed-agents
+  annotations:
+    meta.crossplane.io/maintainer: The Agent Kourier Authors
+    meta.crossplane.io/source: github.com/agentkourier/provider-claude-managed-agents
+    meta.crossplane.io/license: Apache-2.0
+    meta.crossplane.io/description: |
+      A Crossplane provider for Claude Managed Agents: Agent, Environment, Vault, VaultCredential, Skill and
+      MemoryStore as namespaced managed resources.
+    meta.crossplane.io/readme: |
+      A Crossplane provider for Claude Managed Agents, generated with Upjet from Anthropic's Terraform provider. It is
+      not an Anthropic or Upbound product. See https://github.com/agentkourier/provider-claude-managed-agents.
 spec:
+  # Namespaced managed resources (the .m. API groups) need Crossplane v2.
+  crossplane:
+    version: ">=v2.0.0"
   capabilities:
     - SafeStart
