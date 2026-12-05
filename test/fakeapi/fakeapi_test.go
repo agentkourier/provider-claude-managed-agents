@@ -332,3 +332,16 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("timed out")
 }
+
+func TestMultiagentDefaults(t *testing.T) {
+	_, c := newClient(t)
+	a := c.okJSON("POST", "/v1/agents", map[string]any{"name": "a", "model": "m", "multiagent": map[string]any{
+		"type": "multiagent_20261001", "subagents": map[string]any{"type": "enabled", "inline_agents": "enabled"},
+	}})
+	m := a["multiagent"].(map[string]any)
+	for k, want := range map[string]string{"advisor": "disabled", "subagents": "enabled", "workflows": "disabled"} {
+		if got := m[k].(map[string]any)["type"]; got != want {
+			t.Errorf("multiagent.%s.type = %v, want %s", k, got, want)
+		}
+	}
+}

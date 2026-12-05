@@ -5,6 +5,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -233,6 +234,8 @@ type tfBlock struct {
 
 type tfAttribute struct {
 	Sensitive  bool     `json:"sensitive"`
+	Optional   bool     `json:"optional"`
+	Computed   bool     `json:"computed"`
 	NestedType *tfBlock `json:"nested_type"`
 }
 
@@ -325,4 +328,80 @@ func TestSkillHasNoFileSource(t *testing.T) {
 			t.Errorf("%s has sourceSha256", section.name)
 		}
 	}
+}
+
+// TestLateInitEmptyVariantsIgnored walks every served resource's schema for
+// an optional+computed nested attribute with a variant that is an object with
+// no attributes (execution_identity's service_account, for example). Upjet's
+// late-init allocates such a parent and skips the empty variant, leaving an
+// empty object in spec that plans a change on every poll, so the parent, or
+// an attribute above it, must be in LateInitializer.IgnoredFields. Ignoring
+// the variant alone does not help: the parent is still allocated.
+func TestLateInitEmptyVariantsIgnored(t *testing.T) {
+	schema := loadResourceSchemas(t)
+	pc := config.GetProviderNamespaced()
+	var found []string
+	for name := range config.Kinds {
+		ignored := map[string]bool{}
+		for _, f := range pc.Resources[name].LateInitializer.IgnoredFields {
+			ignored[f] = true
+		}
+		for _, p := range emptyVariantParents(schema[name].Block, nil) {
+			path := strings.Join(p, ".")
+			found = append(found, name+"."+path)
+			if !coveredBy(p, ignored) {
+				t.Errorf("%s.%s is optional and computed with an empty variant, and late-init does not ignore it or a parent", name, path)
+			}
+		}
+	}
+	slices.Sort(found)
+	t.Logf("optional+computed attributes with an empty variant (%d):\n%s", len(found), strings.Join(found, "\n"))
+
+	// A schema dump that lost its optional or computed flags would pass the
+	// walk above vacuously.
+	for _, want := range []string{
+		"anthropic_beta_agent.execution_identity",
+		"anthropic_beta_agent.multiagent.multiagent_20261001.advisor",
+		"anthropic_beta_agent.multiagent.multiagent_20261001.subagents",
+		"anthropic_beta_agent.multiagent.multiagent_20261001.workflows",
+		"anthropic_beta_environment.config",
+		"anthropic_beta_environment.config.cloud.networking",
+	} {
+		if !slices.Contains(found, want) {
+			t.Errorf("the walk no longer finds %s", want)
+		}
+	}
+}
+
+// emptyVariantParents lists the paths of every optional+computed nested
+// attribute under b that has a nested attribute with no attributes of its
+// own. A parent that is not computed is left out: Terraform plans its null
+// as null, and late-init copies it only from a state the API filled.
+func emptyVariantParents(b tfBlock, prefix []string) [][]string {
+	var out [][]string
+	for name, a := range b.Attributes {
+		if a.NestedType == nil {
+			continue
+		}
+		path := append(slices.Clone(prefix), name)
+		if a.Optional && a.Computed && slices.ContainsFunc(slices.Collect(maps.Values(a.NestedType.Attributes)),
+			func(v tfAttribute) bool { return v.NestedType != nil && len(v.NestedType.Attributes) == 0 }) {
+			out = append(out, path)
+		}
+		out = append(out, emptyVariantParents(*a.NestedType, path)...)
+	}
+	for name, bt := range b.BlockTypes {
+		out = append(out, emptyVariantParents(bt.Block, append(slices.Clone(prefix), name))...)
+	}
+	return out
+}
+
+// coveredBy reports whether path, or an attribute above it, is ignored.
+func coveredBy(path []string, ignored map[string]bool) bool {
+	for i := range path {
+		if ignored[strings.Join(path[:i+1], ".")] {
+			return true
+		}
+	}
+	return false
 }

@@ -115,26 +115,40 @@ func configure(p *ujconfig.Provider) {
 		})
 	}
 
-	// execution_identity is computed and optional, and its default variant,
-	// service_account, is an object with no attributes. Upjet late-initializes
-	// it into spec as `executionIdentity: {}`, losing the empty
-	// service_account, so the configuration then plans service_account null
-	// against {} in state: an endless update loop. Don't late-initialize it.
+	// Upjet's late-init allocates an optional+computed object before it
+	// looks inside, and skips any variant that is an object with no
+	// attributes; when nothing else in it is copied, spec keeps the empty
+	// parent (`executionIdentity: {}`), which plans every variant null against
+	// the empty variant in state: an update on every poll. Each such parent
+	// is not late-initialized; being computed, a parent the spec leaves out
+	// keeps the API's value, and one the spec sets is still sent.
+	// TestLateInitEmptyVariantsIgnored walks the schema for them.
+	//
+	// Agent: execution_identity defaults to service_account {}; each of
+	// multiagent_20261001's advisor, subagents and workflows to disabled {}.
+	// Late-init copies multiagent only into a spec that leaves it out, as an
+	// adopted agent's may (it never descends into an object the spec sets).
 	p.AddResourceConfigurator("anthropic_beta_agent", func(r *ujconfig.Resource) {
-		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "execution_identity")
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields,
+			"execution_identity",
+			"multiagent.multiagent_20261001.advisor",
+			"multiagent.multiagent_20261001.subagents",
+			"multiagent.multiagent_20261001.workflows",
+		)
+	})
+
+	// Environment: config is computed, and one of its variants, self_hosted,
+	// is an object with no attributes: a self-hosted environment
+	// late-initializes as `config: {}`. Ignoring config.self_hosted alone
+	// would not help, as config itself is still allocated. Ignoring config
+	// also covers config.cloud.networking, whose default, unrestricted, is
+	// empty too (an update on every poll, seen in the e2e against the fake
+	// API).
+	p.AddResourceConfigurator("anthropic_beta_environment", func(r *ujconfig.Resource) {
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "config")
 	})
 
 	p.AddResourceConfigurator("anthropic_beta_skill", configureSkill)
-
-	// The same shape on Environment: config.cloud.networking is computed and
-	// optional, and its default variant, unrestricted, is an object with no
-	// attributes. Late-initialized, spec gets `networking: {}`, which plans
-	// both variants null against unrestricted {} in state: an update on every
-	// poll (seen in the e2e against the fake API). Don't late-initialize it; a
-	// networking block the spec sets is still sent.
-	p.AddResourceConfigurator("anthropic_beta_environment", func(r *ujconfig.Resource) {
-		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "config.cloud.networking")
-	})
 
 	p.AddResourceConfigurator("anthropic_beta_vault_credential", func(r *ujconfig.Resource) {
 		r.References["vault_id"] = ujconfig.Reference{

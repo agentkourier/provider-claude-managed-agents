@@ -117,6 +117,15 @@ func fillDefaults(o *object) {
 		if d["execution_identity"] == nil {
 			d["execution_identity"] = map[string]any{"type": "service_account"}
 		}
+		// A multiagent_20261001 configuration gets each of its switches
+		// the body leaves out as disabled, an object with no fields.
+		if m, ok := d["multiagent"].(map[string]any); ok && m["type"] == "multiagent_20261001" {
+			for _, k := range []string{"advisor", "subagents", "workflows"} {
+				if m[k] == nil {
+					m[k] = map[string]any{"type": "disabled"}
+				}
+			}
+		}
 	case Environments:
 		setDefault(d, "description", nil)
 		if d["scope"] == nil {
