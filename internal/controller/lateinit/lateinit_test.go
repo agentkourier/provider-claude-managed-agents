@@ -139,102 +139,85 @@ func mcpAgent() *v1alpha1.Agent {
 	return a
 }
 
-// copyServers is what Upjet's late-init makes of the MCP servers: the name,
-// and no urlSecretRef.
-func copyServers(a *v1alpha1.Agent) {
-	a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{Name: new("tools")}}}
-}
-
 func secretRef(name, key string) *xpv2.LocalSecretKeySelector {
 	return &xpv2.LocalSecretKeySelector{LocalSecretReference: xpv2.LocalSecretReference{Name: name}, Key: key}
 }
 
-// TestObserveRefusesUnfillableSecretRefs: late-init creating an MCP server
-// whose URL it cannot copy is refused with an error naming the object, the
-// reference to declare and the other ways out, and the spec is put back. A
-// server the spec declares in forProvider is not refused; one declared only
-// in initProvider is, in either order, as late-init still copies the servers
-// into forProvider without their references. Under policies that
-// late-initialize without updating, it is refused too.
-func TestObserveRefusesUnfillableSecretRefs(t *testing.T) {
+// ignoresServers is the Agent's late-init config as far as these tests need:
+// mcp_servers ignored.
+func ignoresServers() *ujconfig.Resource {
+	r := &ujconfig.Resource{}
+	r.LateInitializer.IgnoredFields = []string{"mcp_servers"}
+	return r
+}
+
+// TestObserveRefusesUndeclaredServers: an agent whose MCP servers the spec
+// declares nowhere is refused, under policies that late-initialize and
+// update, with an error naming the path and the ways out, and the spec is put
+// back. Servers declared in forProvider or only in initProvider are not
+// refused, nor is an agent without servers, nor one under policies that
+// never update or never late-initialize.
+func TestObserveRefusesUndeclaredServers(t *testing.T) {
 	exists := managed.ExternalObservation{ResourceExists: true}
-	twoServers := func() *v1alpha1.Agent {
-		a := mcpAgent()
-		a.Status.AtProvider.McpServers = []v1alpha1.McpServersObservation{
-			{URL: &v1alpha1.URLObservation{Name: new("a")}}, {URL: &v1alpha1.URLObservation{Name: new("b")}},
-		}
+	policies := func(a *v1alpha1.Agent, p ...xpv2.ManagementAction) *v1alpha1.Agent {
+		a.SetManagementPolicies(p)
 		return a
 	}
-	copyTwo := func(a *v1alpha1.Agent) {
-		a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{
-			{URL: &v1alpha1.URLParameters{Name: new("a")}}, {URL: &v1alpha1.URLParameters{Name: new("b")}},
-		}
-	}
 	for _, tc := range []struct {
-		name     string
-		mg       func() *v1alpha1.Agent
-		lateInit func(a *v1alpha1.Agent)
-		refused  []string
+		name    string
+		mg      func() *v1alpha1.Agent
+		refused bool
 	}{
-		{name: "left out of the spec", mg: mcpAgent, lateInit: copyServers, refused: []string{"mcpServers[0].url"}},
-		{name: "left out, under Observe and LateInitialize", mg: func() *v1alpha1.Agent {
-			a := mcpAgent()
-			a.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionLateInitialize})
-			return a
-		}, lateInit: copyServers, refused: []string{"mcpServers[0].url"}},
+		{name: "declared nowhere", mg: mcpAgent, refused: true},
+		{name: "declared nowhere, under Observe, LateInitialize and Update", mg: func() *v1alpha1.Agent {
+			return policies(mcpAgent(), xpv2.ManagementActionObserve, xpv2.ManagementActionLateInitialize, xpv2.ManagementActionUpdate)
+		}, refused: true},
+		{name: "declared nowhere, under Observe and LateInitialize", mg: func() *v1alpha1.Agent {
+			return policies(mcpAgent(), xpv2.ManagementActionObserve, xpv2.ManagementActionLateInitialize)
+		}},
+		{name: "declared nowhere, under Observe and Update", mg: func() *v1alpha1.Agent {
+			return policies(mcpAgent(), xpv2.ManagementActionObserve, xpv2.ManagementActionUpdate)
+		}},
 		{name: "declared in forProvider", mg: func() *v1alpha1.Agent {
 			a := mcpAgent()
 			a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
 				Name: new("tools"), URLSecretRef: secretRef("mcp", "url")}}}
 			return a
-			// Late-init does not touch what the spec sets.
-		}, lateInit: func(a *v1alpha1.Agent) { a.Spec.ForProvider.Description = new("console") }},
+		}},
 		{name: "declared only in initProvider", mg: func() *v1alpha1.Agent {
-			a := twoServers()
-			a.Spec.InitProvider.McpServers = []v1alpha1.McpServersInitParameters{
-				{URL: &v1alpha1.URLInitParameters{Name: new("a"), URLSecretRef: secretRef("mcp", "a")}},
-				{URL: &v1alpha1.URLInitParameters{Name: new("b"), URLSecretRef: secretRef("mcp", "b")}},
-			}
-			return a
-		}, lateInit: copyTwo, refused: []string{"mcpServers[0].url, mcpServers[1].url"}},
-		{name: "declared only in initProvider, in another order", mg: func() *v1alpha1.Agent {
-			a := twoServers()
-			a.Spec.InitProvider.McpServers = []v1alpha1.McpServersInitParameters{
-				{URL: &v1alpha1.URLInitParameters{Name: new("b"), URLSecretRef: secretRef("mcp", "b")}},
-				{URL: &v1alpha1.URLInitParameters{Name: new("a"), URLSecretRef: secretRef("mcp", "a")}},
-			}
-			return a
-		}, lateInit: copyTwo, refused: []string{"mcpServers[0].url, mcpServers[1].url"}},
-		{name: "a server object only the empty-object copy creates", mg: func() *v1alpha1.Agent {
-			// The observation holds url as an empty object: late-init
-			// skips it, and the wrapper's copy of empty objects creates it.
 			a := mcpAgent()
-			a.Status.AtProvider.McpServers = []v1alpha1.McpServersObservation{{URL: &v1alpha1.URLObservation{}}}
+			a.Spec.InitProvider.McpServers = []v1alpha1.McpServersInitParameters{{URL: &v1alpha1.URLInitParameters{
+				Name: new("tools"), URLSecretRef: secretRef("mcp", "url")}}}
 			return a
-		}, lateInit: func(a *v1alpha1.Agent) {
-			a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{}}
-		}, refused: []string{"mcpServers[0].url"}},
+		}},
+		{name: "no servers", mg: func() *v1alpha1.Agent {
+			a := mcpAgent()
+			a.Status.AtProvider.McpServers = nil
+			return a
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mg := tc.mg()
 			before := mg.Spec.DeepCopy()
-			ec, err := Connecter(nil, observe(exists, tc.lateInit)).Connect(context.Background(), mg)
+			// Late-init changes something else, which the refusal puts back.
+			lateInit := func(a *v1alpha1.Agent) { a.Spec.ForProvider.Description = new("console") }
+			ec, err := Connecter(ignoresServers(), observe(exists, lateInit)).Connect(context.Background(), mg)
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, err = ec.Observe(context.Background(), mg)
-			if tc.refused == nil {
+			if !tc.refused {
 				if err != nil {
 					t.Fatalf("Observe() error = %v, want none", err)
 				}
 				return
 			}
 			if err == nil {
-				t.Fatal("Observe() took an MCP server whose URL late-init cannot copy")
+				t.Fatal("Observe() took an agent whose MCP servers an update would remove")
 			}
-			for _, want := range append(tc.refused, "whose url the API never returns", "an update would remove its url",
-				"declare mcpServers in spec.forProvider, setting mcpServers[*].url.urlSecretRef",
-				"leave LateInitialize out of spec.managementPolicies", "delete the resource") {
+			for _, want := range []string{"refusing to late-initialize", "has mcpServers, holding url",
+				"an update would remove it", "Declare mcpServers in spec.forProvider or spec.initProvider, setting mcpServers[*].url.urlSecretRef",
+				"leave LateInitialize out of spec.managementPolicies", "delete the resource"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("Observe() error = %q, want it to hold %q", err, want)
 				}
@@ -246,6 +229,24 @@ func TestObserveRefusesUnfillableSecretRefs(t *testing.T) {
 	}
 }
 
+// TestObserveFillsANullObject: a required object late-init leaves out is
+// held as null, and the empty object the observation holds is copied there.
+func TestObserveFillsANullObject(t *testing.T) {
+	mg := mcpAgent()
+	mg.Status.AtProvider.McpServers = []v1alpha1.McpServersObservation{{URL: &v1alpha1.URLObservation{}}}
+	lateInit := func(a *v1alpha1.Agent) { a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{}} }
+	ec, err := Connecter(nil, observe(managed.ExternalObservation{ResourceExists: true}, lateInit)).Connect(context.Background(), mg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ec.Observe(context.Background(), mg); err != nil {
+		t.Fatal(err)
+	}
+	if got := mg.Spec.ForProvider.McpServers; len(got) != 1 || got[0].URL == nil {
+		t.Errorf("spec.forProvider.mcpServers = %+v, want the empty url copied", got)
+	}
+}
+
 // TestObserveDeleting: an object being deleted gets Upjet's observation as
 // it is, so a refusal cannot keep it from being deleted.
 func TestObserveDeleting(t *testing.T) {
@@ -253,7 +254,7 @@ func TestObserveDeleting(t *testing.T) {
 	now := metav1.Now()
 	mg.SetDeletionTimestamp(&now)
 	want := managed.ExternalObservation{ResourceExists: true, Diff: "planned"}
-	ec, err := Connecter(nil, observe(want, copyServers)).Connect(context.Background(), mg)
+	ec, err := Connecter(ignoresServers(), observe(want, func(*v1alpha1.Agent) {})).Connect(context.Background(), mg)
 	if err != nil {
 		t.Fatal(err)
 	}

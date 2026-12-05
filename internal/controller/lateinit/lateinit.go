@@ -1,15 +1,15 @@
 // Copyright 2026 The Agent Kourier Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package lateinit makes adoption keep what the adopted object holds, or
-// refuse it before it writes anything.
+// Package lateinit makes late-init keep what the external object holds, or
+// refuse before anything is written.
 //
 // Upjet's Observe plans the change from the spec it was given, then
 // late-initializes that spec from the observed state, and reports the plan's
 // diff. crossplane-runtime persists the late-initialized spec only when Observe
 // says it changed, and then, when the observation is not up to date, calls
-// Update, which applies the plan made before late-init. Four things go wrong
-// on adoption:
+// Update, which applies the plan made before late-init. Four things go wrong,
+// on adoption above all:
 //
 //   - The plan made before late-init has null for an optional attribute that
 //     is not computed (an Agent's multiagent, say), so Update clears what the
@@ -22,37 +22,40 @@
 //     with no variant set, which plans a null in its place.
 //   - Late-init cannot copy a sensitive attribute: the API's value never
 //     reaches status.atProvider, and the spec reads it from a Secret
-//     reference (an Agent MCP server's url, from urlSecretRef). An object it
-//     creates that should hold one is copied without the reference, and the
-//     next update sends the object without the value, which removes it.
+//     reference (an Agent MCP server's url, from urlSecretRef). Copying its
+//     parent without the reference would have the next update remove the
+//     value, so the resource's late-init ignores such a parent (an Agent's
+//     mcp_servers, a VaultCredential's auth). An ignored parent that is
+//     optional and not computed, left out of both spec.forProvider and
+//     spec.initProvider, is planned null, and the next update removes what
+//     the object holds there.
 //
 // Connecter handles all four for an object whose management policies let it
-// be late-initialized and that is not being deleted. When Observe changed
-// spec.forProvider, it first copies every empty object the observation holds
-// under an object late-init created, except at a path the resource's late-init
-// ignores. Then it looks, in that final spec, at each object late-init or the
-// copy created that should hold a Secret reference (the resource's connection
-// details mapping lists them) and holds none. If there is one, it refuses:
-// Observe returns an error naming the object, the reference to declare in
-// spec.forProvider, and the other ways out (management policies without
-// LateInitialize, or deleting the resource), and puts the spec back as it
-// was. crossplane-runtime reports the error as Synced=False and persists and
-// writes nothing. Else it reports the observation as late-initialized and up
-// to date: crossplane-runtime persists the spec and does not update, and the
-// write reconciles again at once, planning from the persisted spec.
+// be late-initialized and that is not being deleted. First, when the policies
+// also let it be updated, it refuses if the observation holds a value at an
+// ignored path above a Secret reference of the resource's connection details
+// mapping, and neither spec.forProvider nor spec.initProvider holds one
+// there: Observe returns an error naming the path and the ways out (declare
+// it, set management policies without LateInitialize and let the update
+// remove it, or delete the resource), and puts the spec back as it was.
+// crossplane-runtime reports the error as Synced=False and persists and writes
+// nothing. Under policies that never update (Observe and LateInitialize)
+// nothing would be removed, so it does not refuse; nor for an object being
+// deleted, as crossplane-runtime observes before it deletes and a refusal
+// would keep the resource from being deleted. A path the spec declares only
+// in initProvider is planned from state, so declaring it there keeps what the
+// object holds.
 //
-// It refuses under management policies that late-initialize but never update
-// (Observe and LateInitialize) too: nothing would be removed yet, but the spec
-// persisted without the reference is one a later change of policies to * would
-// send. It does not refuse an object being deleted: crossplane-runtime observes
-// before it deletes, and a refusal there would keep the resource from being
-// deleted.
+// Then, when Observe changed spec.forProvider, it copies every empty object
+// the observation holds under an object late-init created, except at a path
+// the resource's late-init ignores, and reports the observation as
+// late-initialized and up to date: crossplane-runtime persists the spec and
+// does not update, and the write reconciles again at once, planning from the
+// persisted spec.
 //
-// Every reference in the mapping is checked, though an update never sends
-// some (a write-only value, or one the API takes only on create). Those are
-// all under a path the resource's late-init ignores (a VaultCredential's
-// auth), so late-init never creates their objects; a test in
-// internal/connectortest checks this against the provider's schema.
+// That late-init never creates an object that should hold a Secret reference
+// is checked against the provider's schema by a test in
+// internal/connectortest.
 //
 // The late-init ignores in config and the copying of empty objects here cover
 // different parents. An optional and computed parent (execution_identity, a
@@ -149,15 +152,8 @@ func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.Exter
 	if err != nil {
 		return managed.ExternalObservation{}, err
 	}
-	was, _ := nested(before, "spec", "forProvider")
-	now, ok := nested(after, "spec", "forProvider")
-	if !ok || reflect.DeepEqual(was, now) {
-		return o, nil
-	}
-	observed, _ := nested(after, "status", "atProvider")
-	filled := c.fillEmpty(nil, was, now, observed)
-	if sm, ok := mg.(secretMapper); ok {
-		if err := refuseUnfillable(sm.GetConnectionDetailsMapping(), was, now); err != nil {
+	if sm, ok := mg.(secretMapper); ok && updates(mg) {
+		if err := c.refuseUndeclared(sm.GetConnectionDetailsMapping(), after); err != nil {
 			// Put the spec back, so nothing that reads mg after the error
 			// sees what late-init did.
 			after["spec"] = before["spec"]
@@ -167,7 +163,13 @@ func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.Exter
 			return managed.ExternalObservation{}, err
 		}
 	}
-	if filled {
+	was, _ := nested(before, "spec", "forProvider")
+	now, ok := nested(after, "spec", "forProvider")
+	if !ok || reflect.DeepEqual(was, now) {
+		return o, nil
+	}
+	observed, _ := nested(after, "status", "atProvider")
+	if c.fillEmpty(nil, was, now, observed) {
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(after, mg); err != nil {
 			return managed.ExternalObservation{}, fmt.Errorf("cannot copy empty variants into the late-initialized spec: %w", err)
 		}
@@ -184,6 +186,17 @@ func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.Exter
 func lateInitializes(mg resource.Managed) bool {
 	for _, a := range mg.GetManagementPolicies() {
 		if a == xpv2.ManagementActionAll || a == xpv2.ManagementActionLateInitialize {
+			return true
+		}
+	}
+	return false
+}
+
+// updates reports whether mg's management policies let crossplane-runtime
+// update the external object.
+func updates(mg resource.Managed) bool {
+	for _, a := range mg.GetManagementPolicies() {
+		if a == xpv2.ManagementActionAll || a == xpv2.ManagementActionUpdate {
 			return true
 		}
 	}
@@ -274,90 +287,69 @@ func isEmptyObject(v any) bool {
 	return ok && len(m) == 0
 }
 
-// refuseUnfillable returns an error naming each object that late-init, or
-// fillEmpty, created in now, the late-initialized spec.forProvider, and that
-// should hold a Secret reference it does not hold. mapping is the resource's
-// connection details mapping: Terraform attribute paths to the references'
-// paths under forProvider, a list's elements written [*]
-// (mcpServers[*].url.urlSecretRef).
-func refuseUnfillable(mapping map[string]string, was, now map[string]any) error {
-	var msgs []string
+// refuseUndeclared returns an error naming each path the resource's late-init
+// ignores that is above a Secret reference of mapping, where the observation
+// in u, the managed resource, holds a value and neither spec.forProvider nor
+// spec.initProvider holds one. mapping is the resource's connection details
+// mapping: Terraform attribute paths to the references' paths under
+// forProvider, a list's elements written [*] (mcpServers[*].url.urlSecretRef).
+func (c client) refuseUndeclared(mapping map[string]string, u map[string]any) error {
+	type undeclared struct{ refs, attrs []string }
+	found := map[string]*undeclared{}
 	for _, tf := range slices.Sorted(maps.Keys(mapping)) {
 		ref := mapping[tf]
-		segs := strings.Split(ref, ".")
-		key := segs[len(segs)-1]
-		attr := tf[strings.LastIndex(tf, ".")+1:]
-		var found []string
-		walkRef(segs[:len(segs)-1], "", was, now, func(at string, created bool, obj map[string]any) {
-			if created && !isSecretRef(obj[key]) {
-				found = append(found, at)
+		segs := strings.Split(strings.ReplaceAll(ref, "[*]", ""), ".")
+		for _, ig := range c.ignored {
+			if len(ig) >= len(segs) || !slices.Equal(ig, segs[:len(ig)]) {
+				continue
 			}
-		})
-		if len(found) > 0 {
-			top := strings.TrimSuffix(segs[0], "[*]")
-			msgs = append(msgs, fmt.Sprintf("the external object has %s, whose %s the API never returns, so late-init would copy it "+
-				"into spec.forProvider without %s and an update would remove its %s; declare %s in spec.forProvider, setting %s",
-				strings.Join(found, ", "), attr, key, attr, top, ref))
+			if !holds(u, append([]string{"status", "atProvider"}, ig...)) ||
+				holds(u, append([]string{"spec", "forProvider"}, ig...)) ||
+				holds(u, append([]string{"spec", "initProvider"}, ig...)) {
+				continue
+			}
+			at := strings.Join(ig, ".")
+			if found[at] == nil {
+				found[at] = &undeclared{}
+			}
+			found[at].refs = append(found[at].refs, ref)
+			found[at].attrs = append(found[at].attrs, tf[strings.LastIndex(tf, ".")+1:])
 		}
 	}
-	if len(msgs) > 0 {
-		return errors.New("refusing to adopt: " + strings.Join(msgs, "; ") +
-			"; or leave LateInitialize out of spec.managementPolicies; or delete the resource")
-	}
-	return nil
-}
-
-// isSecretRef reports whether v is a Secret reference that names a Secret. A
-// required reference is a struct, not a pointer, in Upjet's types, so an
-// object late-init creates holds it with an empty name.
-func isSecretRef(v any) bool {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return false
-	}
-	n, _ := m["name"].(string)
-	return n != ""
-}
-
-// walkRef follows segs from now, with was alongside, and calls fn with each
-// object it reaches, its path, and whether late-init created it (was has
-// nothing there). A list's elements are paired by index: late-init copies a
-// list only into a spec that has none, so was has no elements to pair.
-func walkRef(segs []string, at string, was, now any, fn func(at string, created bool, obj map[string]any)) {
-	if len(segs) == 0 {
-		if obj, ok := now.(map[string]any); ok {
-			fn(at, was == nil, obj)
-		}
-		return
-	}
-	key, list := strings.CutSuffix(segs[0], "[*]")
-	n, _ := now.(map[string]any)
-	w, _ := was.(map[string]any)
-	p := key
-	if at != "" {
-		p = at + "." + key
-	}
-	if !list {
-		walkRef(segs[1:], p, index(w, key), n[key], fn)
-		return
-	}
-	nl, _ := n[key].([]any)
-	wl, _ := index(w, key).([]any)
-	for j := range nl {
-		walkRef(segs[1:], fmt.Sprintf("%s[%d]", p, j), elem(wl, j), nl[j], fn)
-	}
-}
-
-func index(m map[string]any, k string) any {
-	if m == nil {
+	if len(found) == 0 {
 		return nil
 	}
-	return m[k]
+	var msgs []string
+	for _, at := range slices.Sorted(maps.Keys(found)) {
+		f := found[at]
+		attrs := strings.Join(slices.Compact(slices.Sorted(slices.Values(f.attrs))), ", ")
+		msgs = append(msgs, fmt.Sprintf("the external object has %s, holding %s, which the API never returns, so late-init "+
+			"cannot copy it; with %s in neither spec.forProvider nor spec.initProvider, an update would remove it. "+
+			"Declare %s in spec.forProvider or spec.initProvider, setting %s; or leave LateInitialize out of "+
+			"spec.managementPolicies and let the update remove it; or delete the resource",
+			at, attrs, at, at, strings.Join(f.refs, ", ")))
+	}
+	return errors.New("refusing to late-initialize: " + strings.Join(msgs, "; "))
 }
 
-func elem(l []any, i int) any {
-	if i < len(l) {
-		return l[i]
+// holds reports whether m holds a value at path, following objects: not
+// null, and not an empty list or object.
+func holds(m map[string]any, path []string) bool {
+	var v any = m
+	for _, k := range path {
+		o, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		v = o[k]
 	}
-	return nil
+	switch x := v.(type) {
+	case nil:
+		return false
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	}
+	return true
 }
