@@ -30,21 +30,31 @@
 //     spec.initProvider, is planned null, and the next update removes what
 //     the object holds there.
 //
-// Connecter handles all four for an object whose management policies let it
-// be late-initialized and that is not being deleted. First, when the policies
+// Connecter lets an object being deleted through untouched: crossplane-runtime
+// observes before it deletes, and a refusal would keep the resource from
+// being deleted. For any other object whose management policies let it be
+// created or updated, it first refuses, before Upjet observes, a list at such
+// an ignored path that spec.forProvider and spec.initProvider both hold: Upjet
+// merges the two by position, and once the object exists takes the elements
+// only initProvider holds from state by position too, so a create or update
+// could drop, repeat or swap elements and still report Synced=True. The error
+// says to declare the list in one of the two.
+//
+// Connecter handles the four problems above for an object whose management
+// policies let it be late-initialized. First, when the policies
 // also let it be updated, it refuses if the observation holds a value at an
 // ignored path above a Secret reference of the resource's connection details
 // mapping, and neither spec.forProvider nor spec.initProvider holds one
 // there: Observe returns an error naming the path and the ways out (declare
-// it, set management policies without LateInitialize and let the update
-// remove it, or delete the resource), and puts the spec back as it was.
-// crossplane-runtime reports the error as Synced=False and persists and writes
-// nothing. Under policies that never update (Observe and LateInitialize)
-// nothing would be removed, so it does not refuse; nor for an object being
-// deleted, as crossplane-runtime observes before it deletes and a refusal
-// would keep the resource from being deleted. A path the spec declares only
-// in initProvider is planned from state, so declaring it there keeps what the
-// object holds.
+// it in one of the two, set management policies without LateInitialize and
+// let the update remove it, or delete the resource), and puts the spec back as
+// it was. crossplane-runtime reports either error as Synced=False and persists
+// and writes nothing. Under policies that never update (Observe and
+// LateInitialize) nothing would be removed, so it does not refuse. A path the
+// spec declares only in initProvider is planned from state, so declaring it
+// there keeps what the object holds. All of this relies on management policies
+// being enabled, which the provider always runs with: with them off, Upjet
+// neither merges initProvider nor plans its paths from state.
 //
 // Then, when Observe changed spec.forProvider, it copies every empty object
 // the observation holds under an object late-init created, except at a path
@@ -136,12 +146,20 @@ type secretMapper interface {
 }
 
 func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.ExternalObservation, error) {
-	if !lateInitializes(mg) || meta.WasDeleted(mg) {
+	if meta.WasDeleted(mg) {
 		return c.ExternalClient.Observe(ctx, mg)
 	}
 	before, err := object(mg)
 	if err != nil {
 		return managed.ExternalObservation{}, err
+	}
+	if sm, ok := mg.(secretMapper); ok && writes(mg) {
+		if err := c.refuseDeclaredTwice(sm.GetConnectionDetailsMapping(), before); err != nil {
+			return managed.ExternalObservation{}, err
+		}
+	}
+	if !lateInitializes(mg) {
+		return c.ExternalClient.Observe(ctx, mg)
 	}
 	o, err := c.ExternalClient.Observe(ctx, mg)
 	if err != nil || !o.ResourceExists {
@@ -186,6 +204,17 @@ func (c client) Observe(ctx context.Context, mg resource.Managed) (managed.Exter
 func lateInitializes(mg resource.Managed) bool {
 	for _, a := range mg.GetManagementPolicies() {
 		if a == xpv2.ManagementActionAll || a == xpv2.ManagementActionLateInitialize {
+			return true
+		}
+	}
+	return false
+}
+
+// writes reports whether mg's management policies let crossplane-runtime
+// create or update the external object.
+func writes(mg resource.Managed) bool {
+	for _, a := range mg.GetManagementPolicies() {
+		if a == xpv2.ManagementActionAll || a == xpv2.ManagementActionCreate || a == xpv2.ManagementActionUpdate {
 			return true
 		}
 	}
@@ -325,25 +354,71 @@ func (c client) refuseUndeclared(mapping map[string]string, u map[string]any) er
 		attrs := strings.Join(slices.Compact(slices.Sorted(slices.Values(f.attrs))), ", ")
 		msgs = append(msgs, fmt.Sprintf("the external object has %s, holding %s, which the API never returns, so late-init "+
 			"cannot copy it; with %s in neither spec.forProvider nor spec.initProvider, an update would remove it. "+
-			"Declare %s in spec.forProvider or spec.initProvider, setting %s; or leave LateInitialize out of "+
-			"spec.managementPolicies and let the update remove it; or delete the resource",
+			"Declare %s, setting %s, in one of spec.forProvider (to manage it) and spec.initProvider (to keep what "+
+			"the object holds), not both; or leave LateInitialize out of spec.managementPolicies and let the update "+
+			"remove it; or delete the resource",
 			at, attrs, at, at, strings.Join(f.refs, ", ")))
 	}
 	return errors.New("refusing to late-initialize: " + strings.Join(msgs, "; "))
 }
 
-// holds reports whether m holds a value at path, following objects: not
-// null, and not an empty list or object.
-func holds(m map[string]any, path []string) bool {
+// refuseDeclaredTwice returns an error naming each path the resource's
+// late-init ignores, above a Secret reference of mapping, where u, the
+// managed resource, holds a list in both spec.forProvider and
+// spec.initProvider. Upjet merges the two lists by position, and once the
+// object exists keeps the elements only initProvider holds from state, by
+// position too: a create or update could drop, repeat or swap elements, and
+// the resource would still report Synced=True.
+func (c client) refuseDeclaredTwice(mapping map[string]string, u map[string]any) error {
+	var twice []string
+	for _, ig := range c.ignoredAboveRefs(mapping) {
+		f, _ := at(u, append([]string{"spec", "forProvider"}, ig...)).([]any)
+		i, _ := at(u, append([]string{"spec", "initProvider"}, ig...)).([]any)
+		if len(f) > 0 && len(i) > 0 {
+			twice = append(twice, strings.Join(ig, "."))
+		}
+	}
+	if len(twice) == 0 {
+		return nil
+	}
+	return fmt.Errorf("refusing to merge %[1]s: the spec declares %[1]s in both spec.forProvider and spec.initProvider, "+
+		"which Upjet merges element by element in order, so an update could drop, repeat or swap them; declare them "+
+		"in one of the two: move them from spec.initProvider to spec.forProvider to manage them", strings.Join(twice, ", "))
+}
+
+// ignoredAboveRefs lists the paths the resource's late-init ignores that are
+// above a Secret reference of mapping, once each.
+func (c client) ignoredAboveRefs(mapping map[string]string) [][]string {
+	var out [][]string
+	for _, ref := range slices.Sorted(maps.Values(mapping)) {
+		segs := strings.Split(strings.ReplaceAll(ref, "[*]", ""), ".")
+		for _, ig := range c.ignored {
+			if len(ig) < len(segs) && slices.Equal(ig, segs[:len(ig)]) &&
+				!slices.ContainsFunc(out, func(o []string) bool { return slices.Equal(o, ig) }) {
+				out = append(out, ig)
+			}
+		}
+	}
+	return out
+}
+
+// at returns the value m holds at path, following objects, or nil.
+func at(m map[string]any, path []string) any {
 	var v any = m
 	for _, k := range path {
 		o, ok := v.(map[string]any)
 		if !ok {
-			return false
+			return nil
 		}
 		v = o[k]
 	}
-	switch x := v.(type) {
+	return v
+}
+
+// holds reports whether m holds a value at path, following objects: not
+// null, and not an empty list or object.
+func holds(m map[string]any, path []string) bool {
+	switch x := at(m, path).(type) {
 	case nil:
 		return false
 	case []any:

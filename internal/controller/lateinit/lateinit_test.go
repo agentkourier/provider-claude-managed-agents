@@ -216,8 +216,8 @@ func TestObserveRefusesUndeclaredServers(t *testing.T) {
 				t.Fatal("Observe() took an agent whose MCP servers an update would remove")
 			}
 			for _, want := range []string{"refusing to late-initialize", "has mcpServers, holding url",
-				"an update would remove it", "Declare mcpServers in spec.forProvider or spec.initProvider, setting mcpServers[*].url.urlSecretRef",
-				"leave LateInitialize out of spec.managementPolicies", "delete the resource"} {
+				"an update would remove it", "Declare mcpServers, setting mcpServers[*].url.urlSecretRef, in one of spec.forProvider",
+				"not both", "leave LateInitialize out of spec.managementPolicies", "delete the resource"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("Observe() error = %q, want it to hold %q", err, want)
 				}
@@ -229,21 +229,89 @@ func TestObserveRefusesUndeclaredServers(t *testing.T) {
 	}
 }
 
-// TestObserveFillsANullObject: a required object late-init leaves out is
-// held as null, and the empty object the observation holds is copied there.
-func TestObserveFillsANullObject(t *testing.T) {
-	mg := mcpAgent()
-	mg.Status.AtProvider.McpServers = []v1alpha1.McpServersObservation{{URL: &v1alpha1.URLObservation{}}}
-	lateInit := func(a *v1alpha1.Agent) { a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{}} }
-	ec, err := Connecter(nil, observe(managed.ExternalObservation{ResourceExists: true}, lateInit)).Connect(context.Background(), mg)
-	if err != nil {
-		t.Fatal(err)
+// TestFillEmptyFillsNull: fillEmpty copies an empty object the observation
+// holds where the late-initialized value holds null, as a typed field without
+// omitempty (a required object) is held when late-init leaves it out. No such
+// field is reachable by late-init today (an MCP server's url and a refresh's
+// token_endpoint_auth are under ignored paths), so this is checked on fillEmpty
+// itself rather than through a generated type.
+func TestFillEmptyFillsNull(t *testing.T) {
+	now := map[string]any{"servers": []any{map[string]any{"url": nil}}}
+	observed := map[string]any{"servers": []any{map[string]any{"url": map[string]any{}}}}
+	if !(client{}).fillEmpty(nil, map[string]any{}, now, observed) {
+		t.Fatal("fillEmpty copied nothing")
 	}
-	if _, err := ec.Observe(context.Background(), mg); err != nil {
-		t.Fatal(err)
+	if got := now["servers"].([]any)[0].(map[string]any)["url"]; !reflect.DeepEqual(got, map[string]any{}) {
+		t.Errorf("url = %#v, want the empty object", got)
 	}
-	if got := mg.Spec.ForProvider.McpServers; len(got) != 1 || got[0].URL == nil {
-		t.Errorf("spec.forProvider.mcpServers = %+v, want the empty url copied", got)
+}
+
+// TestObserveRefusesServersDeclaredTwice: MCP servers in both
+// spec.forProvider and spec.initProvider are refused before Upjet observes,
+// whether or not the object exists yet, under any policies that create or
+// update, as Upjet would merge the two lists by position. Under Observe alone
+// nothing is written, and an object being deleted is let through.
+func TestObserveRefusesServersDeclaredTwice(t *testing.T) {
+	twice := func(p ...xpv2.ManagementAction) *v1alpha1.Agent {
+		a := mcpAgent()
+		a.SetManagementPolicies(p)
+		a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
+			Name: new("b"), URLSecretRef: secretRef("mcp", "b")}}}
+		a.Spec.InitProvider.McpServers = []v1alpha1.McpServersInitParameters{
+			{URL: &v1alpha1.URLInitParameters{Name: new("a"), URLSecretRef: secretRef("mcp", "a")}},
+			{URL: &v1alpha1.URLInitParameters{Name: new("b"), URLSecretRef: secretRef("mcp", "b")}},
+		}
+		return a
+	}
+	for _, tc := range []struct {
+		name    string
+		mg      *v1alpha1.Agent
+		obs     managed.ExternalObservation
+		refused bool
+	}{
+		{name: "existing", mg: twice(xpv2.ManagementActionAll), obs: managed.ExternalObservation{ResourceExists: true}, refused: true},
+		{name: "not yet created", mg: twice(xpv2.ManagementActionAll), refused: true},
+		{name: "under Observe and Create", mg: twice(xpv2.ManagementActionObserve, xpv2.ManagementActionCreate), refused: true},
+		{name: "under Observe alone", mg: twice(xpv2.ManagementActionObserve), obs: managed.ExternalObservation{ResourceExists: true}},
+		{name: "being deleted", mg: func() *v1alpha1.Agent {
+			a := twice(xpv2.ManagementActionAll)
+			now := metav1.Now()
+			a.SetDeletionTimestamp(&now)
+			return a
+		}(), obs: managed.ExternalObservation{ResourceExists: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observed := false
+			inner := managed.ExternalConnectorFn(func(context.Context, resource.Managed) (managed.ExternalClient, error) {
+				return managed.ExternalClientFns{ObserveFn: func(context.Context, resource.Managed) (managed.ExternalObservation, error) {
+					observed = true
+					return tc.obs, nil
+				}}, nil
+			})
+			ec, err := Connecter(ignoresServers(), inner).Connect(context.Background(), tc.mg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = ec.Observe(context.Background(), tc.mg)
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("Observe() error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Observe() took servers declared in both forProvider and initProvider")
+			}
+			for _, want := range []string{"mcpServers", "both spec.forProvider and spec.initProvider",
+				"move them from spec.initProvider to spec.forProvider"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Observe() error = %q, want it to hold %q", err, want)
+				}
+			}
+			if observed {
+				t.Error("Upjet observed before the refusal")
+			}
+		})
 	}
 }
 
