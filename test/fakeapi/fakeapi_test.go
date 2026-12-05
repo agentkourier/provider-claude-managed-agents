@@ -620,7 +620,7 @@ func TestList(t *testing.T) {
 	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
 	other := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "other"})["id"].(string)
 	cred := c.okJSON("POST", "/v1/vaults/"+v+"/credentials", map[string]any{"auth": map[string]any{
-		"type": "static_bearer", "token": "fake-list-token", "mcp_server_url": "https://mcp.invalid/list",
+		"type": "static_bearer", "token": "fake-token-0000-0000", "mcp_server_url": "https://mcp.invalid/list",
 	}})["id"].(string)
 	if got := ids(c.okJSON("GET", "/v1/vaults/"+v+"/credentials", nil)); fmt.Sprint(got) != fmt.Sprint([]string{cred}) {
 		t.Errorf("credentials of %s = %v, want [%s]", v, got, cred)
