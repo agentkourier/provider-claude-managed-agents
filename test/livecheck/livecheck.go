@@ -64,8 +64,8 @@ const (
 // secrets, and prints the summary. Whatever happens, even when ctx is
 // cancelled or a check panics, it then removes what it made: the namespace and
 // everything in it, if the run made the namespace, and every API object whose
-// name starts with the run's prefix. The removal's errors are returned with
-// the run's.
+// name starts with the run's prefix and a hyphen. The removal's errors are
+// returned with the run's.
 func (l *livecheck) run(ctx context.Context) (err error) {
 	// owned is set once the run has made its namespace: a namespace of that
 	// name that was already there is not the run's to remove.

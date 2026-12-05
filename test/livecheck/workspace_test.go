@@ -263,7 +263,7 @@ func TestScope(t *testing.T) {
 func TestErrorsAreScrubbed(t *testing.T) {
 	const (
 		workspaceHeader = "wrkspc_0000_0000_0000"
-		value           = "livecheck-value-0000"
+		value           = "fake-value-0000-0000"
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("anthropic-workspace-id", workspaceHeader)
