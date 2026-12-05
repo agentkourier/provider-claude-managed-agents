@@ -46,7 +46,7 @@ build: ## Build the provider binary into bin/
 # The e2e runs the provider and a fake API on the host against a kind cluster that holds only the CRDs; it needs kind,
 # kubectl and a container runtime for kind, and no image of the provider. It touches no cluster but this one.
 # kind writes the cluster's context to a kubeconfig under the artifacts directory, never to ~/.kube/config, and leaves
-# the current context alone. -parallel fits every subtest of the parallel group at once (63 today); the timeout stays
+# the current context alone. -parallel fits every subtest of the parallel group at once (64 today); the timeout stays
 # under CI's 40 minutes.
 E2E_CLUSTER := provider-cma-e2e
 E2E_ARTIFACTS ?= $(CURDIR)/.cache/e2e
@@ -59,7 +59,7 @@ e2e-cluster: ## Create the e2e kind cluster (provider-cma-e2e) if it is missing
 		kind create cluster --name $(E2E_CLUSTER) --wait 120s --kubeconfig $(E2E_KUBECONFIG)
 
 e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vault,... picks kinds)
-	E2E_ARTIFACTS=$(E2E_ARTIFACTS) go test -tags e2e ./test/e2e/... -v -count=1 -parallel 64 -timeout 35m
+	E2E_ARTIFACTS=$(E2E_ARTIFACTS) go test -tags e2e ./test/e2e/... -v -count=1 -parallel 72 -timeout 35m
 
 e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)

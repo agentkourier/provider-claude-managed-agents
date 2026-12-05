@@ -43,6 +43,7 @@ var onceScenarios = []onceScenario{
 	{"skill-adopt-different-files", []fakeapi.Kind{fakeapi.Skills}, skillAdoptDifferentFiles},
 	{"forced-replacement-refused", []fakeapi.Kind{fakeapi.Vaults, fakeapi.Credentials}, forcedReplacementRefused},
 	{"adopt-empty-variants", []fakeapi.Kind{fakeapi.Agents, fakeapi.Environments}, adoptEmptyVariants},
+	{"adopt-mcp-servers", []fakeapi.Kind{fakeapi.Agents}, adoptMCPServers},
 }
 
 // secretObject makes a Secret in the run's namespace holding data.
@@ -518,4 +519,58 @@ func adoptEmptyVariants(t *testing.T) {
 			gone(t, mg)
 		})
 	}
+}
+
+// adoptMCPServers: an agent made outside the provider with a URL MCP server,
+// adopted with a spec that leaves mcpServers out. The API never returns the
+// server's URL, so late-init could only copy the server without it and the
+// next update would remove it: the provider refuses, with Synced=False naming
+// mcpServers and urlSecretRef, and writes nothing. Once the spec declares the
+// server with its URL from a Secret, the agent is adopted within the write
+// budget, settles and keeps its URL.
+func adoptMCPServers(t *testing.T) {
+	const name = "adopt-mcp"
+	id, err := e2e.api.Seed(fakeapi.Agents, "", map[string]any{"name": name, "model": "claude-fake-model",
+		"system": promptOne, "mcp_servers": []any{map[string]any{"type": "url", "name": "tools", "url": fakeAdoptedMCPURL}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretObject(t, name, map[string]string{"url": fakeAdoptedMCPURL})
+	mg := agentCase.newMR(name).(*v1alpha1.Agent)
+	mg.SetAnnotations(map[string]string{xpmeta.AnnotationKeyExternalName: id})
+	create(t, mg)
+	eventually(t, 2*time.Minute, "Synced=False refusing the adoption", func() (bool, string) {
+		get(t, mg)
+		c := mg.GetCondition(xpv2.TypeSynced)
+		return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, "refusing to adopt") &&
+			strings.Contains(c.Message, "mcpServers") && strings.Contains(c.Message, "urlSecretRef"), conditions(mg)
+	})
+	// One more poll: still refused, the spec and the agent untouched.
+	polls(t, id, 1)
+	get(t, mg)
+	if mg.Spec.ForProvider.McpServers != nil {
+		t.Errorf("spec.forProvider.mcpServers = %+v after the refusal, want it left out", mg.Spec.ForProvider.McpServers)
+	}
+	if got := e2e.api.ObjectWrites(id); got != 0 {
+		t.Errorf("%d writes after the refusal, want 0: %v", got, requestsFor(id))
+	}
+	if mcpServerURL(id) != fakeAdoptedMCPURL {
+		t.Fatal("the refused adoption changed the agent's MCP server URL")
+	}
+
+	change(t, mg, func() {
+		mg.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
+			Name: str("tools"), URLSecretRef: selector(name, "url"),
+		}}}
+	})
+	ready(t, mg)
+	settle(t, id)
+	if got := e2e.api.ObjectWrites(id); got > adoptionWriteBudget {
+		t.Errorf("adoption made %d API writes, want at most %d: %v", got, adoptionWriteBudget, requestsFor(id))
+	}
+	if mcpServerURL(id) != fakeAdoptedMCPURL {
+		t.Error("the adopted agent's MCP server URL changed")
+	}
+	remove(t, mg)
+	gone(t, mg)
 }
