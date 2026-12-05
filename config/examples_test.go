@@ -459,8 +459,10 @@ var policyModelRoots = map[string]string{
 // from forProvider and initProvider of both the object and the old object.
 // The API server does not type-check a policy's variables, and an optional
 // selection of a misspelt field is empty at run time rather than an error, so
-// a typo would let a model through unchecked: this test is what catches it.
-// The e2e installs the policy and checks what it admits.
+// a misspelt or missing path would let a model through unchecked: this test
+// catches those. It does not evaluate the expressions: how the variables are
+// wired into the decision (denied, the validation) is checked only by the e2e,
+// which installs the policy and checks what it admits.
 func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 	crds := readCRDs(t)
 	var agent *apiextensionsv1.JSONSchemaProps
@@ -475,7 +477,19 @@ func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 	}
 	params := map[string][][]string{}
 	for _, at := range []string{"forProvider", "initProvider"} {
-		params[at] = modelFields(agent.Properties["spec"].Properties[at], nil)
+		fields, err := modelFields(agent.Properties["spec"].Properties[at], []string{at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, f := range fields {
+			fields[i] = f[1:]
+			// modelRead spells one list level; a deeper model needs it extended.
+			if n := slices.Index(f, "[]"); n >= 0 && slices.Contains(f[n+1:], "[]") {
+				t.Fatalf("the Agent CRD's model field %s is in nested lists, which this test cannot match",
+					strings.Join(f, "."))
+			}
+		}
+		params[at] = fields
 		if len(params[at]) == 0 {
 			t.Fatalf("the Agent CRD's %s has no model field", at)
 		}
@@ -539,26 +553,37 @@ func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 	}
 }
 
-// modelFields returns the paths, under s, of the fields that name a model: a
-// property named model that is a string, or the id of one that is an object.
-// An array's items are the segment "[]".
-func modelFields(s apiextensionsv1.JSONSchemaProps, at []string) [][]string {
+// modelFields returns the paths, from at, of the fields under s that name a
+// model: a property named model that is a string, or the id of one that is an
+// object. An array's items are the segment "[]". A property named model of any
+// other shape is an error, so an upstream schema change fails the test rather
+// than leaving a model unread.
+func modelFields(s apiextensionsv1.JSONSchemaProps, at []string) ([][]string, error) {
 	var out [][]string
 	for _, k := range slices.Sorted(maps.Keys(s.Properties)) {
 		child := s.Properties[k]
 		here := append(slices.Clone(at), k)
+		var more [][]string
+		var err error
 		switch {
 		case k == "model" && child.Type == "string":
-			out = append(out, here)
+			more = [][]string{here}
 		case k == "model" && child.Type == "object" && child.Properties["id"].Type == "string":
-			out = append(out, append(here, "id"))
+			more = [][]string{append(here, "id")}
+		case k == "model":
+			return nil, fmt.Errorf("the Agent CRD's %s has type %s in a shape this test does not know (a string, or "+
+				"an object with a string id); teach modelFields and the policy to read it", strings.Join(here, "."), child.Type)
 		case child.Type == "object":
-			out = append(out, modelFields(child, here)...)
+			more, err = modelFields(child, here)
 		case child.Type == "array" && child.Items != nil && child.Items.Schema != nil:
-			out = append(out, modelFields(*child.Items.Schema, append(here, "[]"))...)
+			more, err = modelFields(*child.Items.Schema, append(here, "[]"))
 		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, more...)
 	}
-	return out
+	return out, nil
 }
 
 // modelRead is how the policy reads the model field f under root, without

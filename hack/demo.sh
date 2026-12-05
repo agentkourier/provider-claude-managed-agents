@@ -34,6 +34,8 @@ set -euo pipefail
 
 # helm reads these before its flags' defaults; any of them could point it at another cluster.
 unset "${!HELM_KUBE@}"
+# up copies the key here. Unset first, so a DEMO_API_KEY the caller exported cannot lend it the export attribute.
+unset DEMO_API_KEY
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd -- "${SCRIPT_DIR}/.." && pwd)
@@ -257,7 +259,7 @@ apply_examples() {
   k create namespace "${NAMESPACE}" --dry-run=client -o yaml | k apply -f -
   # printf is a shell builtin: the key is in no process's arguments. Server-side apply keeps no copy of the data in a
   # last-applied annotation.
-  printf '{"api_key":"%s"}' "${API_KEY}" |
+  printf '{"api_key":"%s"}' "${DEMO_API_KEY}" |
     k -n "${NAMESPACE}" create secret generic anthropic-creds --from-file=credentials=/dev/stdin \
       --dry-run=client -o yaml |
     k apply --server-side --field-manager=provider-demo -f - >/dev/null
@@ -337,9 +339,10 @@ up() {
   [ -n "${ANTHROPIC_API_KEY:-}" ] || die "set ANTHROPIC_API_KEY to the workspace's API key"
   [[ "${ANTHROPIC_API_KEY}" =~ ^[A-Za-z0-9_-]+$ ]] ||
     die "ANTHROPIC_API_KEY holds characters other than letters, digits, - and _; refusing to write it into JSON"
-  # A shell variable, not exported: make, docker, go, kind and kubectl do not inherit it.
-  API_KEY=${ANTHROPIC_API_KEY}
-  export -n ANTHROPIC_API_KEY
+  # A shell variable, not exported: make, docker, go, kind and kubectl do not inherit it. export -n rather than
+  # declare +x, which inside a function would make a local copy instead.
+  DEMO_API_KEY=${ANTHROPIC_API_KEY}
+  export -n DEMO_API_KEY ANTHROPIC_API_KEY
   trap on_up_exit EXIT
   need curl go
   create_cluster

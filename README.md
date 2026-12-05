@@ -334,6 +334,9 @@ metadata:
   does for an adopted agent whose spec left the model out, is checked.
 - A model matches an entry only as the same string: an alias and a dated model ID are different entries, so list
   every spelling the namespace may use.
+- It does not bound `model.speed`. Upstream describes `fast` as faster output at premium pricing
+  ([upstream](https://github.com/anthropics/terraform-provider-anthropic/blob/v0.1.0/docs/resources/beta_agent.md)),
+  so the policy is not a full cost control.
 - A refused request gets `Forbidden` with the model and the models the namespace allows.
 - The bound is per namespace, not per workspace. Namespaces are cluster-scoped: whoever may label and annotate a
   namespace sets its bound, not the team writing Agents in it, unless that team may also edit its Namespace. An Agent

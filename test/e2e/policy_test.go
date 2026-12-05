@@ -152,6 +152,29 @@ func agentModelPolicy(t *testing.T) {
 		assertModelRefused(t, e2e.kube.Create(context.Background(), a), deniedModel, ns.Name)
 		assertNotStored(t, ns.Name, "policy-denied-coordinator")
 	})
+	t.Run("coordinator-advisor-refused", func(t *testing.T) {
+		a := agent("policy-denied-coordinator-for", allowedModel)
+		a.Spec.ForProvider.Multiagent = &v1alpha1.MultiagentParameters{
+			Coordinator: &v1alpha1.CoordinatorParameters{Agents: []v1alpha1.AgentsParameters{{
+				Self:    &v1alpha1.SelfParameters{},
+				Advisor: &v1alpha1.AdvisorParameters{Model: str(deniedModel)},
+			}}},
+		}
+		assertModelRefused(t, e2e.kube.Create(context.Background(), a), deniedModel, ns.Name)
+		assertNotStored(t, ns.Name, "policy-denied-coordinator-for")
+	})
+	t.Run("init-provider-advisor-refused", func(t *testing.T) {
+		a := agent("policy-denied-advisor-init", allowedModel)
+		a.Spec.InitProvider.Multiagent = &v1alpha1.MultiagentInitParameters{
+			Multiagent20261001: &v1alpha1.Multiagent20261001InitParameters{
+				Advisor: &v1alpha1.Multiagent20261001AdvisorInitParameters{
+					Enabled: &v1alpha1.EnabledInitParameters{Model: str(deniedModel)},
+				},
+			},
+		}
+		assertModelRefused(t, e2e.kube.Create(context.Background(), a), deniedModel, ns.Name)
+		assertNotStored(t, ns.Name, "policy-denied-advisor-init")
+	})
 	t.Run("unbound-namespace-admitted", func(t *testing.T) {
 		a := agentCase.newMR("policy-unbound").(*v1alpha1.Agent)
 		a.Spec.ForProvider.Model.ID = str(deniedModel)
