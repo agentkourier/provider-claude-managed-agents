@@ -124,7 +124,8 @@ func configure(p *ujconfig.Provider) {
 	// keeps the API's value, and one the spec sets is still sent. (A parent
 	// that is not computed is late-initialized whole: the generated
 	// controllers' lateinit.Connecter copies the empty variant.)
-	// TestLateInitEmptyVariantsCovered walks the schema for both.
+	// internal/connectortest's TestLateInitEmptyVariantsCovered walks the
+	// schema for both.
 	//
 	// Agent: execution_identity defaults to service_account {}; each of
 	// multiagent_20261001's advisor, subagents and workflows to disabled {}.
