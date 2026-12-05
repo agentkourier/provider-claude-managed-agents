@@ -156,19 +156,44 @@ func TestProviderResources(t *testing.T) {
 	}
 }
 
+// TestEveryKindIsSynchronous keeps every kind on Upjet's synchronous
+// connector. The async one records external-create-succeeded before the API
+// call returns, so a provider that dies mid-create, after the API made the
+// object, makes a second one.
+func TestEveryKindIsSynchronous(t *testing.T) {
+	pc := GetProviderNamespaced()
+	for name := range Kinds {
+		r, ok := pc.Resources[name]
+		if !ok {
+			t.Errorf("resource %s is not generated", name)
+			continue
+		}
+		if r.UseAsync {
+			t.Errorf("%s uses the async connector, want the synchronous one", name)
+		}
+	}
+}
+
 // TestLateInitIgnores pins each resource's late-init ignores. A spec that set
 // deletion_protection true and then drops the field must be unprotected; were
 // deletion_protection late-initialized, the true in state would be copied back
-// into spec and the field could never be cleared by removing it.
+// into spec and the field could never be cleared by removing it. The
+// optional+computed parents of an empty variant (Agent's execution_identity
+// and multiagent_20261001's advisor, subagents and workflows; Environment's
+// config) late-initialize as an empty object that plans as a change on every
+// poll.
 func TestLateInitIgnores(t *testing.T) {
 	pc := GetProviderNamespaced()
 	for name, want := range map[string][]string{
-		"anthropic_beta_agent":            {"deletion_protection", "execution_identity"},
-		"anthropic_beta_environment":      {"deletion_protection"},
+		"anthropic_beta_agent": {
+			"deletion_protection", "execution_identity", "mcp_servers", "multiagent.multiagent_20261001.advisor",
+			"multiagent.multiagent_20261001.subagents", "multiagent.multiagent_20261001.workflows",
+		},
+		"anthropic_beta_environment":      {"config", "deletion_protection"},
 		"anthropic_beta_vault":            {"deletion_protection"},
 		"anthropic_beta_skill":            {"deletion_protection"},
 		"anthropic_beta_memory_store":     {"deletion_protection"},
-		"anthropic_beta_vault_credential": nil,
+		"anthropic_beta_vault_credential": {"auth"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := slices.Sorted(slices.Values(pc.Resources[name].LateInitializer.IgnoredFields))

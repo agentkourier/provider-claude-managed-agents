@@ -2,6 +2,9 @@ version: "2"
 
 run:
   timeout: 5m
+  # Lint test/e2e too; the tag only adds files.
+  build-tags:
+    - e2e
 
 linters:
   default: none

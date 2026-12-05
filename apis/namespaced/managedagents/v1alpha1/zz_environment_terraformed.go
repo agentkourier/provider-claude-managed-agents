@@ -117,6 +117,7 @@ func (tr *Environment) LateInitialize(attrs []byte) (bool, error) {
 		return false, errors.Wrap(err, "failed to unmarshal Terraform state parameters for late-initialization")
 	}
 	opts := []resource.GenericLateInitializerOption{resource.WithZeroValueJSONOmitEmptyFilter(resource.CNameWildcard)}
+	opts = append(opts, resource.WithNameFilter("Config"))
 	opts = append(opts, resource.WithNameFilter("DeletionProtection"))
 
 	li := resource.NewGenericLateInitializer(opts...)

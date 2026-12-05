@@ -194,7 +194,7 @@ func TestNamespacedProviderConfigReadsItsOwnNamespace(t *testing.T) {
 		secret("team-a", "creds", map[string]string{"credentials": `{"api_key": "` + fakeKey + `"}`}),
 		secret("other-ns", "creds", map[string]string{"credentials": `{"api_key": "` + otherKey + `"}`}))
 
-	ts, err := TerraformSetupBuilder(true)(context.Background(), kube, a)
+	ts, err := TerraformSetupBuilder()(context.Background(), kube, a)
 	if err != nil {
 		t.Fatalf("setup error = %v", err)
 	}

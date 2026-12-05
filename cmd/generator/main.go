@@ -9,6 +9,9 @@
 // resources with previous API versions, which this provider has none of
 // (config's TestNoVersionLifecycle fails if one appears).
 //
+// The controllers are generated from Upjet's template with the connector
+// wrapped in lateinit.Connecter (see controllerTemplate).
+//
 // On every Upjet bump, re-diff upjet's pkg/pipeline/run.go (pipeline.Run)
 // against this file: a new step there, a new hook or a new directory, is not
 // picked up here.
@@ -37,6 +40,10 @@ func main() {
 	}
 
 	pc := config.GetProviderNamespaced()
+	if pc.ControllerTemplate, err = controllerTemplate(pc.ModulePath); err != nil {
+		fmt.Fprintf(os.Stderr, "cannot build the controller template: %v\n", err)
+		os.Exit(1)
+	}
 	r := &pipeline.PipelineRunner{
 		DirAPIs:        filepath.Join(rootDir, "apis", "namespaced"),
 		DirControllers: filepath.Join(rootDir, "internal", "controller", "namespaced"),

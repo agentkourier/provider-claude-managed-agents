@@ -91,6 +91,14 @@ func configure(p *ujconfig.Provider) {
 			r.ShortGroup = ShortGroup
 			r.Kind = kind
 			r.Version = Version
+			// Synchronous: the reconciler records external-create-succeeded
+			// only after the API call returns with the object's ID. Upjet's
+			// async connector records it as soon as the call starts, so a
+			// provider that dies after the API created the object but before
+			// its ID was saved creates a second one. Synchronous, such a crash
+			// stops at Crossplane's "cannot determine creation result" for a
+			// person to resolve, and never duplicates.
+			r.UseAsync = false
 		})
 	}
 	for _, name := range protectedResources {
@@ -107,20 +115,64 @@ func configure(p *ujconfig.Provider) {
 		})
 	}
 
-	// execution_identity is computed and optional, and its default variant,
-	// service_account, is an object with no attributes. Upjet late-initializes
-	// it into spec as `executionIdentity: {}`, losing the empty
-	// service_account, so the configuration then plans service_account null
-	// against {} in state: an endless update loop. Don't late-initialize it.
+	// Upjet's late-init allocates an optional+computed object before it
+	// looks inside, and skips any variant that is an object with no
+	// attributes; when nothing else in it is copied, spec keeps the empty
+	// parent (`executionIdentity: {}`), which plans every variant null against
+	// the empty variant in state: an update on every poll. Each such parent
+	// is not late-initialized; being computed, a parent the spec leaves out
+	// keeps the API's value, and one the spec sets is still sent. (A parent
+	// that is not computed is late-initialized whole: the generated
+	// controllers' lateinit.Connecter copies the empty variant.)
+	// internal/connectortest's TestLateInitEmptyVariantsCovered walks the
+	// schema for both.
+	//
+	// Agent: execution_identity defaults to service_account {}; each of
+	// multiagent_20261001's advisor, subagents and workflows to disabled {}.
+	// Late-init copies multiagent only into a spec that leaves it out, as an
+	// adopted agent's may (it never descends into an object the spec sets).
 	p.AddResourceConfigurator("anthropic_beta_agent", func(r *ujconfig.Resource) {
-		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "execution_identity")
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields,
+			"execution_identity",
+			"multiagent.multiagent_20261001.advisor",
+			"multiagent.multiagent_20261001.subagents",
+			"multiagent.multiagent_20261001.workflows",
+		)
+		// mcp_servers is not late-initialized either: each server's url is
+		// sensitive, so late-init would copy the servers without it, and the
+		// next update would remove the URLs. Declared only in initProvider,
+		// the servers are planned from state; declared nowhere while the
+		// agent has some, the generated controller's lateinit.Connecter
+		// refuses before any write, under management policies that
+		// late-initialize and update.
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "mcp_servers")
+	})
+
+	// Environment: config is computed, and one of its variants, self_hosted,
+	// is an object with no attributes: a self-hosted environment
+	// late-initializes as `config: {}`. Ignoring config.self_hosted alone
+	// would not help, as config itself is still allocated. Ignoring config
+	// also covers config.cloud.networking, whose default, unrestricted, is
+	// empty too (an update on every poll, seen in the e2e against the fake
+	// API).
+	p.AddResourceConfigurator("anthropic_beta_environment", func(r *ujconfig.Resource) {
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "config")
 	})
 
 	p.AddResourceConfigurator("anthropic_beta_skill", configureSkill)
 
+	// VaultCredential: auth is not late-initialized. It is required, so the
+	// spec always holds it, in forProvider or initProvider. Held in
+	// forProvider, late-init leaves it alone anyway (it does not descend
+	// into an object the spec sets). Held only in initProvider, late-init
+	// would copy it into forProvider without its Secret references, a
+	// required one as one with no name, which the preflight check then
+	// refuses on every Connect; left out of forProvider, auth is planned
+	// from initProvider, whose fields Upjet does not update.
 	p.AddResourceConfigurator("anthropic_beta_vault_credential", func(r *ujconfig.Resource) {
 		r.References["vault_id"] = ujconfig.Reference{
 			TerraformName: "anthropic_beta_vault",
 		}
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "auth")
 	})
 }

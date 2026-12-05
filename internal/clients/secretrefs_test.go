@@ -134,7 +134,7 @@ func TestSecretRefCheckCoversEverySensitiveArgument(t *testing.T) {
 						now := metav1.Now()
 						mg.SetDeletionTimestamp(&now)
 					}
-					_, err := WithPreflightChecks(okSetup, true)(context.Background(), secretsClient(t, tc.secrets...), mg)
+					_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t, tc.secrets...), mg)
 					if tc.want == "" || len(fields) == 0 {
 						if err != nil {
 							t.Fatalf("setup error = %v, want none", err)
@@ -214,7 +214,7 @@ func TestSecretRefCheckInitProvider(t *testing.T) {
 			if tc.mark != nil {
 				tc.mark(c)
 			}
-			_, err := WithPreflightChecks(okSetup, true)(context.Background(), secretsClient(t, tc.secrets...), c)
+			_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t, tc.secrets...), c)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("setup error = %v, want none", err)
@@ -233,14 +233,12 @@ func TestSecretRefCheckInitProvider(t *testing.T) {
 
 // TestCheckSkillFiles: a Skill file with no content is refused, naming its
 // path and content, unless the Skill is being deleted; empty content is
-// content. initProvider supplies content only when Upjet merges it, that is
-// when management policies are enabled.
+// content. initProvider supplies content, as Upjet merges it.
 func TestCheckSkillFiles(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		files    []v1alpha1.FileParameters
 		initFile []v1alpha1.FileInitParameters
-		noMerge  bool
 		deleted  bool
 		refused  bool
 	}{
@@ -250,8 +248,6 @@ func TestCheckSkillFiles(t *testing.T) {
 		{name: "no content, being deleted", deleted: true, files: []v1alpha1.FileParameters{{Path: new("s/token")}}},
 		{name: "content from initProvider, merged",
 			files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md")}}, initFile: []v1alpha1.FileInitParameters{{Content: new("x")}}},
-		{name: "content from initProvider, not merged", noMerge: true, refused: true,
-			files: []v1alpha1.FileParameters{{Path: new("s/token")}}, initFile: []v1alpha1.FileInitParameters{{Content: new("x")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &v1alpha1.Skill{}
@@ -263,7 +259,7 @@ func TestCheckSkillFiles(t *testing.T) {
 				now := metav1.Now()
 				s.SetDeletionTimestamp(&now)
 			}
-			_, err := WithPreflightChecks(okSetup, !tc.noMerge)(context.Background(), secretsClient(t), s)
+			_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t), s)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("setup error = %v, want none", err)
@@ -296,13 +292,13 @@ func TestSecretRefEmptyKey(t *testing.T) {
 		TokenWoSecretRef: selector("creds", ""),
 	}}
 	kube := secretsClient(t, secret("team-a", "creds", map[string]string{"token": fakeSecretValue}))
-	_, err := WithPreflightChecks(okSetup, true)(context.Background(), kube, c)
+	_, err := WithPreflightChecks(okSetup)(context.Background(), kube, c)
 	if err == nil || !strings.Contains(err.Error(), `names key "" of Secret "creds", which has no such key`) {
 		t.Fatalf("setup error = %v, want a refusal of the empty key", err)
 	}
 
 	kube = secretsClient(t, secret("team-a", "creds", map[string]string{"": fakeSecretValue}))
-	if _, err := WithPreflightChecks(okSetup, true)(context.Background(), kube, c); err != nil {
+	if _, err := WithPreflightChecks(okSetup)(context.Background(), kube, c); err != nil {
 		t.Errorf("setup with the Secret's \"\" key present: error = %v, want none", err)
 	}
 
@@ -328,7 +324,7 @@ func TestSecretRefCheckAgentInitProvider(t *testing.T) {
 		{URL: &v1alpha1.URLInitParameters{URLSecretRef: selector("gone", "url")}},
 	}
 	kube := secretsClient(t, secret("team-a", "live", map[string]string{"url": fakeSecretValue}))
-	_, err := WithPreflightChecks(okSetup, true)(context.Background(), kube, a)
+	_, err := WithPreflightChecks(okSetup)(context.Background(), kube, a)
 	if err == nil {
 		t.Fatal("setup succeeded, want a refusal of initProvider's second server")
 	}
@@ -352,7 +348,7 @@ func TestWithPreflightChecks(t *testing.T) {
 		called = true
 		return okSetup(ctx, c, mg)
 	}
-	if _, err := WithPreflightChecks(ok, true)(context.Background(), kube, mg); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := WithPreflightChecks(ok)(context.Background(), kube, mg); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("setup with a missing Secret: error = %v, want the refusal", err)
 	}
 	if !called {
@@ -362,12 +358,12 @@ func TestWithPreflightChecks(t *testing.T) {
 	failing := func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
 		return terraform.Setup{}, setupErr
 	}
-	if _, err := WithPreflightChecks(failing, true)(context.Background(), kube, mg); !errors.Is(err, setupErr) {
+	if _, err := WithPreflightChecks(failing)(context.Background(), kube, mg); !errors.Is(err, setupErr) {
 		t.Errorf("setup error = %v, want %v", err, setupErr)
 	}
 
 	kube = secretsClient(t, secret("team-a", "creds", map[string]string{"token": fakeSecretValue}))
-	ts, err := WithPreflightChecks(ok, true)(context.Background(), kube, mg)
+	ts, err := WithPreflightChecks(ok)(context.Background(), kube, mg)
 	if err != nil {
 		t.Fatalf("setup with every Secret present: error = %v", err)
 	}
