@@ -45,15 +45,16 @@ A prerelease tag (`vX.Y.Z-rc.1`, anything with a `-`) makes a GitHub Release mar
   logs in to GHCR with the workflow's own token and runs `hack/release/release.sh` with `PUSH=1`. For each platform the
   script builds the image alone, checks it (runs as 65532:65532, is the platform asked for, sets no `ANTHROPIC_*`
   variable, and on the runner's own platform shows `--poll=5m` in `--help`), scans it with the pinned Trivy (`HIGH` and
-  `CRITICAL` fail, fixed or not), builds that platform's package with the image embedded, checks that the package holds
-  `package/`'s Provider metadata and exactly its CRDs (`hack/release/check-xpkg.sh`), and has Trivy write the package
-  file's SPDX SBOM. Only when every platform passed does it build and push the multi-platform image, from the same
-  build cache, with `--provenance=mode=max` and an SBOM from the generator image pinned by digest in `release.sh`.
-  Every build gets the commit's time as `SOURCE_DATE_EPOCH`. `hack/release/compare-image.sh` then reads the pushed
-  index back and requires each platform image's layers (its config's `rootfs.diff_ids`) to equal those of the image
-  that platform's check scanned and packaged, and fails the run if any differs. Last it pushes the platforms' packages
-  as one index (`hack/release/push-xpkg.sh`, below). It writes the digests to `_output/release/` and keeps the SBOMs
-  as the run's `package-sboms` artifact.
+  `CRITICAL` fail, fixed or not, unless `.trivyignore.yaml` ignores them under the rules in
+  [SECURITY.md](SECURITY.md#ignoring-a-finding)), builds that platform's package with the image embedded, checks that
+  the package holds `package/`'s Provider metadata and exactly its CRDs (`hack/release/check-xpkg.sh`), and has Trivy
+  write the package file's SPDX SBOM. Only when every platform passed does it build and push the multi-platform image,
+  from the same build cache, with `--provenance=mode=max` and an SBOM from the generator image pinned by digest in
+  `release.sh`. Every build gets the commit's time as `SOURCE_DATE_EPOCH`. `hack/release/compare-image.sh` then reads
+  the pushed index back and requires each platform image's layers (its config's `rootfs.diff_ids`) to equal those of
+  the image that platform's check scanned and packaged, and fails the run if any differs. Last it pushes the
+  platforms' packages as one index (`hack/release/push-xpkg.sh`, below). It writes the digests to `_output/release/`
+  and keeps the SBOMs as the run's `package-sboms` artifact.
 - `sign` (`packages: write`, `id-token: write`, `attestations: write`): `cosign sign --recursive` on the image's index
   digest and on the package's index digest, which signs each platform image and package (and the image's BuildKit
   attestation manifests) too. Then `cosign attest --type spdxjson` of each platform package's SBOM on that package's
