@@ -6,7 +6,10 @@ metadata:
 spec:
   credentials:
     source: Secret
-    # A ProviderConfig reads the Secret from the managed resource's namespace.
+    # The CRD requires secretRef.namespace, but a ProviderConfig always reads
+    # the Secret from the managed resource's namespace, whatever this says.
+    # Set it to that namespace so the example says what happens.
     secretRef:
       name: anthropic-creds
+      namespace: default
       key: credentials

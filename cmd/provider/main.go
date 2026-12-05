@@ -125,9 +125,10 @@ func main() {
 
 	var clientOpts client.Options
 	if !*enableSecretCache {
-		// When secret caching is disabled (default), configure the
-		// client to bypass the cache for Secret objects. This means
-		// Get/List calls for Secrets will go directly to the API server.
+		// Secret caching is on by default (--enable-secret-cache=true).
+		// When it is turned off, configure the client to bypass the cache
+		// for Secret objects, so Get/List calls for Secrets go directly to
+		// the API server.
 		clientOpts = client.Options{
 			Cache: &client.CacheOptions{
 				DisableFor: []client.Object{&corev1.Secret{}},
