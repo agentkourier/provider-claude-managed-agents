@@ -64,7 +64,7 @@ e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vaul
 e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
 
-# ---- Packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ----
+# --- packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ---------------------------------
 # The crossplane CLI is a tool of its own module, tools/go.mod: in the provider's go.mod its dependencies (Helm v3,
 # kubectl) need k8s.io/api packages that the provider's Kubernetes version no longer has.
 CROSSPLANE := go tool -modfile=$(CURDIR)/tools/go.mod crossplane
@@ -89,3 +89,4 @@ test-scripts: ## Test the release scripts (hack/release) against fakes: the gate
 
 release-dry-run: ## Build, check, scan and SBOM the multi-arch image and packages as a release would, push and sign nothing (VERSION=vX.Y.Z; Docker, jq)
 	DRY_RUN=1 VERSION="$(VERSION)" hack/release/release.sh
+# --- end of packaging, workflow lint and release ------------------------------------------------------------------
