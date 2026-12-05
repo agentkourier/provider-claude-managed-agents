@@ -112,7 +112,12 @@ func run(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	unlock, err := lockCluster()
+	clusterDir, err := clusterStateDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	unlock, err := lockCluster(clusterDir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -120,7 +125,7 @@ func run(m *testing.M) int {
 	defer unlock()
 	e2e.provider = &providerProcess{
 		bin:     filepath.Join(e2e.artifacts, "provider"),
-		logPath: filepath.Join(e2e.artifacts, "provider.log"), pidPath: filepath.Join(e2e.artifacts, "provider.pid"),
+		logPath: filepath.Join(e2e.artifacts, "provider.log"), pidPath: filepath.Join(clusterDir, "provider.pid"),
 	}
 	if err := e2e.provider.stopLeftover(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -337,12 +342,29 @@ func stripAndDelete(ctx context.Context, kube client.Client, o client.Object) er
 	return client.IgnoreNotFound(kube.Delete(ctx, o))
 }
 
+// clusterStateDir is the directory that holds the run lock and the running
+// provider's PID file for the cluster: under the user's cache directory
+// (os.UserCacheDir), named after the cluster. It is the same for every
+// checkout and worktree and does not move with TMPDIR, so every run against
+// the cluster takes the same lock and finds any run's leftover provider.
+func clusterStateDir() (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("finding the user cache directory for the run lock: %w", err)
+	}
+	dir := filepath.Join(cache, "provider-claude-managed-agents", "e2e", clusterName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("creating %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
 // lockCluster takes an exclusive lock on the cluster for this run, so two
-// runs at once fail fast instead of acting on each other's resources. The
-// lock is a file under the temporary directory, named after the cluster, and
-// the kernel releases it when the process ends however it ends.
-func lockCluster() (unlock func(), err error) {
-	path := filepath.Join(os.TempDir(), clusterName+".e2e.lock")
+// runs at once, from any checkout, fail fast instead of acting on each
+// other's resources. The lock is the file run.lock in dir, and the kernel
+// releases it when the process ends however it ends.
+func lockCluster(dir string) (unlock func(), err error) {
+	path := filepath.Join(dir, "run.lock")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("opening the run lock: %w", err)

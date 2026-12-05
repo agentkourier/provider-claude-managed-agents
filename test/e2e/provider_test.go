@@ -23,9 +23,10 @@ import (
 // cluster. Its output, across restarts, goes to one log file.
 type providerProcess struct {
 	bin, kubeconfig, logPath string
-	// pidPath records the running provider's PID, so a later run can stop
-	// one a crashed run left behind: two providers on one cluster would act
-	// on the same resources at once.
+	// pidPath records the running provider's PID and binary, next to the
+	// cluster's run lock, so a later run from any checkout can stop one a
+	// crashed run left behind: two providers on one cluster would act on the
+	// same resources at once.
 	pidPath string
 
 	mu   sync.Mutex
@@ -86,15 +87,16 @@ func (p *providerProcess) start() error {
 		close(done)
 	}()
 	p.cmd, p.done = cmd, done
-	return os.WriteFile(p.pidPath, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	return os.WriteFile(p.pidPath, fmt.Appendf(nil, "%d\n%s\n", cmd.Process.Pid, p.bin), 0o600)
 }
 
 // stopLeftover stops a provider an earlier run started and never stopped. A
 // run that ends in a panic, a -timeout one included, skips TestMain's
 // cleanup and leaves the provider running with its PID file in place; the
-// next run, once it holds the cluster lock, reads the file and kills that
-// PID. It acts only on a PID whose command is this run's provider binary,
-// so a recycled PID is left alone.
+// next run, from any checkout, once it holds the cluster lock, reads the PID
+// and the binary's path from the file, kills that PID and waits for it to
+// exit. It acts only on a PID whose command is the recorded binary, so a
+// recycled PID is left alone.
 func (p *providerProcess) stopLeftover(ctx context.Context) error {
 	b, err := os.ReadFile(p.pidPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -103,18 +105,41 @@ func (p *providerProcess) stopLeftover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil {
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	pid, err := strconv.Atoi(lines[0])
+	if err != nil || len(lines) != 2 || lines[1] == "" {
+		// Not a file start wrote: nothing in it can be checked.
 		return os.Remove(p.pidPath)
 	}
+	bin := lines[1]
 	out, err := exec.CommandContext(ctx, "ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-	if err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), p.bin) {
-		fmt.Fprintf(os.Stderr, "stopping provider %d left by an earlier run\n", pid)
-		if proc, err := os.FindProcess(pid); err == nil {
-			_ = proc.Signal(syscall.SIGKILL)
+	if command := strings.TrimSpace(string(out)); err == nil && (command == bin || strings.HasPrefix(command, bin+" ")) {
+		fmt.Fprintf(os.Stderr, "stopping provider %d (%s) left by an earlier run\n", pid, bin)
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("killing provider %d left by an earlier run: %w", pid, err)
+		}
+		if err := waitExit(ctx, pid, 30*time.Second); err != nil {
+			return err
 		}
 	}
 	return os.Remove(p.pidPath)
+}
+
+// waitExit waits until no process has pid. The leftover's parent, the run
+// that crashed, is gone, so init reaps it once it exits.
+func waitExit(ctx context.Context, pid int, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("provider %d left by an earlier run has not exited after SIGKILL: %w", pid, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // kill ends the provider at once, as a crash or an evicted pod would.
