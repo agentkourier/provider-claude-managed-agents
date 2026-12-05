@@ -154,10 +154,26 @@ func TestProviderResources(t *testing.T) {
 	}
 }
 
-func TestAgentLateInitIgnoresExecutionIdentity(t *testing.T) {
-	r := GetProviderNamespaced().Resources["anthropic_beta_agent"]
-	if !slices.Contains(r.LateInitializer.IgnoredFields, "execution_identity") {
-		t.Errorf("Agent late-init ignored fields = %v, want execution_identity among them", r.LateInitializer.IgnoredFields)
+// TestLateInitIgnores pins each resource's late-init ignores. Upstream's Read
+// records deletion_protection = true for an object whose prior state is null,
+// such as an adopted one; late-initialized into spec, that true would outrank
+// the injector's false and the object would refuse deletion.
+func TestLateInitIgnores(t *testing.T) {
+	pc := GetProviderNamespaced()
+	for name, want := range map[string][]string{
+		"anthropic_beta_agent":            {"deletion_protection", "execution_identity"},
+		"anthropic_beta_environment":      {"deletion_protection"},
+		"anthropic_beta_vault":            {"deletion_protection"},
+		"anthropic_beta_skill":            {"deletion_protection"},
+		"anthropic_beta_memory_store":     {"deletion_protection"},
+		"anthropic_beta_vault_credential": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := slices.Sorted(slices.Values(pc.Resources[name].LateInitializer.IgnoredFields))
+			if !slices.Equal(got, want) {
+				t.Errorf("late-init ignored fields = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

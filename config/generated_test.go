@@ -50,6 +50,50 @@ func TestDeletionProtectionFromSpec(t *testing.T) {
 	}
 }
 
+// lateInitializer is a generated kind's late-initialization from Terraform
+// state attributes.
+type lateInitializer interface {
+	LateInitialize(attrs []byte) (bool, error)
+}
+
+// TestLateInitLeavesDeletionProtectionUnset late-initializes each protected
+// kind from the state upstream's Read writes for an adopted object
+// (deletion_protection true, since its prior state is null). The spec must
+// keep deletion_protection unset, so the injector still sends false; the
+// object's name is late-initialized, showing late-init ran.
+func TestLateInitLeavesDeletionProtectionUnset(t *testing.T) {
+	for _, tc := range []struct {
+		kind   string
+		mr     lateInitializer
+		nameTF string
+	}{
+		{kind: "Agent", mr: &v1alpha1.Agent{}, nameTF: "name"},
+		{kind: "Environment", mr: &v1alpha1.Environment{}, nameTF: "name"},
+		{kind: "Vault", mr: &v1alpha1.Vault{}, nameTF: "display_name"},
+		{kind: "Skill", mr: &v1alpha1.Skill{}, nameTF: "display_name"},
+		{kind: "MemoryStore", mr: &v1alpha1.MemoryStore{}, nameTF: "name"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			attrs := []byte(`{"id": "obj_1", "deletion_protection": true, "` + tc.nameTF + `": "adopted"}`)
+			if _, err := tc.mr.LateInitialize(attrs); err != nil {
+				t.Fatalf("LateInitialize() error = %v", err)
+			}
+			params, err := tc.mr.(interface {
+				GetParameters() (map[string]any, error)
+			}).GetParameters()
+			if err != nil {
+				t.Fatalf("GetParameters() error = %v", err)
+			}
+			if v, ok := params["deletion_protection"]; ok {
+				t.Errorf("spec.forProvider.deletionProtection = %v after late-init, want unset", v)
+			}
+			if params[tc.nameTF] != "adopted" {
+				t.Errorf("spec.forProvider %s = %v after late-init, want it late-initialized to adopted", tc.nameTF, params[tc.nameTF])
+			}
+		})
+	}
+}
+
 // TestCRDsKeepSensitiveValuesInSecrets walks every attribute upstream's schema
 // marks sensitive and checks the generated CRD takes it only from a Secret:
 // spec.forProvider and spec.initProvider have <field>SecretRef and no

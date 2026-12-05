@@ -96,6 +96,13 @@ func configure(p *ujconfig.Provider) {
 	for _, name := range protectedResources {
 		p.AddResourceConfigurator(name, func(r *ujconfig.Resource) {
 			r.TerraformConfigurationInjector = injectDeletionProtectionDefault
+			// Upstream's Read records true for an object whose prior state
+			// is null, such as an adopted one. Late-initialized into spec,
+			// that true would outrank the injector and the object would
+			// refuse deletion. Left out of spec, the injector sends false,
+			// and upstream applies a change to deletion_protection alone to
+			// state only, with no API call.
+			r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, deletionProtection)
 		})
 	}
 
@@ -105,7 +112,7 @@ func configure(p *ujconfig.Provider) {
 	// service_account, so the configuration then plans service_account null
 	// against {} in state: an endless update loop. Don't late-initialize it.
 	p.AddResourceConfigurator("anthropic_beta_agent", func(r *ujconfig.Resource) {
-		r.LateInitializer = ujconfig.LateInitializer{IgnoredFields: []string{"execution_identity"}}
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "execution_identity")
 	})
 
 	p.AddResourceConfigurator("anthropic_beta_vault_credential", func(r *ujconfig.Resource) {
