@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -269,16 +270,36 @@ func newKubeClient(kubeconfig string) (client.Client, error) {
 	return client.New(cfg, client.Options{Scheme: s})
 }
 
-// runLabel marks the namespaces this test makes, so a later run can remove
+// runLabel marks the namespaces, ClusterProviderConfigs and admission
+// policies and bindings this test makes, so a later run can remove
 // what an earlier one left.
 const runLabel = "e2e.agentkourier.dev/provider-cma"
 
-// removeOldRuns deletes every namespace and ClusterProviderConfig this test
-// made, after stripping the finalizers that would hold them: the managed
-// resources', the ProviderConfigs' and ProviderConfigUsages' in each
-// namespace, and the ClusterProviderConfigs'. No provider has to be running
-// (the run stops its own first), and no API call is made for them.
+// removeOldRuns deletes every namespace, ClusterProviderConfig and admission
+// policy and binding this test made, after stripping the finalizers that would
+// hold them: the managed resources', the ProviderConfigs' and
+// ProviderConfigUsages' in each namespace, and the ClusterProviderConfigs'. No
+// provider has to be running (the run stops its own first), and no API call is
+// made for them.
 func removeOldRuns(ctx context.Context, kube client.Client) error {
+	var vapbs admissionregistrationv1.ValidatingAdmissionPolicyBindingList
+	if err := kube.List(ctx, &vapbs, client.HasLabels{runLabel}); err != nil {
+		return err
+	}
+	for i := range vapbs.Items {
+		if err := client.IgnoreNotFound(kube.Delete(ctx, &vapbs.Items[i])); err != nil {
+			return err
+		}
+	}
+	var vaps admissionregistrationv1.ValidatingAdmissionPolicyList
+	if err := kube.List(ctx, &vaps, client.HasLabels{runLabel}); err != nil {
+		return err
+	}
+	for i := range vaps.Items {
+		if err := client.IgnoreNotFound(kube.Delete(ctx, &vaps.Items[i])); err != nil {
+			return err
+		}
+	}
 	var cpcs v1beta1.ClusterProviderConfigList
 	if err := kube.List(ctx, &cpcs, client.HasLabels{runLabel}); err != nil {
 		return err

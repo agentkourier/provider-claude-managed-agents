@@ -27,6 +27,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
 )
 
@@ -49,23 +51,33 @@ const (
 // with this suffix.
 const modelPolicyNSSuffix = "-models"
 
-// agentModelPolicy installs examples/policy/agent-models.yaml as it is and
-// checks it against the generated Agent CRD in a namespace it binds: the API
-// server type-checks it without a warning; an Agent naming a model the
-// namespace does not allow, in spec.forProvider or only in spec.initProvider,
-// is refused at admission and never stored; an allowed one is admitted and
-// the provider's own writes to it go through to Ready; changing its model to
-// a denied one is refused; once the namespace stops allowing its model, an
-// edit that leaves the model alone is still admitted. In the run's own
-// namespace, which the binding does not select, the denied model is admitted.
+// agentModelPolicy installs examples/policy/agent-models.yaml and checks it
+// against the generated Agent CRD in a namespace it binds: the API server
+// type-checks it without a warning; an Agent naming a model the namespace
+// does not allow, in spec.forProvider or only in spec.initProvider, as its
+// model or an advisor's, is refused at admission and never stored; an allowed
+// one is admitted and the provider's own writes to it go through to Ready;
+// changing its model to a denied one is refused; once the namespace stops
+// allowing its model, an edit that leaves the model alone is still admitted,
+// and so is late initialization copying a model from spec.initProvider into
+// spec.forProvider. In the run's own namespace, which the binding does not
+// select, the denied model is admitted.
+//
+// The policy and binding are installed under names unique to the run, the
+// binding narrowed to the run's namespace and both labelled as the run's, so
+// a run on the same cluster neither replaces nor is checked by another's; the
+// next run's removeOldRuns deletes them if this one stops first.
 func agentModelPolicy(t *testing.T) {
+	nsName := e2e.ns + modelPolicyNSSuffix
 	policy, binding := modelPolicyObjects(t)
-	for _, o := range []client.Object{binding, policy} {
-		// A run that stopped before its cleanup may have left them.
-		if err := client.IgnoreNotFound(e2e.kube.Delete(context.Background(), o)); err != nil {
-			t.Fatalf("deleting a leftover %s: %v", o.GetName(), err)
-		}
+	name := modelPolicyName + "-" + e2e.ns
+	policy.Name, binding.Name, binding.Spec.PolicyName = name, name, name
+	policy.Labels = map[string]string{runLabel: "true"}
+	binding.Labels = map[string]string{runLabel: "true"}
+	if binding.Spec.MatchResources == nil || binding.Spec.MatchResources.NamespaceSelector == nil {
+		t.Fatalf("the binding in %s selects no namespaces", modelPolicyFile)
 	}
+	binding.Spec.MatchResources.NamespaceSelector.MatchLabels[corev1.LabelMetadataName] = nsName
 	create(t, policy)
 	create(t, binding)
 	t.Cleanup(func() {
@@ -86,7 +98,7 @@ func agentModelPolicy(t *testing.T) {
 	}
 
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name:        e2e.ns + modelPolicyNSSuffix,
+		Name:        nsName,
 		Labels:      map[string]string{runLabel: "true", boundModelsLabel: "true"},
 		Annotations: map[string]string{allowedModelsKey: allowedModel + ", " + otherAllowedModel},
 	}}
@@ -116,6 +128,29 @@ func agentModelPolicy(t *testing.T) {
 		a.Spec.InitProvider.Model = &v1alpha1.ModelInitParameters{ID: str(deniedModel)}
 		assertModelRefused(t, e2e.kube.Create(context.Background(), a), deniedModel, ns.Name)
 		assertNotStored(t, ns.Name, "policy-denied-init")
+	})
+	t.Run("advisor-refused", func(t *testing.T) {
+		a := agent("policy-denied-advisor", allowedModel)
+		a.Spec.ForProvider.Multiagent = &v1alpha1.MultiagentParameters{
+			Multiagent20261001: &v1alpha1.Multiagent20261001Parameters{
+				Advisor: &v1alpha1.Multiagent20261001AdvisorParameters{
+					Enabled: &v1alpha1.EnabledParameters{Model: str(deniedModel)},
+				},
+			},
+		}
+		assertModelRefused(t, e2e.kube.Create(context.Background(), a), deniedModel, ns.Name)
+		assertNotStored(t, ns.Name, "policy-denied-advisor")
+	})
+	t.Run("init-provider-coordinator-advisor-refused", func(t *testing.T) {
+		a := agent("policy-denied-coordinator", allowedModel)
+		a.Spec.InitProvider.Multiagent = &v1alpha1.MultiagentInitParameters{
+			Coordinator: &v1alpha1.CoordinatorInitParameters{Agents: []v1alpha1.AgentsInitParameters{{
+				Self:    &v1alpha1.SelfInitParameters{},
+				Advisor: &v1alpha1.AdvisorInitParameters{Model: str(deniedModel)},
+			}}},
+		}
+		assertModelRefused(t, e2e.kube.Create(context.Background(), a), deniedModel, ns.Name)
+		assertNotStored(t, ns.Name, "policy-denied-coordinator")
 	})
 	t.Run("unbound-namespace-admitted", func(t *testing.T) {
 		a := agentCase.newMR("policy-unbound").(*v1alpha1.Agent)
@@ -149,6 +184,36 @@ func agentModelPolicy(t *testing.T) {
 		change(t, mg, func() { mg.Spec.ForProvider.System = str(promptTwo) })
 		eventually(t, 2*time.Minute, "the edit at the API", func() (bool, string) {
 			return field(id, "system") == promptTwo, fmt.Sprint(field(id, "system"))
+		})
+
+		remove(t, mg)
+		gone(t, mg)
+	})
+	// Runs last: it stops the namespace allowing any model.
+	t.Run("init-provider-late-initialized", func(t *testing.T) {
+		// Created without late initialization, so forProvider.model stays
+		// empty while the namespace still allows the model.
+		mg := agent("policy-init", otherAllowedModel)
+		mg.Spec.ForProvider.Model = nil
+		mg.Spec.InitProvider.Model = &v1alpha1.ModelInitParameters{ID: str(otherAllowedModel)}
+		mg.Spec.ManagementPolicies = xpv2.ManagementPolicies{
+			xpv2.ManagementActionObserve, xpv2.ManagementActionCreate, xpv2.ManagementActionUpdate,
+			xpv2.ManagementActionDelete,
+		}
+		create(t, mg)
+		ready(t, mg)
+
+		// The namespace stops allowing it; turning late initialization on
+		// leaves the models as they were, and the provider's copy of the
+		// model into forProvider adds none, so both are admitted.
+		change(t, ns, func() { delete(ns.Annotations, allowedModelsKey) })
+		waitRefused(t, ns.Name, otherAllowedModel)
+		change(t, mg, func() { mg.Spec.ManagementPolicies = xpv2.ManagementPolicies{xpv2.ManagementActionAll} })
+		eventually(t, 2*time.Minute, "forProvider.model late-initialized", func() (bool, string) {
+			get(t, mg)
+			m := mg.Spec.ForProvider.Model
+			return m != nil && m.ID != nil && *m.ID == otherAllowedModel &&
+				mg.GetCondition(xpv2.TypeSynced).Status == corev1.ConditionTrue, conditions(mg)
 		})
 
 		remove(t, mg)
