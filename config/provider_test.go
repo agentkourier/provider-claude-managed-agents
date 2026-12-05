@@ -156,6 +156,24 @@ func TestProviderResources(t *testing.T) {
 	}
 }
 
+// TestEveryKindIsSynchronous keeps every kind on Upjet's synchronous
+// connector. The async one records external-create-succeeded before the API
+// call returns, so a provider that dies mid-create, after the API made the
+// object, makes a second one.
+func TestEveryKindIsSynchronous(t *testing.T) {
+	pc := GetProviderNamespaced()
+	for name := range Kinds {
+		r, ok := pc.Resources[name]
+		if !ok {
+			t.Errorf("resource %s is not generated", name)
+			continue
+		}
+		if r.UseAsync {
+			t.Errorf("%s uses the async connector, want the synchronous one", name)
+		}
+	}
+}
+
 // TestLateInitIgnores pins each resource's late-init ignores. A spec that set
 // deletion_protection true and then drops the field must be unprotected; were
 // deletion_protection late-initialized, the true in state would be copied back

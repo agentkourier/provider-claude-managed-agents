@@ -200,8 +200,9 @@ func main() {
 			},
 		},
 		Provider: config.GetProviderNamespaced(),
-		// The operation store keeps an async create's state across
-		// reconciles, so a create in flight is not started again.
+		// The operation store keeps each resource's Terraform state
+		// between reconciles; it is rebuilt from status.atProvider and the
+		// external name after a restart.
 		OperationTrackerStore: tjcontroller.NewOperationStore(log),
 		SetupFn:               clients.TerraformSetupBuilder(managementPolicies),
 		StartWebhooks:         *certsDir != "",

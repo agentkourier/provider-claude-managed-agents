@@ -91,6 +91,14 @@ func configure(p *ujconfig.Provider) {
 			r.ShortGroup = ShortGroup
 			r.Kind = kind
 			r.Version = Version
+			// Synchronous: the reconciler records external-create-succeeded
+			// only after the API call returns with the object's ID. Upjet's
+			// async connector records it as soon as the call starts, so a
+			// provider that dies after the API created the object but before
+			// its ID was saved creates a second one. Synchronous, such a crash
+			// stops at Crossplane's "cannot determine creation result" for a
+			// person to resolve, and never duplicates.
+			r.UseAsync = false
 		})
 	}
 	for _, name := range protectedResources {
