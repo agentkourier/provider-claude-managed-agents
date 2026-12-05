@@ -159,12 +159,15 @@ func TestProviderResources(t *testing.T) {
 // TestLateInitIgnores pins each resource's late-init ignores. A spec that set
 // deletion_protection true and then drops the field must be unprotected; were
 // deletion_protection late-initialized, the true in state would be copied back
-// into spec and the field could never be cleared by removing it.
+// into spec and the field could never be cleared by removing it. The empty
+// default variants (Agent's execution_identity, Environment's
+// config.cloud.networking) late-initialize as an empty object that plans as a
+// change on every poll.
 func TestLateInitIgnores(t *testing.T) {
 	pc := GetProviderNamespaced()
 	for name, want := range map[string][]string{
 		"anthropic_beta_agent":            {"deletion_protection", "execution_identity"},
-		"anthropic_beta_environment":      {"deletion_protection"},
+		"anthropic_beta_environment":      {"config.cloud.networking", "deletion_protection"},
 		"anthropic_beta_vault":            {"deletion_protection"},
 		"anthropic_beta_skill":            {"deletion_protection"},
 		"anthropic_beta_memory_store":     {"deletion_protection"},

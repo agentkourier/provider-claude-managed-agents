@@ -118,6 +118,16 @@ func configure(p *ujconfig.Provider) {
 
 	p.AddResourceConfigurator("anthropic_beta_skill", configureSkill)
 
+	// The same shape on Environment: config.cloud.networking is computed and
+	// optional, and its default variant, unrestricted, is an object with no
+	// attributes. Late-initialized, spec gets `networking: {}`, which plans
+	// both variants null against unrestricted {} in state: an update on every
+	// poll (seen in the e2e against the fake API). Don't late-initialize it; a
+	// networking block the spec sets is still sent.
+	p.AddResourceConfigurator("anthropic_beta_environment", func(r *ujconfig.Resource) {
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "config.cloud.networking")
+	})
+
 	p.AddResourceConfigurator("anthropic_beta_vault_credential", func(r *ujconfig.Resource) {
 		r.References["vault_id"] = ujconfig.Reference{
 			TerraformName: "anthropic_beta_vault",
