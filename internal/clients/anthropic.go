@@ -12,8 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/upjet/v2/pkg/terraform"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -72,10 +74,12 @@ func terraformConfiguration(data []byte) (terraform.ProviderConfiguration, error
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&creds); err != nil {
-		return nil, credentialsError(err)
+		return nil, credentialsError(err, dec.InputOffset())
 	}
-	if dec.More() {
-		return nil, errors.New("cannot parse credentials: more than one JSON value")
+	// Anything after the object, even a stray } or ], is refused: More()
+	// would miss those.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("cannot parse credentials: trailing data after the JSON object (at byte %d)", dec.InputOffset())
 	}
 	if creds.APIKey == "" {
 		return nil, errors.New("credentials have no api_key")
@@ -94,8 +98,9 @@ func terraformConfiguration(data []byte) (terraform.ProviderConfiguration, error
 }
 
 // credentialsError describes a decoding error without the input's bytes: a
-// json.SyntaxError's message quotes the character it stopped at.
-func credentialsError(err error) error {
+// json.SyntaxError's message quotes the character it stopped at, and an
+// unknown field's quotes the key. offset is where decoding stopped.
+func credentialsError(err error, offset int64) error {
 	var syntaxErr *json.SyntaxError
 	if errors.As(err, &syntaxErr) {
 		return fmt.Errorf("cannot parse credentials: not valid JSON (at byte %d)", syntaxErr.Offset)
@@ -110,9 +115,15 @@ func credentialsError(err error) error {
 	if errors.Is(err, io.EOF) {
 		return errors.New("cannot parse credentials: empty")
 	}
-	// What remains names an unknown key, or reports truncated input; neither
-	// quotes a value.
-	return fmt.Errorf("cannot parse credentials: %w", err)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return errors.New("cannot parse credentials: the JSON ends early")
+	}
+	// encoding/json has no error type for a key DisallowUnknownFields
+	// refuses, and its message quotes the key.
+	if strings.HasPrefix(err.Error(), "json: unknown field ") {
+		return fmt.Errorf("cannot parse credentials: unknown field at byte %d; the keys are api_key, organization_id and base_url", offset)
+	}
+	return errors.New("cannot parse credentials")
 }
 
 func resolveProviderConfig(ctx context.Context, c client.Client, mg resource.Managed) (*v1beta1.ProviderConfigSpec, error) {
@@ -124,29 +135,33 @@ func resolveProviderConfig(ctx context.Context, c client.Client, mg resource.Man
 	if ref == nil {
 		return nil, errors.New("no providerConfigRef provided")
 	}
-	obj, err := c.Scheme().New(v1beta1.SchemeGroupVersion.WithKind(ref.Kind))
-	if err != nil {
-		return nil, fmt.Errorf("unknown provider config kind %q: %w", ref.Kind, err)
-	}
-	pcObj, ok := obj.(client.Object)
-	if !ok {
-		return nil, fmt.Errorf("provider config kind %q is not an object", ref.Kind)
-	}
-	// The namespace is ignored for the cluster-scoped ClusterProviderConfig.
-	if err := c.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: m.GetNamespace()}, pcObj); err != nil {
-		return nil, fmt.Errorf("cannot get referenced %s: %w", ref.Kind, err)
-	}
 
 	var spec v1beta1.ProviderConfigSpec
-	switch pc := pcObj.(type) {
-	case *v1beta1.ProviderConfig:
+	switch ref.Kind {
+	case v1beta1.ProviderConfigKind:
+		pc := &v1beta1.ProviderConfig{}
+		if err := c.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: m.GetNamespace()}, pc); err != nil {
+			return nil, fmt.Errorf("cannot get referenced %s: %w", ref.Kind, err)
+		}
 		spec = pc.Spec
-		// A namespaced ProviderConfig reads its Secret from the managed
-		// resource's namespace, whatever its secretRef says.
+		// A namespaced ProviderConfig is its namespace's to write. Reading
+		// the provider pod's environment or files would hand the namespace
+		// whatever they hold; only a ClusterProviderConfig may.
+		switch src := spec.Credentials.Source; src {
+		case xpv2.CredentialsSourceEnvironment, xpv2.CredentialsSourceFilesystem:
+			return nil, fmt.Errorf("%s %s/%s: credentials source %s reads the provider's own environment or files, which only a %s may do; use source Secret",
+				ref.Kind, m.GetNamespace(), ref.Name, src, v1beta1.ClusterProviderConfigKind)
+		}
+		// It reads its Secret from the managed resource's namespace,
+		// whatever its secretRef says.
 		if spec.Credentials.SecretRef != nil {
 			spec.Credentials.SecretRef.Namespace = m.GetNamespace()
 		}
-	case *v1beta1.ClusterProviderConfig:
+	case v1beta1.ClusterProviderConfigKind:
+		pc := &v1beta1.ClusterProviderConfig{}
+		if err := c.Get(ctx, types.NamespacedName{Name: ref.Name}, pc); err != nil {
+			return nil, fmt.Errorf("cannot get referenced %s: %w", ref.Kind, err)
+		}
 		spec = pc.Spec
 	default:
 		return nil, fmt.Errorf("unknown provider config kind %q", ref.Kind)

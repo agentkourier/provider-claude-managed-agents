@@ -4,11 +4,21 @@
 package clients
 
 import (
+	"context"
 	"maps"
 	"strings"
 	"testing"
 
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/upjet/v2/pkg/terraform"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced"
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/v1beta1"
 )
 
 // fakeKey is not a key; it only has a key's shape.
@@ -62,13 +72,15 @@ func TestTerraformConfigurationRefuses(t *testing.T) {
 		{name: "no api_key", data: `{"organization_id": "unchecked"}`, want: "no api_key"},
 		{name: "empty api_key", data: `{"api_key": ""}`, want: "no api_key"},
 		{name: "empty input", data: ``, want: "empty"},
-		{name: "unknown key", data: `{"api_key": "` + fakeKey + `", "workspace_id": "wrkspc_1"}`, want: `unknown field "workspace_id"`},
+		{name: "unknown key", data: `{"api_key": "` + fakeKey + `", "workspace_id": "wrkspc_1"}`, want: "unknown field at byte"},
 		{name: "not JSON", data: fakeKey, want: "not valid JSON"},
 		{name: "broken after the key", data: `{"api_key": "` + fakeKey + `" x}`, want: "not valid JSON"},
 		{name: "truncated", data: `{"api_key": "` + fakeKey, want: "cannot parse credentials"},
 		{name: "not an object", data: `"` + fakeKey + `"`, want: "not a JSON object"},
 		{name: "api_key not a string", data: `{"api_key": 12345}`, want: "api_key must be a string"},
-		{name: "two values", data: `{"api_key": "` + fakeKey + `"} {}`, want: "more than one JSON value"},
+		{name: "two values", data: `{"api_key": "` + fakeKey + `"} {}`, want: "trailing data"},
+		{name: "a stray closing brace", data: `{"api_key": "` + fakeKey + `"} }`, want: "trailing data"},
+		{name: "a stray closing bracket", data: `{"api_key": "` + fakeKey + `"}]`, want: "trailing data"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := terraformConfiguration([]byte(tc.data))
@@ -78,9 +90,9 @@ func TestTerraformConfigurationRefuses(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %q, want it to contain %q", err, tc.want)
 			}
-			// No part of the key, not even the character a syntax error
-			// stops at, may reach the error.
-			for _, part := range []string{fakeKey, "sk-ant", "'s'", "'x'", "12345"} {
+			// No part of the input may reach the error: not the key, not
+			// the character a syntax error stops at, not a key's name.
+			for _, part := range []string{fakeKey, "sk-ant", "'s'", "'x'", "12345", "workspace_id"} {
 				if strings.Contains(err.Error(), part) {
 					t.Errorf("error %q quotes the input (%q)", err, part)
 				}
@@ -95,4 +107,68 @@ func redacted(c terraform.ProviderConfiguration) terraform.ProviderConfiguration
 		out["api_key"] = "<redacted>"
 	}
 	return out
+}
+
+// TestNamespacedProviderConfigRefusesPodSources: a namespaced ProviderConfig
+// is its namespace's to write, so it may not read the provider pod's
+// environment or files; only a ClusterProviderConfig may.
+func TestNamespacedProviderConfigRefusesPodSources(t *testing.T) {
+	for _, tc := range []struct {
+		kind    string
+		source  xpv2.CredentialsSource
+		refused bool
+	}{
+		{kind: "ProviderConfig", source: xpv2.CredentialsSourceEnvironment, refused: true},
+		{kind: "ProviderConfig", source: xpv2.CredentialsSourceFilesystem, refused: true},
+		{kind: "ProviderConfig", source: xpv2.CredentialsSourceSecret, refused: false},
+		{kind: "ClusterProviderConfig", source: xpv2.CredentialsSourceEnvironment, refused: false},
+		{kind: "ClusterProviderConfig", source: xpv2.CredentialsSourceFilesystem, refused: false},
+	} {
+		t.Run(tc.kind+"/"+string(tc.source), func(t *testing.T) {
+			s := runtime.NewScheme()
+			if err := namespaced.AddToScheme(s); err != nil {
+				t.Fatal(err)
+			}
+			creds := v1beta1.ProviderCredentials{
+				Source: tc.source,
+				CommonCredentialSelectors: xpv2.CommonCredentialSelectors{
+					SecretRef: &xpv2.SecretKeySelector{SecretReference: xpv2.SecretReference{Name: "creds"}, Key: "credentials"},
+					Env:       &xpv2.EnvSelector{Name: "ANTHROPIC_API_KEY"},
+					Fs:        &xpv2.FsSelector{Path: "/etc/anthropic/credentials"},
+				},
+			}
+			var pc client.Object
+			if tc.kind == "ProviderConfig" {
+				pc = &v1beta1.ProviderConfig{
+					ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "team-a"},
+					Spec:       v1beta1.ProviderConfigSpec{Credentials: creds},
+				}
+			} else {
+				pc = &v1beta1.ClusterProviderConfig{
+					ObjectMeta: metav1.ObjectMeta{Name: "default"},
+					Spec:       v1beta1.ProviderConfigSpec{Credentials: creds},
+				}
+			}
+			a := &v1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "triage", Namespace: "team-a", UID: "uid-1"}}
+			a.SetProviderConfigReference(&xpv2.ProviderConfigReference{Kind: tc.kind, Name: "default"})
+			kube := fake.NewClientBuilder().WithScheme(s).WithObjects(pc, a).Build()
+
+			spec, err := resolveProviderConfig(context.Background(), kube, a)
+			if tc.refused {
+				if err == nil {
+					t.Fatalf("resolveProviderConfig() = %+v, want a refusal of source %s", spec, tc.source)
+				}
+				if !strings.Contains(err.Error(), string(tc.source)) {
+					t.Errorf("error = %q, want it to name the source %s", err, tc.source)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveProviderConfig() error = %v", err)
+			}
+			if spec.Credentials.Source != tc.source {
+				t.Errorf("source = %s, want %s", spec.Credentials.Source, tc.source)
+			}
+		})
+	}
 }
