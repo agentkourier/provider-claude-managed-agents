@@ -172,3 +172,37 @@ func TestNamespacedProviderConfigRefusesPodSources(t *testing.T) {
 		})
 	}
 }
+
+// TestNamespacedProviderConfigReadsItsOwnNamespace: a namespaced
+// ProviderConfig whose secretRef names another namespace still reads the
+// Secret of that name from its own namespace (the managed resource's), so a
+// namespace cannot borrow another's API key.
+func TestNamespacedProviderConfigReadsItsOwnNamespace(t *testing.T) {
+	const otherKey = "sk-ant-api03-fake-test-key-1111"
+	pc := &v1beta1.ProviderConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "team-a"},
+		Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+			Source: xpv2.CredentialsSourceSecret,
+			CommonCredentialSelectors: xpv2.CommonCredentialSelectors{
+				SecretRef: &xpv2.SecretKeySelector{SecretReference: xpv2.SecretReference{Name: "creds", Namespace: "other-ns"}, Key: "credentials"},
+			},
+		}},
+	}
+	a := &v1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "triage", Namespace: "team-a", UID: "uid-1"}}
+	a.SetProviderConfigReference(&xpv2.ProviderConfigReference{Kind: v1beta1.ProviderConfigKind, Name: "default"})
+	kube := secretsClient(t, pc, a,
+		secret("team-a", "creds", map[string]string{"credentials": `{"api_key": "` + fakeKey + `"}`}),
+		secret("other-ns", "creds", map[string]string{"credentials": `{"api_key": "` + otherKey + `"}`}))
+
+	ts, err := TerraformSetupBuilder()(context.Background(), kube, a)
+	if err != nil {
+		t.Fatalf("setup error = %v", err)
+	}
+	switch got := ts.Configuration["api_key"]; got {
+	case fakeKey:
+	case otherKey:
+		t.Fatal("setup read the api_key of the Secret in other-ns, the namespace the secretRef names")
+	default:
+		t.Fatalf("setup api_key is neither test key: %+v", redacted(ts.Configuration))
+	}
+}
