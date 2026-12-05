@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests of the Trivy ignore policy: the check (hack/security/trivyignore, which check-trivyignore.sh runs) against
 # ignore files this script writes, as of a fixed date, then scan-image.sh against a fake Trivy, to show it hands Trivy
-# only a file the check passed. Each case states what must happen: pass, or fail with a message that names the reason.
+# only a file the check passed, no config file, and no TRIVY_* variable but TRIVY_BIN. Each case states what must
+# happen: pass, or fail with a message that names the reason.
 #
 # Usage: test-trivyignore.sh (make test-scripts). Needs bash and Go.
 set -euo pipefail
@@ -44,12 +45,13 @@ file() {
 }
 check() { "${WORK}/trivyignore" -today "${TODAY}" "$1"; }
 
-# entry [KEY=VALUE]...: a valid entry, checked on 2026-12-01 and expiring 2027-02-28, with KEY's value replaced, or
-# its line dropped when VALUE is "-". KEY is id, statement, evidence (the whole govulncheck block), gid (its id),
-# result, checked or expired_at. A value is written into the YAML as it is.
+# entry [KEY=VALUE]...: a valid entry, checked on 2026-12-01, expiring 2027-02-28 and narrowed to the standard library,
+# with KEY's value replaced, or its line dropped when VALUE is "-". KEY is id, statement, evidence (the whole
+# govulncheck block), gid (its id), result, checked, expired_at, purls or paths (no line by default). A value is
+# written into the YAML as it is.
 entry() {
   local id=CVE-2026-12345 statement='The provider never decodes untrusted archives.' evidence=yes gid=GO-2026-4321
-  local result='not called' checked=2026-12-01 expired_at=2027-02-28 kv
+  local result='not called' checked=2026-12-01 expired_at=2027-02-28 purls='[pkg:golang/stdlib]' paths=- kv
   for kv in "$@"; do local "${kv}"; done
   echo "vulnerabilities:"
   line "  - id" "${id}"
@@ -61,6 +63,8 @@ entry() {
     line "      checked" "${checked}"
   fi
   line "    expired_at" "${expired_at}"
+  line "    purls" "${purls}"
+  line "    paths" "${paths}"
 }
 # line KEY VALUE: KEY: VALUE, or nothing when VALUE is "-". A dropped id leaves its list item a bare "-".
 line() {
@@ -80,10 +84,11 @@ expect pass "an empty file" "0 ignored finding(s)" check "$(file empty.yaml '')"
 expect pass "a file of comments" "0 ignored finding(s)" check "$(file comments.yaml '# nothing is ignored')"
 expect pass "an empty list" "0 ignored finding(s)" check "$(file empty-list.yaml 'vulnerabilities: []')"
 expect pass "a valid entry" "1 ignored finding(s)" check "$(file valid.yaml "$(entry)")"
-expect pass "a valid entry narrowed to a package, as .yml" "1 ignored finding(s)" \
-  check "$(file narrowed.yml "$(entry)
-    purls:
-      - pkg:golang/stdlib")"
+expect pass "a valid entry narrowed to a module version and a path, as .yml" "1 ignored finding(s)" \
+  check "$(file narrowed.yml "$(entry 'purls=[pkg:golang/golang.org/x/text@v0.3.0, pkg:golang/stdlib]' \
+    'paths=["**/provider", "usr/{bin,lib}/[!.]*"]')")"
+expect pass "a GO ID that is govulncheck's" "1 ignored finding(s)" \
+  check "$(file go-id.yaml "$(entry 'id=GO-2026-4321')")"
 expect pass "a GHSA ID, not imported" "1 ignored finding(s)" \
   check "$(file ghsa.yaml "$(entry 'id=GHSA-abcd-2345-wxyz' 'result=not imported')")"
 expect pass "an expiry exactly 90 days after the check" "1 ignored finding(s)" \
@@ -121,6 +126,27 @@ expect fail "an ID Trivy does not report for Go" 'id "AVD-DS-0002" is not a CVE,
 expect fail "every problem of an entry is reported" "expired_at is missing" \
   check "$(file many.yaml "$(entry 'statement=-' 'evidence=-' 'expired_at=-')")"
 
+expect fail "a GO ID other than govulncheck's" \
+  'id "GO-2026-9999" is a Go vulnerability ID other than govulncheck.id "GO-2026-4321"' \
+  check "$(file go-id-other.yaml "$(entry 'id=GO-2026-9999')")"
+expect fail "no purls" "purls is missing: list the Go packages (pkg:golang/...) the entry applies to" \
+  check "$(file no-purls.yaml "$(entry 'purls=-')")"
+expect fail "an empty purls list" "purls is missing" check "$(file empty-purls.yaml "$(entry 'purls=[]')")"
+expect fail "a purl of the base image" 'purl "pkg:deb/debian/openssl" is not a Go package' \
+  check "$(file deb-purl.yaml "$(entry 'purls=[pkg:deb/debian/openssl]')")"
+expect fail "a Go purl and a base image purl" 'purl "pkg:deb/debian/openssl" is not a Go package' \
+  check "$(file mixed-purls.yaml "$(entry 'purls=[pkg:golang/stdlib, pkg:deb/debian/openssl]')")"
+expect fail "a Go purl without a name, which Trivy cannot parse" 'purl "pkg:golang/" is not a Go package' \
+  check "$(file nameless-purl.yaml "$(entry 'purls=[pkg:golang/]')")"
+expect fail "a purl with a bad escape, which Trivy cannot parse" 'purl "pkg:golang/te%zzxt" is not a Go package' \
+  check "$(file escape-purl.yaml "$(entry 'purls=[pkg:golang/te%zzxt]')")"
+expect fail "an unclosed character class, which Trivy cannot parse" 'path "bin/[a" is not a glob Trivy accepts' \
+  check "$(file class-path.yaml "$(entry 'paths=["bin/[a"]')")"
+expect fail "an unbalanced brace, which Trivy cannot parse" 'path "bin/{a,b" is not a glob Trivy accepts' \
+  check "$(file brace-path.yaml "$(entry 'paths=["bin/{a,b"]')")"
+expect fail "an empty path" 'path "" is not a glob Trivy accepts' \
+  check "$(file empty-path.yaml "$(entry 'paths=[""]')")"
+
 expect fail "malformed YAML" "malformed: yaml:" check "$(file malformed.yaml 'vulnerabilities: [')"
 expect fail "a misspelt key Trivy would skip" "malformed: yaml: unmarshal errors" \
   check "$(file misspelt.yaml "$(entry 'expired_at=-')
@@ -140,22 +166,40 @@ expect fail "a file Trivy would not read as YAML" "not a .yaml or .yml file" \
   check "$(file .trivyignore "$(entry)")"
 
 # scan-image.sh against a fake Trivy that logs its arguments to FAKE_TRIVY_LOG, one per line, and writes the report.
+# Like Trivy, it loads its config file (--config, default trivy.yaml in the working directory) unless the path is
+# empty, and logs that it did.
 cat >"${WORK}/trivy" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"${FAKE_TRIVY_LOG}"
+config=trivy.yaml
 while [ "$#" -gt 0 ]; do
-  [ "$1" = --output ] && echo '{}' >"$2"
+  case "$1" in
+    --output) echo '{}' >"$2" ;;
+    --config) config=$2 ;;
+  esac
   shift
 done
+if [ -n "${config}" ] && [ -f "${config}" ]; then echo "loaded config ${config}" >>"${FAKE_TRIVY_LOG}"; fi
 EOF
 chmod +x "${WORK}/trivy"
-# scan IGNOREFILE: scan-image.sh with that ignore file and the fake Trivy; then prints Trivy's --ignorefile argument.
+# scan IGNOREFILE [VAR=VALUE]...: scan-image.sh with that ignore file, the fake Trivy and those variables, run from
+# SCAN_DIR; then prints Trivy's --config and --ignorefile arguments and the fake's log of a loaded config.
+SCAN_DIR="${WORK}/scan-dir"
+mkdir -p "${SCAN_DIR}"
 scan() {
+  local ignore=$1
+  shift
   rm -f "${WORK}/trivy.log"
-  TRIVYIGNORE=$1 TRIVY_BIN="${WORK}/trivy" FAKE_TRIVY_LOG="${WORK}/trivy.log" \
-    "${HERE}/scan-image.sh" image:test linux/amd64 "${WORK}/report.sarif" || return
+  (cd "${SCAN_DIR}" && env "$@" TRIVYIGNORE="${ignore}" TRIVY_BIN="${WORK}/trivy" FAKE_TRIVY_LOG="${WORK}/trivy.log" \
+    "${HERE}/scan-image.sh" image:test linux/amd64 "${WORK}/report.sarif") || return
   [ -f "${WORK}/trivy.log" ] || { echo "Trivy did not run" >&2; return 1; }
+  echo "--config '$(grep -A1 -x -- --config "${WORK}/trivy.log" | tail -1)'"
   echo "--ignorefile '$(grep -A1 -x -- --ignorefile "${WORK}/trivy.log" | tail -1)'"
+  grep '^loaded config' "${WORK}/trivy.log" || true
+}
+# no_trivy NAME: fails the case NAME if Trivy ran in the last scan.
+no_trivy() {
+  [ ! -f "${WORK}/trivy.log" ] || { echo "FAIL: $1: Trivy ran" >&2; failures=$((failures + 1)); }
 }
 
 expect pass "the scan hands Trivy the repository's ignore file" "--ignorefile '${ROOT}/.trivyignore.yaml'" \
@@ -163,7 +207,32 @@ expect pass "the scan hands Trivy the repository's ignore file" "--ignorefile '$
 expect pass "with no ignore file, the scan turns Trivy's off" "--ignorefile ''" scan "${WORK}/absent.yaml"
 expect fail "the scan stops before Trivy on a file the check fails" "statement (the reason) is missing" \
   scan "${WORK}/no-reason.yaml"
-[ ! -f "${WORK}/trivy.log" ] || { echo "FAIL: Trivy ran after the check failed" >&2; failures=$((failures + 1)); }
+no_trivy "the check failed"
+expect pass "the scan tells Trivy to load no config file" "--config ''" scan "${ROOT}/.trivyignore.yaml"
+# A trivy.yaml in the directory the scan runs from, which Trivy would load by default; the fake logs loading it.
+printf 'vulnerability:\n  ignore-status: [affected, fixed, unknown]\n' >"${SCAN_DIR}/trivy.yaml"
+fake_default() {
+  (cd "${SCAN_DIR}" && FAKE_TRIVY_LOG="${WORK}/trivy.log" "${WORK}/trivy" image x) && cat "${WORK}/trivy.log"
+}
+expect pass "the fake Trivy loads a trivy.yaml by default" "loaded config trivy.yaml" fake_default
+out=$(scan "${ROOT}/.trivyignore.yaml" 2>&1) || true
+if grep -q '^loaded config' <<<"${out}" || ! grep -qxF -- "--config ''" <<<"${out}"; then
+  echo "FAIL: a trivy.yaml where the scan runs is loaded: ${out}" >&2
+  failures=$((failures + 1))
+else
+  echo "ok: a trivy.yaml where the scan runs is not loaded"
+fi
+rm "${SCAN_DIR}/trivy.yaml"
+expect fail "TRIVY_VEX is refused before Trivy runs" "TRIVY_VEX is set; the scan refuses every TRIVY_* variable" \
+  scan "${ROOT}/.trivyignore.yaml" TRIVY_VEX=/tmp/vex.json
+no_trivy "TRIVY_VEX was set"
+expect fail "TRIVY_IGNORE_STATUS is refused before Trivy runs" "TRIVY_IGNORE_STATUS is set" \
+  scan "${ROOT}/.trivyignore.yaml" TRIVY_IGNORE_STATUS=affected,fixed
+no_trivy "TRIVY_IGNORE_STATUS was set"
+expect fail "TRIVY_CONFIG is refused too" "TRIVY_CONFIG is set" \
+  scan "${ROOT}/.trivyignore.yaml" TRIVY_CONFIG=trivy.yaml
+expect pass "TRIVY_BIN, the only TRIVY_ variable allowed, passes" "--config ''" \
+  scan "${ROOT}/.trivyignore.yaml" TRIVY_BIN=unused
 
 [ "${failures}" -eq 0 ] || { echo "${failures} case(s) failed" >&2; exit 1; }
 echo "all Trivy ignore policy cases passed"

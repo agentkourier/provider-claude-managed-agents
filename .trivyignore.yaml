@@ -2,14 +2,15 @@
 # hack/security/check-trivyignore.sh fails the scan, `make test-scripts` and so the release on any entry that breaks
 # it. Every entry needs:
 #
-#   id           the finding's ID as Trivy reports it (CVE-, GHSA- or GO-)
+#   id           the finding's ID as Trivy reports it (CVE-, GHSA- or GO-; a GO- ID must be govulncheck's id)
 #   statement    why the finding does not affect the provider
 #   govulncheck  evidence that the code does not reach the vulnerable symbol: the Go vulnerability ID (GO-YYYY-NNNN),
 #                govulncheck's result (`not called` or `not imported`), and the date it was checked (not in the future)
 #   expired_at   a date (YYYY-MM-DD) after today and at most 90 days after the govulncheck check
+#   purls        the Go packages the entry applies to, each pkg:golang/<module path>[@<version>]
 #
-# purls and paths, which narrow an entry to some packages or files, are allowed; any other key fails. Trivy stops
-# applying an entry at midnight UTC on its expired_at date, and the check fails from that day on. For example:
+# paths, globs that narrow an entry to some files, are allowed; any other key fails. Trivy stops applying an entry at
+# midnight UTC on its expired_at date, and the check fails from that day on. For example:
 #
 #   vulnerabilities:
 #     - id: CVE-2026-00000

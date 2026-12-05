@@ -7,10 +7,12 @@
 //	trivyignore [-today YYYY-MM-DD] FILE
 //
 // FILE's name must end in .yaml or .yml, the only files Trivy reads as YAML. A missing FILE passes: nothing is
-// ignored. Otherwise FILE must be one YAML document (or none) holding only a `vulnerabilities` list, and every entry must have an id, a statement (the reason), govulncheck evidence (the Go
-// vulnerability ID, the result `not called` or `not imported`, and the date it was checked, not after today) and an
-// expired_at date that is after today and at most 90 days after the check. Unknown keys fail too: Trivy ignores a
-// key it does not know, so a misspelt expired_at would never expire.
+// ignored. Otherwise FILE must be one YAML document (or none) holding only a `vulnerabilities` list, and every entry
+// must have an id, a statement (the reason), govulncheck evidence (the Go vulnerability ID, which a GO- id must equal,
+// the result `not called` or `not imported`, and the date it was checked, not after today), an expired_at date that
+// is after today and at most 90 days after the check, and a purls list of Go packages (pkg:golang/...) that narrows
+// it to them. paths, if given, must be globs Trivy accepts. Unknown keys fail too: Trivy ignores a key it does not
+// know, so a misspelt expired_at would never expire.
 //
 // The file is decoded with gopkg.in/yaml.v3, the decoder Trivy's own parser uses, so the dates checked here are the
 // dates Trivy reads. -today sets the date the rules are checked against (UTC; for tests).
@@ -41,6 +43,10 @@ var (
 	// govulncheck's verdicts for a vulnerability the code does not reach: its package is imported but no
 	// vulnerable symbol is called, or the module is required but the package is not imported.
 	results = map[string]bool{"not called": true, "not imported": true}
+	// A Go package's purl as Trivy matches it: pkg:golang/, the module path, an optional version. Qualifiers,
+	// subpaths and percent-escapes are refused, so every purl this accepts is one Trivy's parser (packageurl-go)
+	// accepts.
+	goPURL = regexp.MustCompile(`^pkg:golang/([A-Za-z0-9._~+-]+/)*[A-Za-z0-9._~+-]+(@[A-Za-z0-9._~+-]+)?$`)
 )
 
 // ignoreFile is the part of Trivy's .trivyignore.yaml the policy allows.
@@ -150,6 +156,8 @@ func (e entry) problems(day time.Time) []string {
 		p = append(p, "id is missing")
 	case !findingID.MatchString(e.ID):
 		p = append(p, fmt.Sprintf("id %q is not a CVE, GHSA or GO vulnerability ID", e.ID))
+	case strings.HasPrefix(e.ID, "GO-") && e.Govulncheck != nil && e.ID != e.Govulncheck.ID:
+		p = append(p, fmt.Sprintf("id %q is a Go vulnerability ID other than govulncheck.id %q", e.ID, e.Govulncheck.ID))
 	}
 	if strings.TrimSpace(e.Statement) == "" {
 		p = append(p, "statement (the reason) is missing")
@@ -167,17 +175,64 @@ func (e entry) problems(day time.Time) []string {
 		p = append(p, fmt.Sprintf("expired_at %s is more than %d days after the govulncheck check on %s",
 			e.ExpiredAt.Format(time.DateOnly), maxDays, e.Govulncheck.Checked.Format(time.DateOnly)))
 	}
-	for _, s := range e.Paths {
-		if s == "" {
-			p = append(p, "paths holds an empty string")
-		}
+	// Trivy applies an entry without purls to every package, and refuses to start on a path it cannot match with.
+	if len(e.PURLs) == 0 {
+		p = append(p, "purls is missing: list the Go packages (pkg:golang/...) the entry applies to")
 	}
 	for _, s := range e.PURLs {
-		if s == "" {
-			p = append(p, "purls holds an empty string")
+		if !goPURL.MatchString(s) {
+			p = append(p, fmt.Sprintf("purl %q is not a Go package's: pkg:golang/<module path>[@<version>]", s))
+		}
+	}
+	for _, s := range e.Paths {
+		if !validGlob(s) {
+			p = append(p, fmt.Sprintf("path %q is not a glob Trivy accepts", s))
 		}
 	}
 	return p
+}
+
+// validGlob reports whether pattern is a non-empty glob that Trivy v0.75.0 accepts in paths: it validates each with
+// doublestar v4's ValidatePattern, whose rules this follows. A backslash escapes the next byte; a character class
+// ([...] or [^...] or [!...]) must be non-empty and closed; braces must balance.
+func validGlob(pattern string) bool {
+	if pattern == "" {
+		return false
+	}
+	braces := 0
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			i++
+			if i >= len(pattern) {
+				return false
+			}
+		case '[':
+			i++
+			if i < len(pattern) && (pattern[i] == '^' || pattern[i] == '!') {
+				i++
+			}
+			if i >= len(pattern) || pattern[i] == ']' {
+				return false
+			}
+			for ; i < len(pattern) && pattern[i] != ']'; i++ {
+				if pattern[i] == '\\' {
+					i++
+				}
+			}
+			if i >= len(pattern) {
+				return false
+			}
+		case '{':
+			braces++
+		case '}':
+			if braces == 0 {
+				return false
+			}
+			braces--
+		}
+	}
+	return braces == 0
 }
 
 // problems returns every way ev fails to show, on day, that the code does not reach the vulnerability.

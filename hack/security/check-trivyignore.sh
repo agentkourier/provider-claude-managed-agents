@@ -5,8 +5,9 @@
 #
 # FILE defaults to the repository's .trivyignore.yaml. A missing file passes (nothing is ignored). Every entry needs a
 # reason (statement), govulncheck evidence that the code does not reach the vulnerability (the Go vulnerability ID,
-# `not called` or `not imported`, and the date checked) and an expired_at date after today and at most 90 days after
-# that check; anything else, an unknown key or a file that is not one YAML document fails. The rules are in
+# `not called` or `not imported`, and the date checked), an expired_at date after today and at most 90 days after
+# that check, and purls naming the Go packages (pkg:golang/...) it applies to; anything else, an unknown key, a purl
+# or path Trivy could not use, or a file that is not one YAML document fails. The rules are in
 # hack/security/trivyignore, which `go run` builds from the provider's module.
 set -euo pipefail
 
