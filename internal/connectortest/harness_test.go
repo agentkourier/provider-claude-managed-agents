@@ -6,6 +6,7 @@ package connectortest
 import (
 	"context"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -24,6 +25,7 @@ import (
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced"
 	"github.com/agentkourier/provider-claude-managed-agents/config"
 	"github.com/agentkourier/provider-claude-managed-agents/internal/clients"
+	"github.com/agentkourier/provider-claude-managed-agents/internal/controller/lateinit"
 	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
 )
 
@@ -54,15 +56,14 @@ func archivedIDs(api *fakeapi.Server) []string {
 }
 
 // harness drives one managed resource through Upjet's synchronous framework
-// connector, calling Connect, Observe, Create, Update and Delete in the order
-// the managed reconciler does, without a cluster. The generated controllers
-// use the asynchronous connector, which runs Create, Update and Delete in the
-// background; its Connect and Observe are the synchronous connector's.
+// connector, wrapped as the generated controllers wrap it, calling Connect,
+// Observe, Create, Update and Delete in the order the managed reconciler does,
+// without a cluster.
 type harness struct {
 	t    *testing.T
 	mg   xpresource.Managed
 	kube client.Client
-	conn *tjcontroller.TerraformPluginFrameworkConnector
+	conn managed.ExternalConnector
 }
 
 // newHarness connects mg's resource, as r configures it, to the API at url.
@@ -85,10 +86,10 @@ func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url s
 			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
 		}, nil
 	}, true)
-	conn := tjcontroller.NewTerraformPluginFrameworkConnector(kube, setup, r,
+	conn := lateinit.Connecter(tjcontroller.NewTerraformPluginFrameworkConnector(kube, setup, r,
 		tjcontroller.NewOperationStore(logging.NewNopLogger()),
 		tjcontroller.WithTerraformPluginFrameworkManagementPolicies(true),
-		tjcontroller.WithTerraformPluginFrameworkLogger(logging.NewNopLogger()))
+		tjcontroller.WithTerraformPluginFrameworkLogger(logging.NewNopLogger())))
 	return &harness{t: t, mg: mg, kube: kube, conn: conn}
 }
 
@@ -110,15 +111,28 @@ func (h *harness) connect() managed.ExternalClient {
 }
 
 // poll is one reconcile: observe, then create or update as the observation
-// asks. It returns "create", "update" or "none".
+// asks. It returns "create", "update" or "none". As the managed reconciler
+// does, it keeps what Observe did to the spec only when Observe reports the
+// spec late-initialized: otherwise the next poll starts from the spec as it
+// was.
 func (h *harness) poll() string {
 	h.t.Helper()
 	ctx := context.Background()
 	ec := h.connect()
+	spec := reflect.ValueOf(h.mg).Elem().FieldByName("Spec")
+	persisted := reflect.New(spec.Type()).Elem()
+	persisted.Set(spec)
+	if dc := spec.Addr().MethodByName("DeepCopy"); dc.IsValid() {
+		persisted.Set(dc.Call(nil)[0].Elem())
+	}
 	obs, err := ec.Observe(ctx, h.mg)
 	if err != nil {
 		h.t.Fatalf("Observe() error = %v", err)
 	}
+	if obs.ResourceLateInitialized {
+		persisted.Set(spec)
+	}
+	defer spec.Set(persisted)
 	switch {
 	case !obs.ResourceExists:
 		if _, err := ec.Create(ctx, h.mg); err != nil {

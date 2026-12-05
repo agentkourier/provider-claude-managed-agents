@@ -15,7 +15,7 @@
 //go:generate rm -rf ../examples-generated
 
 // Run Upjet generator
-//go:generate go run ../cmd/generator/main.go ..
+//go:generate go run ../cmd/generator ..
 
 // Generate deepcopy methodsets and CRD manifests
 //go:generate go run -tags generate sigs.k8s.io/controller-tools/cmd/controller-gen object:headerFile=../hack/boilerplate.go.txt paths=./... crd:allowDangerousTypes=true,crdVersions=v1 output:artifacts:config=../package/crds

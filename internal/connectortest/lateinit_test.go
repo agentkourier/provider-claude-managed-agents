@@ -26,40 +26,87 @@ func newEnvironment(name string) *v1alpha1.Environment {
 	return e
 }
 
-// TestAdoptedEmptyVariantsSettle adopts objects whose API value holds an
-// optional+computed attribute set to a variant with no fields (an agent's
-// multiagent_20261001 switches, each disabled; a self-hosted environment's
-// config), with a spec that leaves it out. Late-init must not copy an empty
-// object into spec, which plans a change on every poll: the resource settles
-// within a few polls, then three more write nothing, and the object keeps
-// its value.
-//
-// The agent's settling takes two updates. Upjet applies the plan it made
-// before late-init, in which the spec has no multiagent, so the first poll
-// clears it; the next applies the late-initialized spec and sets it again.
-// That is Upjet's order on adoption, not a loop.
-func TestAdoptedEmptyVariantsSettle(t *testing.T) {
+// adoptionWriteBudget is how many API writes adopting an object may make. The
+// generated controllers wrap Upjet's connector in lateinit.Connecter, so the
+// reconcile that late-initializes the spec writes nothing and the next one
+// plans from the late-initialized spec, which matches the object.
+const adoptionWriteBudget = 0
+
+// TestAdoptionKeepsTheObject adopts objects, with a spec that leaves the
+// field out, whose API value holds a shape late-init has trouble with: a
+// variant with no fields, under a parent that is optional and computed or one
+// that is only optional, and a field that only an update plan made before
+// late-init would clear. Adoption must write at most adoptionWriteBudget times,
+// settle within three polls, write nothing across three more, and leave each
+// field as it was.
+func TestAdoptionKeepsTheObject(t *testing.T) {
+	agent := func(name string) xpresource.Managed { return newAgent(name) }
+	webFetch := func(client, server string) map[string]any {
+		return map[string]any{"name": "web_fetch", "type": "web_fetch", "url_sources": map[string]any{
+			"client_tool_results": map[string]any{"type": client},
+			"server_tool_results": map[string]any{"type": server},
+		}}
+	}
 	for _, tc := range []struct {
 		name     string
 		resource string
 		kind     fakeapi.Kind
-		field    string
+		fields   []string
 		seed     map[string]any
 		mg       func(name string) xpresource.Managed
 	}{
 		{
-			name: "agent multiagent_20261001 disabled switches", resource: "anthropic_beta_agent", kind: fakeapi.Agents,
-			field: "multiagent",
+			name: "multiagent_20261001 with every switch disabled", resource: "anthropic_beta_agent", kind: fakeapi.Agents,
+			fields: []string{"multiagent"},
 			// The fake fills advisor, subagents and workflows with disabled.
 			seed: map[string]any{"name": "coordinator", "model": "claude-fake-model",
 				"multiagent": map[string]any{"type": "multiagent_20261001"}},
-			mg: func(name string) xpresource.Managed { return newAgent(name) },
+			mg: agent,
+		},
+		{
+			name: "multiagent_20261001 with an enabled advisor and a description", resource: "anthropic_beta_agent", kind: fakeapi.Agents,
+			fields: []string{"multiagent", "description"},
+			seed: map[string]any{"name": "coordinator", "model": "claude-fake-model", "description": "console",
+				"multiagent": map[string]any{"type": "multiagent_20261001",
+					"advisor": map[string]any{"type": "enabled", "model": "claude-fake-advisor"}}},
+			mg: agent,
+		},
+		{
+			name: "multiagent_20261001 with subagents that hold self", resource: "anthropic_beta_agent", kind: fakeapi.Agents,
+			fields: []string{"multiagent"},
+			seed: map[string]any{"name": "coordinator", "model": "claude-fake-model",
+				"multiagent": map[string]any{"type": "multiagent_20261001", "subagents": map[string]any{"type": "enabled",
+					"predefined_agents": []any{map[string]any{"type": "self"}}}}},
+			mg: agent,
+		},
+		{
+			name: "coordinator whose agents hold self", resource: "anthropic_beta_agent", kind: fakeapi.Agents,
+			fields: []string{"multiagent"},
+			seed: map[string]any{"name": "coordinator", "model": "claude-fake-model",
+				"multiagent": map[string]any{"type": "coordinator", "agents": []any{map[string]any{"type": "self"}}}},
+			mg: agent,
+		},
+		{
+			name: "web_fetch url_sources all and none", resource: "anthropic_beta_agent", kind: fakeapi.Agents,
+			fields: []string{"tools"},
+			seed: map[string]any{"name": "fetcher", "model": "claude-fake-model",
+				"tools": []any{map[string]any{"type": "agent_toolset_20260401",
+					"configs": []any{webFetch("all", "none")}}}},
+			mg: agent,
+		},
+		{
+			name: "web_fetch url_sources none and all", resource: "anthropic_beta_agent", kind: fakeapi.Agents,
+			fields: []string{"tools"},
+			seed: map[string]any{"name": "fetcher", "model": "claude-fake-model",
+				"tools": []any{map[string]any{"type": "agent_toolset_20260401",
+					"configs": []any{webFetch("none", "all")}}}},
+			mg: agent,
 		},
 		{
 			name: "self-hosted environment", resource: "anthropic_beta_environment", kind: fakeapi.Environments,
-			field: "config",
-			seed:  map[string]any{"name": "runner", "config": map[string]any{"type": "self_hosted"}},
-			mg:    func(name string) xpresource.Managed { return newEnvironment(name) },
+			fields: []string{"config"},
+			seed:   map[string]any{"name": "runner", "config": map[string]any{"type": "self_hosted"}},
+			mg:     func(name string) xpresource.Managed { return newEnvironment(name) },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,6 +132,9 @@ func TestAdoptedEmptyVariantsSettle(t *testing.T) {
 				t.Fatalf("still updating after 3 polls: %s", b)
 			}
 			writes := api.Writes(tc.kind)
+			if writes > adoptionWriteBudget {
+				t.Errorf("adoption made %d API writes, want at most %d", writes, adoptionWriteBudget)
+			}
 			for i := range 3 {
 				if got := h.poll(); got != "none" {
 					t.Fatalf("poll %d after settling: %s, want none", i, got)
@@ -93,9 +143,13 @@ func TestAdoptedEmptyVariantsSettle(t *testing.T) {
 			if got := api.Writes(tc.kind) - writes; got != 0 {
 				t.Errorf("%d API writes after settling, want 0", got)
 			}
-			t.Logf("%d API writes to settle", writes)
-			if got, _ := api.Get(id); !reflect.DeepEqual(got[tc.field], seeded[tc.field]) {
-				t.Errorf("%s = %v after settling, want the adopted %v", tc.field, got[tc.field], seeded[tc.field])
+			got, _ := api.Get(id)
+			for _, f := range tc.fields {
+				if !reflect.DeepEqual(got[f], seeded[f]) {
+					g, _ := json.Marshal(got[f])
+					s, _ := json.Marshal(seeded[f])
+					t.Errorf("%s = %s after adoption, want the adopted %s", f, g, s)
+				}
 			}
 		})
 	}
