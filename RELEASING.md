@@ -48,11 +48,14 @@ A prerelease tag (`vX.Y.Z-rc.1`, anything with a `-`) makes a GitHub Release mar
   `CRITICAL` fail, fixed or not, unless `.trivyignore.yaml` ignores them under the rules in
   [SECURITY.md](SECURITY.md#ignoring-a-finding)), builds that platform's package with the image embedded, checks that
   the package holds `package/`'s Provider metadata and exactly its CRDs (`hack/release/check-xpkg.sh`), and has Trivy
-  write the package file's SPDX SBOM. Only when every platform passed does it build and push the multi-platform image,
-  from the same build cache, with `--provenance=mode=max` and an SBOM from the generator image pinned by digest in
-  `release.sh`. Every build gets the commit's time as `SOURCE_DATE_EPOCH`. `hack/release/compare-image.sh` then reads
-  the pushed index back and requires each platform image's layers (its config's `rootfs.diff_ids`) to equal those of
-  the image that platform's check scanned and packaged, and fails the run if any differs. Last it pushes the
+  write the package file's SPDX SBOM (`hack/release/sbom.sh`). Both Trivy runs, the scan and the SBOM, get an empty
+  `--config`, so Trivy loads no `trivy.yaml`, and `scan-image.sh`, `sbom.sh` and `release.sh` (before it builds
+  anything) refuse to run with any `TRIVY_*` variable set other than `TRIVY_BIN`, so neither can hide findings from
+  the scan or drop packages from the SBOM. Only when every platform passed does it build and push the multi-platform
+  image, from the same build cache, with `--provenance=mode=max` and an SBOM from the generator image pinned by digest
+  in `release.sh`. Every build gets the commit's time as `SOURCE_DATE_EPOCH`. `hack/release/compare-image.sh` then
+  reads the pushed index back and requires each platform image's layers (its config's `rootfs.diff_ids`) to equal
+  those of the image that platform's check scanned and packaged, and fails the run if any differs. Last it pushes the
   platforms' packages as one index (`hack/release/push-xpkg.sh`, below). It writes the digests to `_output/release/`
   and keeps the SBOMs as the run's `package-sboms` artifact.
 - `sign` (`packages: write`, `id-token: write`, `attestations: write`): `cosign sign --recursive` on the image's index

@@ -12,7 +12,8 @@
 # purls. When the file does not exist, Trivy is told to load no ignore file at all, not even a .trivyignore in the
 # working directory. Nothing else may change what Trivy reports: it is told to load no config file (it would otherwise
 # read a trivy.yaml in the working directory), and the scan refuses to run with any TRIVY_* variable set but
-# TRIVY_BIN, since Trivy reads TRIVY_<FLAG> as that flag (TRIVY_IGNORE_STATUS or TRIVY_VEX would hide findings).
+# TRIVY_BIN (refuse_trivy_env in trivy-lib.sh), since Trivy reads TRIVY_<FLAG> as that flag (TRIVY_IGNORE_STATUS or
+# TRIVY_VEX would hide findings).
 set -euo pipefail
 
 die() {
@@ -26,6 +27,8 @@ PLATFORM=$2
 OUTFILE=$3
 TRIVY_BIN=${TRIVY_BIN:-trivy}
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=hack/security/trivy-lib.sh
+source "${ROOT}/hack/security/trivy-lib.sh"
 TRIVYIGNORE=${TRIVYIGNORE:-${ROOT}/.trivyignore.yaml}
 
 [ -n "${IMAGE_REF}" ] || die "IMAGE_REF must not be empty"
@@ -41,13 +44,7 @@ else
   command -v "${TRIVY_BIN}" >/dev/null || die "Trivy is required (set TRIVY_BIN or install trivy)"
 fi
 
-# TRIVY_BIN names the binary and is not a Trivy setting; no script or workflow here sets any other TRIVY_ variable.
-for name in $(compgen -e); do
-  case "${name}" in
-    TRIVY_BIN) ;;
-    TRIVY_*) die "${name} is set; the scan refuses every TRIVY_* variable but TRIVY_BIN (Trivy reads them)" ;;
-  esac
-done
+refuse_trivy_env
 
 # An empty --ignorefile turns Trivy's ignore file off. A path given with --ignorefile that does not exist stops Trivy
 # with "ignore file not found" (its report flags check that before reading the file), so an absent file is passed as

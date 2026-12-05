@@ -223,7 +223,8 @@ else
   echo "ok: a trivy.yaml where the scan runs is not loaded"
 fi
 rm "${SCAN_DIR}/trivy.yaml"
-expect fail "TRIVY_VEX is refused before Trivy runs" "TRIVY_VEX is set; the scan refuses every TRIVY_* variable" \
+expect fail "TRIVY_VEX is refused before Trivy runs" \
+  "TRIVY_VEX is set; Trivy runs here with no TRIVY_* variable but TRIVY_BIN" \
   scan "${ROOT}/.trivyignore.yaml" TRIVY_VEX=/tmp/vex.json
 no_trivy "TRIVY_VEX was set"
 expect fail "TRIVY_IGNORE_STATUS is refused before Trivy runs" "TRIVY_IGNORE_STATUS is set" \

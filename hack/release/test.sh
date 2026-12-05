@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests of the release scripts against fakes: the gate's check-ci.sh and check-release.sh against a fake gh that answers
-# from JSON this script writes, and push-xpkg.sh's digest binding against a fake crossplane CLI and a fake crane. Each
+# from JSON this script writes, push-xpkg.sh's digest binding against a fake crossplane CLI and a fake crane, and
+# sbom.sh's Trivy invocation against a fake Trivy. Each
 # case states what the script must do: pass, or fail with a message that names the reason.
 #
 # Usage: test.sh (make test-scripts). Needs bash and jq.
@@ -307,6 +308,68 @@ expect fail "the index lacks a platform" "the image index holds linux/amd64 linu
 tar -cf "${WORK}/not-oci.tar" -C "${OCI}" index.json
 expect fail "an archive without blobs" "has no blobs/sha256/ members" \
   compare "${WORK}/not-oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
+
+# sbom.sh against a fake Trivy that logs its arguments to FAKE_TRIVY_LOG, one per line, and writes an SBOM of
+# FAKE_SBOM_PACKAGES packages (default 1). Like Trivy, it loads its config file (--config, default trivy.yaml in the
+# working directory) unless the path is empty, and logs that it did.
+cat >"${WORK}/trivy" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"${FAKE_TRIVY_LOG}"
+config=trivy.yaml
+out=/dev/null
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) out=$2 ;;
+    --config) config=$2 ;;
+  esac
+  shift
+done
+if [ -n "${config}" ] && [ -f "${config}" ]; then echo "loaded config ${config}" >>"${FAKE_TRIVY_LOG}"; fi
+jq -n --argjson n "${FAKE_SBOM_PACKAGES:-1}" '{spdxVersion: "SPDX-2.3", packages: [range($n) | {name: "p"}]}' >"${out}"
+EOF
+chmod +x "${WORK}/trivy"
+SBOM_DIR="${WORK}/sbom"
+mkdir -p "${SBOM_DIR}"
+touch "${SBOM_DIR}/provider-amd64.xpkg"
+# sbom [VAR=VALUE]...: sbom.sh on SBOM_DIR's package with the fake Trivy and those variables; then prints the fake's
+# log (its arguments, one per line, and a loaded config).
+sbom() {
+  rm -f "${WORK}/trivy.log" "${WORK}/sbom.json"
+  env "$@" TRIVY_BIN="${WORK}/trivy" FAKE_TRIVY_LOG="${WORK}/trivy.log" \
+    "${HERE}/sbom.sh" "${SBOM_DIR}/provider-amd64.xpkg" "${WORK}/sbom.json" || return
+  cat "${WORK}/trivy.log"
+}
+# sbom_args: the fake's arguments on one line, an empty one as ''.
+sbom_args() { sbom "$@" | grep -v '^loaded config' | sed "s/^$/''/" | tr '\n' ' '; }
+# no_trivy NAME: fails the case NAME if Trivy ran in the last sbom.
+no_trivy() {
+  [ ! -f "${WORK}/trivy.log" ] || { echo "FAIL: $1: Trivy ran" >&2; failures=$((failures + 1)); }
+}
+
+expect pass "the SBOM's Trivy loads no config file and reads the package by name" \
+  "image --config '' --input provider-amd64.xpkg --format spdx-json --output ${WORK}/sbom.json" sbom_args
+# A trivy.yaml where Trivy runs, which it would load by default; the fake logs loading it.
+printf 'pkg:\n  types: [os]\n' >"${SBOM_DIR}/trivy.yaml"
+fake_default() {
+  (cd "${SBOM_DIR}" && FAKE_TRIVY_LOG="${WORK}/trivy.log" "${WORK}/trivy" image x) && cat "${WORK}/trivy.log"
+}
+expect pass "the fake Trivy loads a trivy.yaml by default" "loaded config trivy.yaml" fake_default
+out=$(sbom 2>&1) || true
+if grep -q '^loaded config' <<<"${out}" || ! grep -qx -- --config <<<"${out}"; then
+  echo "FAIL: the SBOM's Trivy loads a trivy.yaml where it runs: ${out}" >&2
+  failures=$((failures + 1))
+else
+  echo "ok: the SBOM's Trivy does not load a trivy.yaml where it runs"
+fi
+rm "${SBOM_DIR}/trivy.yaml"
+expect fail "TRIVY_SKIP_FILES is refused before the SBOM's Trivy runs" \
+  "TRIVY_SKIP_FILES is set; Trivy runs here with no TRIVY_* variable but TRIVY_BIN" sbom TRIVY_SKIP_FILES=usr/bin/x
+no_trivy "TRIVY_SKIP_FILES was set"
+expect fail "TRIVY_PKG_TYPES is refused before the SBOM's Trivy runs" "TRIVY_PKG_TYPES is set" sbom TRIVY_PKG_TYPES=os
+no_trivy "TRIVY_PKG_TYPES was set"
+expect pass "TRIVY_BIN, the only TRIVY_ variable allowed, passes" "--config" sbom TRIVY_BIN=unused
+expect fail "an SBOM without packages" "Trivy wrote no SPDX SBOM of ${SBOM_DIR}/provider-amd64.xpkg" \
+  sbom FAKE_SBOM_PACKAGES=0
 
 [ "${failures}" -eq 0 ] || { echo "${failures} case(s) failed" >&2; exit 1; }
 echo "all release script cases passed"
