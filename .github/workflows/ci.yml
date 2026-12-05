@@ -219,8 +219,9 @@ jobs:
   # the fake API's logs (.cache/e2e/*.log) are kept as an artifact.
   e2e:
     runs-on: ubuntu-26.04
-    # Above make e2e's own go test -timeout (30m), so a hung test fails and leaves its logs before the job is cancelled.
-    timeout-minutes: 40
+    # Above make e2e's own go test -timeout (35m) plus the kind cluster's creation, so a hung test fails and leaves its
+    # logs before the job is cancelled.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
