@@ -1,0 +1,21 @@
+name: Question
+description: Ask how to do something with the provider, when the README does not answer it.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If the README answers your question only in part, say which section you read: that is a docs gap worth
+        fixing. Redact API keys and workspace identifiers.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What you want to do, and where you are stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: The provider and Crossplane versions, and the manifests that matter, redacted.

@@ -1,0 +1,27 @@
+# How GitHub groups a release's generated notes (the release workflow asks for them). A pull request goes under the
+# first category whose label it has. Labels are set on the pull request by hand (CONTRIBUTING.md); Renovate sets
+# dependencies on its own. The repository has bug, enhancement and documentation; the owner creates breaking-change,
+# dependencies and release (RELEASING.md).
+changelog:
+  exclude:
+    labels:
+      - release
+  categories:
+    - title: Breaking changes
+      labels:
+        - breaking-change
+    - title: Features
+      labels:
+        - enhancement
+    - title: Fixes
+      labels:
+        - bug
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Dependencies
+      labels:
+        - dependencies
+    - title: Other changes
+      labels:
+        - "*"

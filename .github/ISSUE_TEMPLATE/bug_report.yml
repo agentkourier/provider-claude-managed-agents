@@ -1,0 +1,67 @@
+name: Bug report
+description: The provider does something it should not, or fails to do what the README says.
+labels: [bug]
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **A security problem does not go here:** report it privately, as
+        [SECURITY.md](https://github.com/agentkourier/provider-claude-managed-agents/blob/main/SECURITY.md) says.
+
+        Redact API keys, Secret values and workspace identifiers from everything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The package tag or digest from `kubectl get providers`, or the commit for a build from source.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: crossplane
+    attributes:
+      label: Crossplane version
+      placeholder: v2.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Resource kind
+      multiple: true
+      options:
+        - Agent
+        - Environment
+        - Vault
+        - VaultCredential
+        - Skill
+        - MemoryStore
+        - ProviderConfig or ClusterProviderConfig
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest steps that show it.
+  - type: textarea
+    id: manifests
+    attributes:
+      label: Manifests and status
+      description: The managed resource's spec and `status.conditions`, redacted.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >-
+        The provider's log lines around the failure, redacted: `kubectl -n <Crossplane's namespace> logs -l
+        pkg.crossplane.io/provider=<your Provider's name> --tail=200`. The `--debug` flag, set in a
+        DeploymentRuntimeConfig, logs more.
+      render: text
