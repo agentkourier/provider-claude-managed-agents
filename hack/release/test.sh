@@ -367,7 +367,7 @@ expect fail "TRIVY_SKIP_FILES is refused before the SBOM's Trivy runs" \
 no_trivy "TRIVY_SKIP_FILES was set"
 expect fail "TRIVY_PKG_TYPES is refused before the SBOM's Trivy runs" "TRIVY_PKG_TYPES is set" sbom TRIVY_PKG_TYPES=os
 no_trivy "TRIVY_PKG_TYPES was set"
-expect pass "TRIVY_BIN, the only TRIVY_ variable allowed, passes" "--config" sbom TRIVY_BIN=unused
+expect pass "a variable that only contains TRIVY_ is not refused" "--config" sbom MY_TRIVY_PKG_TYPES=os
 expect fail "an SBOM without packages" "Trivy wrote no SPDX SBOM of ${SBOM_DIR}/provider-amd64.xpkg" \
   sbom FAKE_SBOM_PACKAGES=0
 

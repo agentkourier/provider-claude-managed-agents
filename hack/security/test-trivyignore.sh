@@ -232,8 +232,8 @@ expect fail "TRIVY_IGNORE_STATUS is refused before Trivy runs" "TRIVY_IGNORE_STA
 no_trivy "TRIVY_IGNORE_STATUS was set"
 expect fail "TRIVY_CONFIG is refused too" "TRIVY_CONFIG is set" \
   scan "${ROOT}/.trivyignore.yaml" TRIVY_CONFIG=trivy.yaml
-expect pass "TRIVY_BIN, the only TRIVY_ variable allowed, passes" "--config ''" \
-  scan "${ROOT}/.trivyignore.yaml" TRIVY_BIN=unused
+expect pass "a variable that only contains TRIVY_ is not refused" "--config ''" \
+  scan "${ROOT}/.trivyignore.yaml" MY_TRIVY_VEX=/tmp/vex.json
 
 [ "${failures}" -eq 0 ] || { echo "${failures} case(s) failed" >&2; exit 1; }
 echo "all Trivy ignore policy cases passed"
