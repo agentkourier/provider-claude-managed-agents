@@ -86,18 +86,19 @@ func ignoredBy(resource string, path []string) ([]string, bool) {
 }
 
 // safelyIgnored reports whether path is under an attribute the resource's
-// late-init ignores that is optional and computed, or required. Left out of
-// the spec, an optional and computed attribute keeps the API's value; a
-// required one is never left out, as the CRD takes it from forProvider or
-// initProvider. An optional attribute that is not computed is not safe to
-// ignore: left out of the spec, Terraform plans it null.
+// late-init ignores that is optional and computed, or required and top-level.
+// Left out of the spec, an optional and computed attribute keeps the API's
+// value; a top-level required one is never left out, as the CRD requires it
+// in forProvider or initProvider (Upjet makes a nested required attribute
+// optional in the CRD). An optional attribute that is not computed is not
+// safe to ignore: left out of the spec, Terraform plans it null.
 func safelyIgnored(b tfBlock, resource string, path []string) bool {
 	at, ok := ignoredBy(resource, path)
 	if !ok {
 		return false
 	}
 	a, ok := attributeAt(b, at)
-	return ok && (a.Required || a.Optional && a.Computed)
+	return ok && (a.Required && len(at) == 1 || a.Optional && a.Computed)
 }
 
 // attributeAt returns the attribute at path under b.
@@ -124,7 +125,8 @@ func attributeAt(b tfBlock, path []string) (tfAttribute, bool) {
 // late-init allocates such a parent and skips the empty variant;
 // lateinit.Connecter copies it. Each must be one of:
 //   - in LateInitializer.IgnoredFields, or under an attribute that is, when
-//     that attribute is optional and computed or required (safelyIgnored);
+//     that attribute is optional and computed, or required and top-level
+//     (safelyIgnored);
 //   - covered by a case in adoptionCases, which proves the value survives
 //     adoption.
 //
@@ -203,10 +205,10 @@ func emptyVariantParents(b tfBlock, prefix []string) []emptyVariantParent {
 // sensitive attribute the spec sets, nested under another attribute. The API
 // never returns its value, so late-init would copy its parent without it, and
 // the next update would remove the value. Each must be one of:
-//   - under a path the resource's late-init ignores that is required, or
-//     optional and computed (safelyIgnored): the spec always holds a required
-//     one, and Terraform keeps the API's value of an optional and computed one
-//     the spec leaves out;
+//   - under a path the resource's late-init ignores that is required and
+//     top-level, or optional and computed (safelyIgnored): the spec always
+//     holds a top-level required one, and Terraform keeps the API's value of
+//     an optional and computed one the spec leaves out;
 //   - under an ignored path that is optional and not computed, reached through
 //     objects alone, and in the kind's connection details mapping: left out of
 //     both spec.forProvider and spec.initProvider while the object holds a
@@ -332,7 +334,9 @@ func mustField(t *testing.T, v any, name string) reflect.StructField {
 // LateInitializer.IgnoredFields. Late-init does not copy an ignored path into
 // a spec that leaves it out, so Terraform plans it from the spec. Each must be
 // one of:
-//   - required: the spec always holds it, from forProvider or initProvider;
+//   - required and top-level: the CRD requires it in forProvider or
+//     initProvider, so the spec always holds it (Upjet makes a nested
+//     required attribute optional in the CRD, so that guarantees nothing);
 //   - optional and computed: left out, Terraform keeps the API's value;
 //   - optional and not computed, above a Secret reference of the kind's
 //     connection details mapping, and reached through single objects:
@@ -361,7 +365,7 @@ func TestLateInitIgnoresAreSafe(t *testing.T) {
 			switch {
 			case !ok:
 				t.Errorf("%s.%s is ignored by late-init but not in the schema", name, f)
-			case a.Required, a.Optional && a.Computed:
+			case a.Required && len(path) == 1, a.Optional && a.Computed:
 			case !aboveRef(mappings[name], f):
 				t.Errorf("%s.%s is ignored by late-init, optional and not computed, and above no Secret reference, so the connecter does not refuse a spec that leaves it out: an update would remove it", name, f)
 			case !throughObjects(schemas[name], path):

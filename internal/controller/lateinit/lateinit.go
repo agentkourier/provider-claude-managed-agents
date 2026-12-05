@@ -382,7 +382,7 @@ func (c client) refuseDeclaredTwice(mapping map[string]string, u map[string]any)
 		return nil
 	}
 	return fmt.Errorf("refusing to merge %[1]s: the spec declares %[1]s in both spec.forProvider and spec.initProvider, "+
-		"which Upjet merges element by element in order, so an update could drop, repeat or swap them; declare them "+
+		"which Upjet merges element by element in order, so a create or update could drop, repeat or swap them; declare them "+
 		"in one of the two: move them from spec.initProvider to spec.forProvider to manage them", strings.Join(twice, ", "))
 }
 
