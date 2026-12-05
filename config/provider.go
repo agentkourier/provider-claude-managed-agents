@@ -153,9 +153,18 @@ func configure(p *ujconfig.Provider) {
 
 	p.AddResourceConfigurator("anthropic_beta_skill", configureSkill)
 
+	// VaultCredential: auth is not late-initialized. It is required, so the
+	// spec always holds it, in forProvider or initProvider. Held in
+	// forProvider, late-init leaves it alone anyway (it does not descend
+	// into an object the spec sets). Held only in initProvider, late-init
+	// would copy it into forProvider without its Secret references, a
+	// required one as one with no name, which the preflight check then
+	// refuses on every Connect; left out of forProvider, auth is planned
+	// from initProvider, whose fields Upjet does not update.
 	p.AddResourceConfigurator("anthropic_beta_vault_credential", func(r *ujconfig.Resource) {
 		r.References["vault_id"] = ujconfig.Reference{
 			TerraformName: "anthropic_beta_vault",
 		}
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "auth")
 	})
 }
