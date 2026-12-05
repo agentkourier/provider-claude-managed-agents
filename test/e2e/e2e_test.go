@@ -9,12 +9,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	xpmeta "github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	corev1 "k8s.io/api/core/v1"
@@ -421,8 +423,42 @@ func agentsNamed(name string) []string {
 	return out
 }
 
-// restartMidCreate kills the provider while a create is held in the fake,
-// starts it again, and checks the resource ends with exactly one agent.
+// agentCreates returns the agent creates the fake has had, dropped ones
+// included.
+func agentCreates() int {
+	n := 0
+	for _, r := range e2e.api.Requests() {
+		if r.Kind == fakeapi.Agents && r.Method == http.MethodPost && r.Path == "/v1/agents" {
+			n++
+		}
+	}
+	return n
+}
+
+// droppedAgentCreates returns the agent creates the fake dropped because
+// their client went away while held.
+func droppedAgentCreates() int {
+	n := 0
+	for _, r := range e2e.api.Requests() {
+		if r.Kind == fakeapi.Agents && r.Dropped {
+			n++
+		}
+	}
+	return n
+}
+
+// errCreateIncomplete is how Crossplane's reconciler starts Synced=False for
+// a create whose result it never recorded.
+const errCreateIncomplete = "cannot determine creation result"
+
+// restartMidCreate kills the provider while an agent's create is held in the
+// fake, and starts it again. The create is synchronous: Crossplane recorded
+// external-create-pending before the call and nothing after it, so the
+// restarted provider stops at "cannot determine creation result" rather than
+// create again, whether or not the API had made the agent. It never
+// duplicates. A person then resolves it, as the message says: with the agent's
+// ID as the external name when the API made one, or by removing the pending
+// annotation when it did not.
 func restartMidCreate(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -434,15 +470,9 @@ func restartMidCreate(t *testing.T) {
 		{"restart-committed", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.afterCommit && os.Getenv("E2E_RESTART_COMMITTED") == "" {
-				// Known gap: with Upjet's async create, external-create-succeeded
-				// is recorded before the API call returns, so a provider that
-				// dies after the API created the agent but before its ID was
-				// recorded creates a second agent once the 30s creation grace
-				// period ends. Seen in every run that included this case.
-				t.Skip("known gap: a committed create whose response is lost makes a duplicate; set E2E_RESTART_COMMITTED=1 to run")
-			}
+			creates, dropped := agentCreates(), droppedAgentCreates()
 			h := e2e.api.HoldCreates(fakeapi.Agents, tc.afterCommit)
+			// Cleanup on failure only; each path below releases it itself.
 			defer h.Release()
 			mg := create2(t, agentCase.newMR(tc.name))
 			select {
@@ -450,23 +480,65 @@ func restartMidCreate(t *testing.T) {
 			case <-time.After(2 * time.Minute):
 				t.Fatal("the create never reached the API")
 			}
-			// Upjet's create is asynchronous: the reconciler records
-			// external-create-succeeded as soon as it has started the
-			// create, while the API call is still in flight. Kill the
-			// provider in that window.
-			eventually(t, time.Minute, "external-create-succeeded", func() (bool, string) {
-				get(t, mg)
-				return mg.GetAnnotations()["crossplane.io/external-create-succeeded"] != "", ""
-			})
+			// The reconciler writes external-create-pending before it calls
+			// Create, so it is already stored.
+			get(t, mg)
+			if mg.GetAnnotations()[xpmeta.AnnotationKeyExternalCreatePending] == "" {
+				t.Fatalf("no %s annotation while the create is in flight", xpmeta.AnnotationKeyExternalCreatePending)
+			}
 			e2e.provider.kill()
+			if !tc.afterCommit {
+				// net/http ends the held request's context only once it sees
+				// the connection close, after the kill returns. Released
+				// before that, the hold would let the dead provider's create
+				// through.
+				eventually(t, time.Minute, "the fake to drop the held create", func() (bool, string) {
+					return droppedAgentCreates() > dropped, ""
+				})
+			}
 			h.Release()
 			if err := e2e.provider.start(); err != nil {
 				t.Fatalf("restarting the provider: %v", err)
 			}
+			eventually(t, 2*time.Minute, "Synced=False: "+errCreateIncomplete, func() (bool, string) {
+				get(t, mg)
+				c := mg.GetCondition(xpv2.TypeSynced)
+				return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, errCreateIncomplete), conditions(mg)
+			})
+			// The reconciler does not requeue it: across a poll and more,
+			// nothing more is created.
+			time.Sleep(poll + 10*time.Second)
+			if got := agentCreates() - creates; got != 1 {
+				t.Errorf("%d agent creates before it is resolved, want only the one in flight", got)
+			}
+			live := agentsNamed(tc.name)
+			if want := map[bool]int{false: 0, true: 1}[tc.afterCommit]; len(live) != want {
+				t.Fatalf("live agents named %s: %v, want %d", tc.name, live, want)
+			}
+
+			// Resolve it as a person would.
+			change(t, mg, func() {
+				a := mg.GetAnnotations()
+				delete(a, xpmeta.AnnotationKeyExternalCreatePending)
+				if tc.afterCommit {
+					a[xpmeta.AnnotationKeyExternalName] = live[0]
+				} else {
+					// The controller ignores a change to the pending
+					// annotation alone, so the person makes another one.
+					a["e2e.agentkourier.dev/resolved"] = "true"
+				}
+				mg.SetAnnotations(a)
+			})
 			id := ready(t, mg)
 			settle(t, id)
 			if got := agentsNamed(tc.name); len(got) != 1 || got[0] != id {
 				t.Errorf("live agents named %s: %v, want exactly [%s]", tc.name, got, id)
+			}
+			if tc.afterCommit && id != live[0] {
+				t.Errorf("external name %s, want the agent the API made, %s", id, live[0])
+			}
+			if want := map[bool]int{false: 2, true: 1}[tc.afterCommit]; agentCreates()-creates != want {
+				t.Errorf("%d agent creates in all, want %d", agentCreates()-creates, want)
 			}
 		})
 	}
