@@ -84,8 +84,8 @@ xpkg: image ## Build the Crossplane package from package/ with that image embedd
 lint-workflows: ## Lint .github/workflows with zizmor after proving its policy fails each unsafe fixture (pinned zizmor unless ZIZMOR_BIN is set; needs jq)
 	hack/security/lint-workflows.sh
 
-test-scripts: ## Test the release gate scripts (hack/release) against a fake gh
+test-scripts: ## Test the release scripts (hack/release) against fakes: the gate's gh, and the package push's CLI and crane
 	hack/release/test.sh
 
-release-dry-run: ## Build, check and scan the multi-arch image and packages as a release would, push and sign nothing (VERSION=vX.Y.Z; Docker, jq)
+release-dry-run: ## Build, check, scan and SBOM the multi-arch image and packages as a release would, push and sign nothing (VERSION=vX.Y.Z; Docker, jq)
 	DRY_RUN=1 VERSION="$(VERSION)" hack/release/release.sh

@@ -4,6 +4,7 @@ go 1.27.4
 
 tool (
 	github.com/crossplane/cli/v2/cmd/crossplane
+	github.com/google/go-containerregistry/cmd/crane
 	golang.org/x/vuln/cmd/govulncheck
 )
 

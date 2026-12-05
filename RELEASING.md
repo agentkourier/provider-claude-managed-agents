@@ -2,14 +2,17 @@
 
 A release is a pushed tag `vX.Y.Z` (or `vX.Y.Z-rc.1`). It publishes two things, each for linux/amd64 and linux/arm64:
 
-- the Crossplane package `ghcr.io/agentkourier/provider-claude-managed-agents:vX.Y.Z`, what a cluster installs. Its
-  image is the controller image with the package's metadata and CRDs added as a layer (`crossplane xpkg build
-  --embed-runtime-image`), and Crossplane runs the package image itself as the provider's pod;
+- the Crossplane package `ghcr.io/agentkourier/provider-claude-managed-agents:vX.Y.Z`, what a cluster installs: an
+  index of one package per platform. Each package's image is the controller image with the package's metadata and CRDs
+  added as a layer (`crossplane xpkg build --embed-runtime-image`), and Crossplane runs the package image itself as the
+  provider's pod. Each platform package carries an SPDX SBOM, and the index and each platform package an SLSA
+  provenance, as cosign attestations;
 - the controller image `ghcr.io/agentkourier/provider-claude-managed-agents/controller:vX.Y.Z`, the same build on its own,
-  with SBOM and provenance attestations.
+  with BuildKit's SBOM and provenance attestations.
 
 They are separate repositories because both carry the release's tag. Both are signed with cosign keyless by the tag's
-release workflow, and the GitHub Release names both digests.
+release workflow (the package recursively: the index and each platform package), and the GitHub Release names both
+digests.
 
 ## Cut a release
 
@@ -41,21 +44,33 @@ A prerelease tag (`vX.Y.Z-rc.1`, anything with a `-`) makes a GitHub Release mar
   workflow's own token and runs `hack/release/release.sh` with `PUSH=1`. For each platform the script builds the image
   alone, checks it (runs as 65532:65532, is the platform asked for, sets no `ANTHROPIC_*` variable, and on the runner's
   own platform shows `--poll=5m` in `--help`), scans it with the pinned Trivy (`HIGH` and `CRITICAL` fail, fixed or
-  not), builds that platform's package with the image embedded, and checks that the package holds `package/`'s
-  Provider metadata and exactly its CRDs (`hack/release/check-xpkg.sh`). Only when every platform passed does it push:
-  the multi-platform image with `--sbom=true --provenance=mode=max`, then the platforms' packages as one index
-  (`crossplane xpkg push`, which reads the login's Docker credentials). It writes both digests to `_output/release/`.
-- `sign` (`packages: write`, `id-token: write`): `cosign sign` on the image digest and the package digest. Nothing
-  else holds `id-token: write`.
-- `verify` (`packages: read`): `cosign verify` of both digests against the identity
+  not), builds that platform's package with the image embedded, checks that the package holds `package/`'s Provider
+  metadata and exactly its CRDs (`hack/release/check-xpkg.sh`), and has Trivy write the package file's SPDX SBOM. Only
+  when every platform passed does it push: the multi-platform image with `--sbom=true --provenance=mode=max`, then the
+  platforms' packages as one index (`hack/release/push-xpkg.sh`, below). It writes the digests to `_output/release/`
+  and keeps the SBOMs as the run's `package-sboms` artifact.
+- `sign` (`packages: write`, `id-token: write`): `cosign sign` on the image digest, and `cosign sign --recursive` on the
+  package's index digest, which signs each platform package too. Then `cosign attest`: each platform package's SBOM
+  (`--type spdxjson`) on that package's digest, and an SLSA v1 provenance (`--type slsaprovenance1`) on the index and on
+  each platform package. The job writes the provenance from its own run: the builder is the tagged release workflow, the
+  source is the repository at the tag and commit, and the invocation is the run; the signing certificate records the
+  same workflow, ref, commit and run. Nothing else holds `id-token: write`, and the job runs no repository code.
+- `verify` (`packages: read`): `cosign verify` of the image, the package's index and each platform package, and
+  `cosign verify-attestation` of the provenance on the index and each platform package and of the SBOM on each
+  platform package, all against the identity
   `https://github.com/agentkourier/provider-claude-managed-agents/.github/workflows/release.yml@refs/tags/<tag>` and the
   issuer `https://token.actions.githubusercontent.com`.
 - `publish` (`contents: write`, no checkout): creates the GitHub Release with GitHub's generated notes (grouped by the
   labels in `.github/release.yml`) and a "Verified artifacts" section naming both digests. A re-run finds the release
   and leaves it if it names the same digests, and fails if it names others.
 
-The package's tag is read back from GHCR after the push (`crossplane xpkg push` prints no digest), so the digest
-signed is the index the registry holds under the tag at that moment.
+`crossplane xpkg push` writes each platform's package by digest and then the index under the tag, and prints no
+digest: with `--verbose` it logs each package's reference by digest, never the index's. So `push-xpkg.sh` reads the tag
+back once with `crane manifest` (crane is built from `tools/go.mod`, like the crossplane CLI) and takes it only if it is
+an OCI index whose manifests are exactly the package digests xpkg push logged. The digest the workflow signs is the
+sha256 of those bytes, so it names an index over the packages this run pushed and nothing else; if the tag was moved
+in between to a manifest, or to an index of other packages, the build fails. `make test-scripts` tests that check
+against a fake CLI and a fake crane.
 
 ## Dry run
 
@@ -66,9 +81,10 @@ BUILDER=provider-claude-managed-agents-release make release-dry-run VERSION=v0.0
 
 `DRY_RUN=1` runs every build, check and scan the workflow's `PUSH=1` runs, for both platforms, and pushes and signs
 nothing: the multi-platform image goes to an OCI archive and the packages stay files, all under `_output/release/`
-with the Trivy reports. A multi-platform build with attestations needs a `docker-container` builder (Docker's default
-`docker` driver cannot export one without the containerd image store). The Go build cross-compiles, so no emulation is
-needed; the `--help` check runs only on the host's own platform.
+with the Trivy reports and the packages' SBOMs (`sbom-<arch>.spdx.json`). `PUSH=1` needs two platforms or more, the
+default; a dry run takes one. A multi-platform build with attestations needs a `docker-container` builder (Docker's
+default `docker` driver cannot export one without the containerd image store). The Go build cross-compiles, so no
+emulation is needed; the `--help` check runs only on the host's own platform.
 
 `PUSH=1` pushes, and only with explicit `REGISTRY` and `PACKAGE` repositories (no defaults), a clean tree, the tag at
 `HEAD` and a registry login you made yourself. The workflow is the normal way.
@@ -84,16 +100,31 @@ IMAGE=ghcr.io/agentkourier/provider-claude-managed-agents/controller
 PACKAGE_DIGEST=sha256:...
 IMAGE_DIGEST=sha256:...
 IDENTITY="https://github.com/agentkourier/provider-claude-managed-agents/.github/workflows/release.yml@refs/tags/${TAG}"
+ISSUER=https://token.actions.githubusercontent.com
 
 for ref in "$PACKAGE@$PACKAGE_DIGEST" "$IMAGE@$IMAGE_DIGEST"; do
-  cosign verify "$ref" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-identity "$IDENTITY"
+  cosign verify "$ref" --certificate-oidc-issuer "$ISSUER" --certificate-identity "$IDENTITY"
 done
 
+# The package: the provenance on the index, then each platform package's signature, provenance and SBOM.
+cosign verify-attestation "$PACKAGE@$PACKAGE_DIGEST" --type slsaprovenance1 \
+  --certificate-oidc-issuer "$ISSUER" --certificate-identity "$IDENTITY"
+for digest in $(crane manifest "$PACKAGE@$PACKAGE_DIGEST" | jq -r '.manifests[].digest'); do
+  cosign verify "$PACKAGE@$digest" --certificate-oidc-issuer "$ISSUER" --certificate-identity "$IDENTITY"
+  for type in slsaprovenance1 spdxjson; do
+    cosign verify-attestation "$PACKAGE@$digest" --type "$type" \
+      --certificate-oidc-issuer "$ISSUER" --certificate-identity "$IDENTITY"
+  done
+done
+
+# The image's attestations are BuildKit's, in its index.
 docker buildx imagetools inspect "$IMAGE@$IMAGE_DIGEST" --format '{{ json .SBOM }}'
 docker buildx imagetools inspect "$IMAGE@$IMAGE_DIGEST" --format '{{ json .Provenance }}'
 ```
+
+`cosign verify-attestation` prints each attestation as a DSSE envelope; the statement is its base64 `payload`, and
+the SBOM or provenance is the statement's `predicate`. `crane` is go-containerregistry's CLI (`go build
+-modfile=tools/go.mod -o crane github.com/google/go-containerregistry/cmd/crane` builds the pinned one).
 
 The image's `org.opencontainers.image.revision` label names the tagged commit. Install the package by the digest you
 verified:

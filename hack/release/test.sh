@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests of the release gate scripts, check-ci.sh and check-release.sh, against a fake gh that answers from JSON this
-# script writes. Each case states what the gate must do: pass, or fail with a message that names the reason.
+# Tests of the release scripts against fakes: the gate's check-ci.sh and check-release.sh against a fake gh that answers
+# from JSON this script writes, and push-xpkg.sh's digest binding against a fake crossplane CLI and a fake crane. Each
+# case states what the script must do: pass, or fail with a message that names the reason.
 #
 # Usage: test.sh (make test-scripts). Needs bash and jq.
 set -euo pipefail
@@ -144,5 +145,96 @@ expect fail "the API refuses" "could not determine whether release v0.1.0 exists
 
 expect fail "a tag that is not a version" "TAG must be a version tag" release "${WORK}" main
 
+# push-xpkg.sh: the fake crossplane logs FAKE_PUSH_LOG on stderr and exits FAKE_PUSH_EXIT (default 0); the fake crane
+# prints FAKE_INDEX for `crane manifest`.
+cat >"${WORK}/crossplane" <<'EOF'
+#!/usr/bin/env bash
+cat "${FAKE_PUSH_LOG}" >&2
+exit "${FAKE_PUSH_EXIT:-0}"
+EOF
+cat >"${WORK}/crane" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = manifest ] || { echo "fake crane: unexpected $*" >&2; exit 2; }
+cat "${FAKE_INDEX}"
+EOF
+chmod +x "${WORK}/crossplane" "${WORK}/crane"
+PKG=ghcr.io/agentkourier/provider-claude-managed-agents
+AMD=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ARM=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+OTHER=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+touch "${WORK}/amd64.xpkg" "${WORK}/arm64.xpkg"
+
+# push_log REPOSITORY DIGEST...: xpkg push --verbose's log for packages pushed to REPOSITORY by those digests.
+push_log() {
+  local repo=$1 d
+  shift
+  for d in "$@"; do
+    printf '2026-12-05T09:27:10Z\tDEBUG\tPushed package\t{"path": "x.xpkg", "ref": "%s@%s"}\n' "${repo}" "${d}"
+  done
+  printf '2026-12-05T09:27:10Z\tDEBUG\tWrote OCI index\t{"ref": "%s:v0.1.0", "manifests": %d}\n' "${repo}" "$#"
+}
+
+# index_json MEDIA_TYPE ARCH=DIGEST...: a document of that media type listing those manifests.
+index_json() {
+  local mt=$1 m
+  shift
+  for m in "$@"; do
+    jq -n --arg a "${m%%=*}" --arg d "${m#*=}" '{mediaType: "application/vnd.docker.distribution.manifest.v2+json",
+      size: 2773, digest: $d, platform: {architecture: $a, os: "linux"}}'
+  done | jq -cs --arg mt "${mt}" '{schemaVersion: 2, mediaType: $mt, manifests: .}'
+}
+OCI_INDEX=application/vnd.oci.image.index.v1+json
+
+# push_case NAME LOG INDEX: a case directory holding xpkg push's log and what crane reads back for the tag.
+push_case() {
+  local d="${WORK}/$1"
+  mkdir -p "${d}"
+  printf '%s\n' "$2" >"${d}/log"
+  printf '%s' "$3" >"${d}/index"
+  echo "${d}"
+}
+
+# push DIR [EXIT]: push-xpkg.sh with DIR's log and index, the fake push exiting EXIT (default 0), writing into DIR.
+push() {
+  FAKE_PUSH_LOG="$1/log" FAKE_INDEX="$1/index" FAKE_PUSH_EXIT="${2:-0}" CROSSPLANE="${WORK}/crossplane" \
+    CRANE="${WORK}/crane" "${HERE}/push-xpkg.sh" "${PKG}:v0.1.0" "$1" "${WORK}/amd64.xpkg" "${WORK}/arm64.xpkg"
+}
+
+d=$(push_case push-ok "$(push_log "${PKG}" "${AMD}" "${ARM}")" "$(index_json "${OCI_INDEX}" amd64="${AMD}" arm64="${ARM}")")
+if command -v sha256sum >/dev/null; then want=$(sha256sum "${d}/index"); else want=$(shasum -a 256 "${d}/index"); fi
+want=sha256:${want%% *}
+expect pass "the tag's index lists exactly the pushed packages" "pushed ${PKG}@${want}" push "${d}"
+expect pass "the digest is the sha256 of the index read back" "${want}" cat "${d}/package-digest"
+expect pass "each platform's manifest is recorded" "linux/arm64 ${ARM}" cat "${d}/package-manifests"
+
+d=$(push_case push-extra "$(push_log "${PKG}" "${AMD}" "${ARM}")" \
+  "$(index_json "${OCI_INDEX}" amd64="${AMD}" arm64="${ARM}" arm64="${OTHER}")")
+expect fail "the tag's index lists a manifest this run did not push" "lists manifests other than the packages" push "${d}"
+
+d=$(push_case push-missing "$(push_log "${PKG}" "${AMD}" "${ARM}")" "$(index_json "${OCI_INDEX}" amd64="${AMD}")")
+expect fail "the tag's index lacks a pushed package" "lists manifests other than the packages" push "${d}"
+
+d=$(push_case push-replaced "$(push_log "${PKG}" "${AMD}" "${ARM}")" \
+  "$(index_json "${OCI_INDEX}" amd64="${OTHER}" arm64="${ARM}")")
+expect fail "the tag's index names another manifest" "lists manifests other than the packages" push "${d}"
+
+d=$(push_case push-not-index "$(push_log "${PKG}" "${AMD}" "${ARM}")" \
+  "$(index_json application/vnd.oci.image.manifest.v1+json amd64="${AMD}" arm64="${ARM}")")
+expect fail "the tag holds something other than an OCI index" "is not an OCI image index" push "${d}"
+
+d=$(push_case push-other-repo "$(push_log ghcr.io/someone/else "${AMD}" "${ARM}")" \
+  "$(index_json "${OCI_INDEX}" amd64="${AMD}" arm64="${ARM}")")
+expect fail "the log names another repository" "logged 0 package digest(s)" push "${d}"
+
+d=$(push_case push-one-logged "$(push_log "${PKG}" "${AMD}")" "$(index_json "${OCI_INDEX}" amd64="${AMD}" arm64="${ARM}")")
+expect fail "the log names fewer packages than were pushed" "logged 1 package digest(s)" push "${d}"
+
+d=$(push_case push-failed "$(push_log "${PKG}" "${AMD}")" "")
+expect fail "xpkg push fails" "crossplane xpkg push to ${PKG}:v0.1.0 failed" push "${d}" 1
+
+expect fail "a single package" "two packages or more" \
+  env CROSSPLANE="${WORK}/crossplane" CRANE="${WORK}/crane" "${HERE}/push-xpkg.sh" "${PKG}:v0.1.0" "${WORK}" \
+  "${WORK}/amd64.xpkg"
+
 [ "${failures}" -eq 0 ] || { echo "${failures} case(s) failed" >&2; exit 1; }
-echo "all release gate cases passed"
+echo "all release script cases passed"

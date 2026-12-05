@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Build the provider's multi-architecture controller image and Crossplane package, check and scan every platform, and
 # with PUSH=1 push both. Behind .github/workflows/release.yml and `make release-dry-run`, so a human and the workflow
-# build the same artifacts. It signs nothing: the workflow's sign job does, by the digests this script writes.
+# build the same artifacts. It signs and attests nothing: the workflow's sign job does, by the digests this script
+# writes and with the package SBOMs it generates.
 #
 #   VERSION    the release tag, vX.Y.Z or vX.Y.Z-rc.1 (required); it becomes the binary's version and both tags
-#   PUSH       1 to push (the workflow). Needs REGISTRY and PACKAGE, a clean tree, the tag VERSION at HEAD, and a
-#              registry login (docker login; the crossplane CLI reads the same credentials)
+#   PUSH       1 to push (the workflow). Needs REGISTRY and PACKAGE, two platforms or more, a clean tree, the tag
+#              VERSION at HEAD, and a registry login (docker login; the crossplane CLI and crane read the same
+#              credentials)
 #   DRY_RUN    1 to run every build, check and scan PUSH=1 runs and push nothing: the image goes to an OCI archive and
 #              the packages stay as files. Exactly one of PUSH=1 and DRY_RUN=1 is required
 #   REGISTRY   the controller image's repository, e.g. ghcr.io/agentkourier/provider-claude-managed-agents/controller
@@ -20,10 +22,11 @@
 # For each platform it builds the image alone into the local image store and checks it: non-root (65532:65532), the
 # platform asked for, no ANTHROPIC_* variable in its environment, and on the host's own platform that `--help` shows
 # the 5m poll default. It then scans it with Trivy (HIGH and CRITICAL fail, fixed or not) and builds that platform's
-# package with the image embedded as its runtime, which check-xpkg.sh holds to package/'s metadata and CRDs. Only when
-# every platform passed does it build the multi-platform image, with SBOM and max-mode provenance, from the cache the
-# checks filled, and push it and the packages (one index over the platforms' packages). The digests go to
-# OUT/image-digest and OUT/package-digest.
+# package with the image embedded as its runtime, which check-xpkg.sh holds to package/'s metadata and CRDs, and Trivy
+# writes the package's SPDX SBOM to OUT/sbom-<arch>.spdx.json. Only when every platform passed does it build the
+# multi-platform image, with SBOM and max-mode provenance, from the cache the checks filled, and push it and the
+# packages (one index over the platforms' packages, push-xpkg.sh). The digests go to OUT/image-digest,
+# OUT/package-digest (the index) and OUT/package-manifests (each platform's package).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -69,6 +72,8 @@ if [ "${MODE}" = push ]; then
   [[ "${PACKAGE}" =~ ${REPO_RE} ]] ||
     die "PUSH=1 needs PACKAGE, a repository without a tag or scheme (got '${PACKAGE}')"
   [ "${REGISTRY}" != "${PACKAGE}" ] || die "REGISTRY and PACKAGE must differ: both would be tagged ${VERSION}"
+  [[ "${PLATFORMS}" == *,* ]] ||
+    die "PUSH=1 needs two platforms or more: xpkg push writes an index, and reports its packages' digests, only then"
   [ -z "${DIRTY}" ] || die "refusing to push from a working tree with uncommitted or untracked files"
   [ "$(git -C "${ROOT}" rev-parse -q --verify "refs/tags/${VERSION}^{commit}" || true)" = "${REVISION}" ] ||
     die "refusing to push: the tag ${VERSION} does not exist at HEAD (${REVISION})"
@@ -81,12 +86,16 @@ PACKAGE_NAME=${PACKAGE:-${NAME}-release-package}:${VERSION}
 
 mkdir -p "${OUT}"
 OUT=$(cd "${OUT}" && pwd)
-rm -f "${OUT}"/*.xpkg "${OUT}"/*.oci.tar "${OUT}"/*.sarif "${OUT}/metadata.json" "${OUT}/image-digest" "${OUT}/package-digest"
+rm -f "${OUT}"/*.xpkg "${OUT}"/*.oci.tar "${OUT}"/*.sarif "${OUT}"/sbom-*.spdx.json "${OUT}/metadata.json" \
+  "${OUT}/image-digest" "${OUT}/package-digest" "${OUT}/package-manifests" "${OUT}/package-index.json" \
+  "${OUT}/xpkg-push.log"
 
-# The crossplane CLI, built once from the tools module.
+# The crossplane CLI and crane, built once from the tools module.
 CROSSPLANE="${OUT}/bin/crossplane"
+CRANE="${OUT}/bin/crane"
 (cd "${ROOT}" && go build -modfile=tools/go.mod -o "${CROSSPLANE}" github.com/crossplane/cli/v2/cmd/crossplane)
-export CROSSPLANE
+(cd "${ROOT}" && go build -modfile=tools/go.mod -o "${CRANE}" github.com/google/go-containerregistry/cmd/crane)
+export CROSSPLANE CRANE
 
 if [ -z "${TRIVY_BIN:-}" ]; then
   TRIVY_BIN=$("${ROOT}/hack/security/install-trivy.sh" "${OUT}/bin")
@@ -162,6 +171,15 @@ check_platform() {
     --embed-runtime-image="${ref}" --package-file="${xpkg}"
   "${HERE}/check-xpkg.sh" "${xpkg}" | tail -1
   XPKGS+=("${xpkg}")
+
+  # The package's SBOM, which the release workflow attests on the platform's package digest. Trivy reads the file
+  # (a Docker image archive); the SPDX format turns its vulnerability scan off, so it needs no database.
+  echo "==> ${platform}: SBOM"
+  (cd "${OUT}" && "${TRIVY_BIN}" image --input "${xpkg##*/}" --format spdx-json --output "sbom-${arch}.spdx.json" \
+    --no-progress --quiet)
+  jq -e '.spdxVersion and (.packages | length > 0)' "${OUT}/sbom-${arch}.spdx.json" >/dev/null ||
+    die "${platform}: Trivy wrote no SPDX SBOM of ${xpkg}"
+  echo "    ok: OUT/sbom-${arch}.spdx.json, $(jq '.packages | length' "${OUT}/sbom-${arch}.spdx.json") packages"
 }
 
 XPKGS=()
@@ -182,19 +200,15 @@ image_digest=$(jq -r '."containerimage.digest" // empty' "${OUT}/metadata.json")
 [[ "${image_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "the build did not report an image digest in ${OUT}/metadata.json"
 echo "${image_digest}" >"${OUT}/image-digest"
 
-files=$(IFS=,; echo "${XPKGS[*]}")
 if [ "${MODE}" = push ]; then
   echo "==> pushing ${PACKAGE_NAME} (${PLATFORMS})"
-  "${CROSSPLANE}" xpkg push -f "${files}" "${PACKAGE_NAME}"
-  # xpkg push writes each platform's package by digest and then the index under the tag, and prints no digest; the
-  # registry's answer for the tag is the index it just wrote.
-  package_digest=$(docker buildx imagetools inspect "${PACKAGE_NAME}" --format '{{json .Manifest}}' | jq -r '.digest // empty')
-  [[ "${package_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "could not read the digest of ${PACKAGE_NAME}"
-  echo "${package_digest}" >"${OUT}/package-digest"
+  "${HERE}/push-xpkg.sh" "${PACKAGE_NAME}" "${OUT}" "${XPKGS[@]}"
+  [ "$(cut -d' ' -f1 "${OUT}/package-manifests" | sort)" = "$(printf '%s\n' "${PLATFORM_LIST[@]}" | sort)" ] ||
+    die "the package index's platforms ($(cut -d' ' -f1 "${OUT}/package-manifests" | xargs)) are not ${PLATFORMS}"
   echo "pushed ${REGISTRY}@${image_digest} (tag ${VERSION})"
-  echo "pushed ${PACKAGE}@${package_digest} (tag ${VERSION})"
 else
   echo "dry run: would push ${IMAGE_NAME} (${image_digest}) and ${PACKAGE_NAME} from:"
   for x in "${XPKGS[@]}"; do echo "  ${x#"${ROOT}"/}"; done
-  echo "dry run: the release workflow would then sign and verify both digests with cosign; nothing was pushed or signed"
+  echo "dry run: the release workflow would then sign both, attest each package's SBOM (OUT/sbom-*.spdx.json) and"
+  echo "the package's provenance, and verify them with cosign; nothing was pushed, signed or attested"
 fi
