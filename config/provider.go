@@ -52,11 +52,11 @@ var Kinds = map[string]string{
 }
 
 // frameworkIncludeList is the Terraform Plugin Framework include list: every
-// resource in Kinds, matched exactly.
+// resource in Kinds, matched exactly (the list holds regular expressions).
 func frameworkIncludeList() []string {
 	l := make([]string, 0, len(Kinds))
 	for name := range Kinds {
-		l = append(l, name+"$")
+		l = append(l, "^"+name+"$")
 	}
 	return l
 }
