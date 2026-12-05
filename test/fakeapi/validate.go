@@ -39,6 +39,10 @@ func validate(k Kind, in map[string]any, create bool) *apiError {
 		case k == Credentials && !create && immutableOnUpdate[unindexed(path)]:
 			return invalid("%s: cannot be changed after create", path)
 		case v != nil && unionPaths[unindexed(path)]:
+			if _, isArray := v.([]any); isArray {
+				// A union array: each element is checked on its own.
+				return nil
+			}
 			m, ok := v.(map[string]any)
 			if t, _ := m["type"].(string); !ok || t == "" {
 				return invalid("%s.type: field required", path)

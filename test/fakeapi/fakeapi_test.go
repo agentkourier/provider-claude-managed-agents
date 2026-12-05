@@ -498,6 +498,11 @@ func TestBodiesRefused(t *testing.T) {
 			t.Errorf("%s: %d %v, want 400", tc.name, code, out)
 		}
 	}
+	// Arrays of typed union elements go through.
+	c.okJSON("POST", "/v1/agents/"+agent, map[string]any{
+		"mcp_servers": []any{map[string]any{"type": "url", "name": "docs", "url": "https://mcp.example.test/"}},
+		"tools":       []any{map[string]any{"type": "mcp_toolset", "mcp_server_name": "docs"}},
+	})
 	if got := c.okJSON("GET", "/v1/agents/"+agent, nil)["multiagent"]; got != nil {
 		t.Errorf("multiagent = %v after refused updates, want unchanged null", got)
 	}
