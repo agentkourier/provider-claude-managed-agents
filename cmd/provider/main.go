@@ -125,9 +125,10 @@ func main() {
 
 	var clientOpts client.Options
 	if !*enableSecretCache {
-		// When secret caching is disabled (default), configure the
-		// client to bypass the cache for Secret objects. This means
-		// Get/List calls for Secrets will go directly to the API server.
+		// Secret caching is on by default (--enable-secret-cache=true).
+		// When it is turned off, configure the client to bypass the cache
+		// for Secret objects, so Get/List calls for Secrets go directly to
+		// the API server.
 		clientOpts = client.Options{
 			Cache: &client.CacheOptions{
 				DisableFor: []client.Object{&corev1.Secret{}},
@@ -174,13 +175,24 @@ func main() {
 	metrics.Registry.MustRegister(metricRecorder)
 	metrics.Registry.MustRegister(stateMetrics)
 
+	// The controllers and the setup function's pre-flight checks read the
+	// same management-policies switch: with it on, Upjet merges
+	// spec.initProvider into the parameters it sends, and the checks read
+	// them the same way.
+	flags := &feature.Flags{}
+	if *enableManagementPolicies {
+		flags.Enable(features.EnableBetaManagementPolicies)
+		log.Info("Beta feature enabled", "flag", features.EnableBetaManagementPolicies)
+	}
+	managementPolicies := flags.Enabled(features.EnableBetaManagementPolicies)
+
 	o := tjcontroller.Options{
 		Options: xpcontroller.Options{
 			Logger:                  log,
 			GlobalRateLimiter:       ratelimiter.NewGlobal(*maxReconcileRate),
 			PollInterval:            *pollInterval,
 			MaxConcurrentReconciles: *maxReconcileRate,
-			Features:                &feature.Flags{},
+			Features:                flags,
 			MetricOptions: &xpcontroller.MetricOptions{
 				PollStateMetricInterval: *pollStateMetricInterval,
 				MRMetrics:               metricRecorder,
@@ -191,13 +203,8 @@ func main() {
 		// The operation store keeps an async create's state across
 		// reconciles, so a create in flight is not started again.
 		OperationTrackerStore: tjcontroller.NewOperationStore(log),
-		SetupFn:               clients.TerraformSetupBuilder(),
+		SetupFn:               clients.TerraformSetupBuilder(managementPolicies),
 		StartWebhooks:         *certsDir != "",
-	}
-
-	if *enableManagementPolicies {
-		o.Features.Enable(features.EnableBetaManagementPolicies)
-		log.Info("Beta feature enabled", "flag", features.EnableBetaManagementPolicies)
 	}
 
 	if *enableChangeLogs {

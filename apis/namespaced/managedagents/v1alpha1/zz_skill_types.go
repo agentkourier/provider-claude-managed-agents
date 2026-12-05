@@ -14,36 +14,27 @@ import (
 
 type FileInitParameters struct {
 
-	// 8 text. Set exactly one of content and source.
-	// The file's content as UTF-8 text. Set exactly one of `content` and `source`.
+	// The file's content as UTF-8 text.
 	Content *string `json:"content,omitempty" tf:"content,omitempty"`
 
 	// skill/SKILL.md".
 	// Path of the file in the skill, such as `"my-skill/SKILL.md"`.
 	Path *string `json:"path,omitempty" tf:"path,omitempty"`
-
-	// Path of a file on disk to upload, such as `"${path.module}/files/template.xlsx"`. Use it for binary or large files. State stores only the file's SHA-256. Set exactly one of `content` and `source`.
-	Source *string `json:"source,omitempty" tf:"source,omitempty"`
 }
 
 type FileObservation struct {
 
-	// 8 text. Set exactly one of content and source.
-	// The file's content as UTF-8 text. Set exactly one of `content` and `source`.
+	// The file's content as UTF-8 text.
 	Content *string `json:"content,omitempty" tf:"content,omitempty"`
 
 	// skill/SKILL.md".
 	// Path of the file in the skill, such as `"my-skill/SKILL.md"`.
 	Path *string `json:"path,omitempty" tf:"path,omitempty"`
-
-	// Path of a file on disk to upload, such as `"${path.module}/files/template.xlsx"`. Use it for binary or large files. State stores only the file's SHA-256. Set exactly one of `content` and `source`.
-	Source *string `json:"source,omitempty" tf:"source,omitempty"`
 }
 
 type FileParameters struct {
 
-	// 8 text. Set exactly one of content and source.
-	// The file's content as UTF-8 text. Set exactly one of `content` and `source`.
+	// The file's content as UTF-8 text.
 	// +kubebuilder:validation:Optional
 	Content *string `json:"content,omitempty" tf:"content,omitempty"`
 
@@ -51,10 +42,6 @@ type FileParameters struct {
 	// Path of the file in the skill, such as `"my-skill/SKILL.md"`.
 	// +kubebuilder:validation:Optional
 	Path *string `json:"path" tf:"path,omitempty"`
-
-	// Path of a file on disk to upload, such as `"${path.module}/files/template.xlsx"`. Use it for binary or large files. State stores only the file's SHA-256. Set exactly one of `content` and `source`.
-	// +kubebuilder:validation:Optional
-	Source *string `json:"source,omitempty" tf:"source,omitempty"`
 }
 
 type SkillInitParameters struct {
@@ -104,11 +91,6 @@ type SkillObservation struct {
 	LatestVersionID *string `json:"latestVersionId,omitempty" tf:"latest_version_id,omitempty"`
 
 	Source *string `json:"source,omitempty" tf:"source,omitempty"`
-
-	// 256 of each file whose content comes from source, as lowercase hex, keyed by the file's path.
-	// The SHA-256 of each file whose content comes from `source`, as lowercase hex, keyed by the file's `path`.
-	// +mapType=granular
-	SourceSha256 map[string]*string `json:"sourceSha256,omitempty" tf:"source_sha256,omitempty"`
 
 	// (String) Object type.
 	// Object type.

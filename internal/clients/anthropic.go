@@ -44,9 +44,11 @@ type credentials struct {
 }
 
 // TerraformSetupBuilder returns the terraform.SetupFn that configures the
-// in-process Terraform provider from the managed resource's provider config.
-func TerraformSetupBuilder() terraform.SetupFn {
-	return func(ctx context.Context, c client.Client, mg resource.Managed) (terraform.Setup, error) {
+// in-process Terraform provider from the managed resource's provider config,
+// and runs WithPreflightChecks. managementPolicies is whether the controllers
+// run with management policies enabled.
+func TerraformSetupBuilder(managementPolicies bool) terraform.SetupFn {
+	return WithPreflightChecks(func(ctx context.Context, c client.Client, mg resource.Managed) (terraform.Setup, error) {
 		pcSpec, err := resolveProviderConfig(ctx, c, mg)
 		if err != nil {
 			return terraform.Setup{}, fmt.Errorf("cannot resolve provider config: %w", err)
@@ -63,7 +65,7 @@ func TerraformSetupBuilder() terraform.SetupFn {
 			Configuration:     cfg,
 			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
 		}, nil
-	}
+	}, managementPolicies)
 }
 
 // terraformConfiguration turns the credentials JSON into the Terraform

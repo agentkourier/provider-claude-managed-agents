@@ -20,6 +20,7 @@ import (
 	tjcontroller "github.com/crossplane/upjet/v2/pkg/controller"
 	"github.com/crossplane/upjet/v2/pkg/terraform"
 	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -27,6 +28,7 @@ import (
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced"
 	"github.com/agentkourier/provider-claude-managed-agents/config"
+	"github.com/agentkourier/provider-claude-managed-agents/internal/clients"
 )
 
 // fakeKey is not a key; the fake API never checks it.
@@ -146,33 +148,43 @@ func (f *fakeAgents) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply(map[string]any{"type": "error", "error": map[string]any{"type": "not_found_error", "message": "not found"}})
 }
 
-// harness drives one managed resource through Upjet's framework connector
-// the way the managed reconciler does, without a cluster.
+// harness drives one managed resource through Upjet's synchronous framework
+// connector, calling Connect, Observe, Create, Update and Delete in the order
+// the managed reconciler does, without a cluster. The generated controllers
+// use the asynchronous connector, which runs Create, Update and Delete in the
+// background; its Connect and Observe are the synchronous connector's.
 type harness struct {
 	t    *testing.T
 	mg   xpresource.Managed
+	kube client.Client
 	conn *tjcontroller.TerraformPluginFrameworkConnector
 }
 
 // newHarness connects mg's resource, as r configures it, to the API at url.
-func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string) *harness {
+// objs, such as Secrets, are in the cluster with mg. The setup function runs
+// the provider's pre-flight checks (clients.WithPreflightChecks) around a fixed
+// configuration, in place of reading a ProviderConfig.
+func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string, objs ...client.Object) *harness {
 	t.Helper()
 	s := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
 	if err := namespaced.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	kube := fake.NewClientBuilder().WithScheme(s).WithObjects(mg.(client.Object)).Build()
-	setup := func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
+	kube := fake.NewClientBuilder().WithScheme(s).WithObjects(append(objs, mg.(client.Object))...).Build()
+	setup := clients.WithPreflightChecks(func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
 		return terraform.Setup{
 			Configuration:     terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": url},
 			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
 		}, nil
-	}
+	}, true)
 	conn := tjcontroller.NewTerraformPluginFrameworkConnector(kube, setup, r,
 		tjcontroller.NewOperationStore(logging.NewNopLogger()),
 		tjcontroller.WithTerraformPluginFrameworkManagementPolicies(true),
 		tjcontroller.WithTerraformPluginFrameworkLogger(logging.NewNopLogger()))
-	return &harness{t: t, mg: mg, conn: conn}
+	return &harness{t: t, mg: mg, kube: kube, conn: conn}
 }
 
 // newAgentHarness serves a fake agents API and connects mg to it.
@@ -219,8 +231,13 @@ func (h *harness) poll() string {
 	return "none"
 }
 
+// writeCounter is a fake API that counts the requests other than GETs.
+type writeCounter interface {
+	writeCount() int
+}
+
 // settle polls three times and fails if any poll acts or the API is written.
-func (h *harness) settle(api *fakeAgents) {
+func (h *harness) settle(api writeCounter) {
 	h.t.Helper()
 	before := api.writeCount()
 	for i := range 3 {

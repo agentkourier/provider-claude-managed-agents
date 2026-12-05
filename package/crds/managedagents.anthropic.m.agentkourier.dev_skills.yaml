@@ -87,19 +87,12 @@ spec:
                     items:
                       properties:
                         content:
-                          description: |-
-                            8 text. Set exactly one of content and source.
-                            The file's content as UTF-8 text. Set exactly one of `content` and `source`.
+                          description: The file's content as UTF-8 text.
                           type: string
                         path:
                           description: |-
                             skill/SKILL.md".
                             Path of the file in the skill, such as `"my-skill/SKILL.md"`.
-                          type: string
-                        source:
-                          description: Path of a file on disk to upload, such as `"${path.module}/files/template.xlsx"`.
-                            Use it for binary or large files. State stores only the
-                            file's SHA-256. Set exactly one of `content` and `source`.
                           type: string
                       type: object
                     type: array
@@ -142,19 +135,12 @@ spec:
                     items:
                       properties:
                         content:
-                          description: |-
-                            8 text. Set exactly one of content and source.
-                            The file's content as UTF-8 text. Set exactly one of `content` and `source`.
+                          description: The file's content as UTF-8 text.
                           type: string
                         path:
                           description: |-
                             skill/SKILL.md".
                             Path of the file in the skill, such as `"my-skill/SKILL.md"`.
-                          type: string
-                        source:
-                          description: Path of a file on disk to upload, such as `"${path.module}/files/template.xlsx"`.
-                            Use it for binary or large files. State stores only the
-                            file's SHA-256. Set exactly one of `content` and `source`.
                           type: string
                       type: object
                     type: array
@@ -252,19 +238,12 @@ spec:
                     items:
                       properties:
                         content:
-                          description: |-
-                            8 text. Set exactly one of content and source.
-                            The file's content as UTF-8 text. Set exactly one of `content` and `source`.
+                          description: The file's content as UTF-8 text.
                           type: string
                         path:
                           description: |-
                             skill/SKILL.md".
                             Path of the file in the skill, such as `"my-skill/SKILL.md"`.
-                          type: string
-                        source:
-                          description: Path of a file on disk to upload, such as `"${path.module}/files/template.xlsx"`.
-                            Use it for binary or large files. State stores only the
-                            file's SHA-256. Set exactly one of `content` and `source`.
                           type: string
                       type: object
                     type: array
@@ -278,14 +257,6 @@ spec:
                     type: string
                   source:
                     type: string
-                  sourceSha256:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      256 of each file whose content comes from source, as lowercase hex, keyed by the file's path.
-                      The SHA-256 of each file whose content comes from `source`, as lowercase hex, keyed by the file's `path`.
-                    type: object
-                    x-kubernetes-map-type: granular
                   type:
                     description: |-
                       (String) Object type.
