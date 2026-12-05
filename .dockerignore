@@ -1,0 +1,26 @@
+# What the image build does not need: the context is the repository, and COPY . . would otherwise send git history,
+# other worktrees, build output and local files. The build reads go.mod, go.sum and the Go packages.
+.git
+.github
+.claude
+.cache
+.work
+.worktrees
+bin
+_output
+tools
+hack
+test
+examples
+examples-generated
+package
+tasks
+spike
+**/*.test
+**/*.md
+# At any depth: a pattern without **/ matches only at the root of the context.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/kubeconfig*

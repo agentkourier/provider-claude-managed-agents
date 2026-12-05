@@ -1,0 +1,4 @@
+title = "provider-claude-managed-agents Gitleaks policy"
+
+[extend]
+useDefault = true

@@ -1,0 +1,29 @@
+name: Feature request
+description: Something the provider should do that it does not.
+labels: [enhancement]
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A new managed resource kind, a new Go module dependency or a change to the generation config needs agreement
+        here before code.
+        [CONTRIBUTING.md](https://github.com/agentkourier/provider-claude-managed-agents/blob/main/CONTRIBUTING.md) has
+        the rest.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do, and what stops you today. A real case helps more than a design.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would like the provider to do. An example manifest is welcome.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: What you tried or considered instead, and why it falls short.

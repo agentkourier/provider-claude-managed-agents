@@ -6,6 +6,8 @@ TOOLS_BIN := $(CURDIR)/.cache/bin
 # The Terraform version config/schema.json is dumped with (hack/schema.sh refuses any other). Terraform runs only
 # here, at generation time; the provider never runs it. Set with := under its own name, so a TERRAFORM_VERSION in the
 # environment cannot change the dump.
+# A bump needs make generate and the regenerated files committed with it (generate-check fails otherwise).
+# renovate: datasource=github-releases depName=hashicorp/terraform extractVersion=^v(?<version>.*)$
 export SCHEMA_TERRAFORM_VERSION := 1.9.7
 
 # What make generate writes. generate-check compares only these, so local files elsewhere cannot fail it.
@@ -47,7 +49,7 @@ build: ## Build the provider binary into bin/
 # kubectl and a container runtime for kind, and no image of the provider. It touches no cluster but this one.
 # kind writes the cluster's context to a kubeconfig under the artifacts directory, never to ~/.kube/config, and leaves
 # the current context alone. -parallel fits every subtest of the parallel group at once (67 today); the timeout stays
-# under CI's 40 minutes.
+# under CI's 45 minutes.
 E2E_CLUSTER := provider-cma-e2e
 E2E_ARTIFACTS ?= $(CURDIR)/.cache/e2e
 E2E_KUBECONFIG := $(E2E_ARTIFACTS)/kubeconfig
@@ -63,3 +65,30 @@ e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vaul
 
 e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+
+# --- packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ---------------------------------
+# The crossplane CLI is a tool of its own module, tools/go.mod: in the provider's go.mod its dependencies (Helm v3,
+# kubectl) need k8s.io/api packages that the provider's Kubernetes version no longer has.
+CROSSPLANE := go tool -modfile=$(CURDIR)/tools/go.mod crossplane
+IMAGE      ?= provider-claude-managed-agents:dev
+XPKG_FILE  := _output/provider-claude-managed-agents-$(VERSION).xpkg
+
+.PHONY: image xpkg lint-workflows test-scripts release-dry-run
+
+image: ## Build the controller image for this host's platform, tagged IMAGE (default provider-claude-managed-agents:dev; Docker)
+	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
+xpkg: image ## Build the Crossplane package from package/ with that image embedded as its runtime, to _output/
+	@mkdir -p _output
+	$(CROSSPLANE) xpkg build --package-root=package --examples-root=examples --embed-runtime-image=$(IMAGE) \
+		--package-file=$(XPKG_FILE)
+
+lint-workflows: ## Lint .github/workflows with zizmor after proving its policy fails each unsafe fixture (pinned zizmor unless ZIZMOR_BIN is set)
+	hack/security/lint-workflows.sh
+
+test-scripts: ## Test the release scripts (hack/release) against fakes: the gate's gh, and the package push's CLI and crane
+	hack/release/test.sh
+
+release-dry-run: ## Build, check, scan and SBOM the multi-arch image and packages as a release would, push and sign nothing (VERSION=vX.Y.Z; Docker, jq)
+	DRY_RUN=1 VERSION="$(VERSION)" hack/release/release.sh
+# --- end of packaging, workflow lint and release ------------------------------------------------------------------

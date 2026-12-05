@@ -1,0 +1,381 @@
+# A pushed tag v* first proves that the exact tagged commit passed the push-to-main ci and security workflows and has no
+# published GitHub Release yet. It then builds and checks every platform's controller image, scans it, and builds that
+# platform's Crossplane package with it embedded as the runtime. Only when every platform passed does it build the
+# multi-platform controller image (BuildKit's SBOM and provenance attached) from the same cache and push it, prove that
+# each pushed platform image has exactly the layers that were scanned and packaged, and push the packages as one index,
+# all with the workflow's own token. The sign job signs the image and the package with cosign keyless, both
+# recursively, attests each platform package's SPDX SBOM with cosign, and attests SLSA build provenance on the package's
+# index and each platform package with actions/attest-build-provenance. The verify job checks every signature and
+# attestation against this tag's workflow and commit, and only then does publish create the GitHub Release, which names
+# the digests that are the release.
+# The build, the checks and the pushes are hack/release/release.sh, which `make release-dry-run` runs without pushing,
+# so a human builds the same artifacts. RELEASING.md describes the whole path and the repository settings that decide
+# who can start it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Nothing by default; each job asks for what it uses.
+permissions: {}
+
+# A tag is released once; a second push of the same tag waits rather than racing the first.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The package is what a cluster installs (a Provider's spec.package); the image is the same controller, published on
+  # its own with its attestations. They are separate repositories because both are tagged with the release's version.
+  PACKAGE: ghcr.io/agentkourier/provider-claude-managed-agents
+  IMAGE: ghcr.io/agentkourier/provider-claude-managed-agents/controller
+
+jobs:
+  # The tag's workflow file runs this read-only gate before the build job gets package-write access. A run from a pull
+  # request, another branch, another SHA or a skipped or failed job never satisfies it, so the tagged commit is one
+  # main's push run built. The gate cannot see a draft release (check-release.sh); publish refuses one.
+  gate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read # list the exact workflow runs and their jobs
+      contents: read # check out the gate scripts from the tagged commit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Require successful ci and security runs for this SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: hack/release/check-ci.sh "${REPOSITORY}" "${SHA}" ci.yml security.yml
+      - name: Refuse a tag that already has a published GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: hack/release/check-release.sh "${REPOSITORY}" "${TAG}"
+
+  build:
+    needs: gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read # checkout
+      packages: write # push to GHCR with GITHUB_TOKEN
+    outputs:
+      image: ${{ steps.digests.outputs.image }}
+      package: ${{ steps.digests.outputs.package }}
+      # The package index's digest alone (sha256:...), the subject of its provenance.
+      package_digest: ${{ steps.digests.outputs.package_digest }}
+      # Each platform's image and package, as ARCH=DIGEST words, e.g. amd64=sha256:...
+      image_manifests: ${{ steps.digests.outputs.image_manifests }}
+      package_manifests: ${{ steps.digests.outputs.package_manifests }}
+      # The same platform packages one by one, for the provenance steps (a step cannot loop).
+      package_amd64: ${{ steps.digests.outputs.package_amd64 }}
+      package_arm64: ${{ steps.digests.outputs.package_arm64 }}
+    steps:
+      # The full history and tags: release.sh refuses to push unless the tag is at HEAD.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # No Go cache: a release workflow restores none (lint-workflows.sh fails on actions/cache here). Go builds the
+      # crossplane CLI and crane from tools/go.mod; the provider itself is compiled inside the Dockerfile.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # A docker-container builder, which multi-platform builds and attestations need, on a BuildKit pinned by digest.
+      # The Dockerfile cross-compiles on the runner's own architecture, so nothing is emulated.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # renovate: datasource=docker depName=moby/buildkit
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Install pinned Trivy
+        run: |
+          path=$(hack/security/install-trivy.sh "${RUNNER_TEMP}/security-tools")
+          test -x "${path}"
+          echo "TRIVY_BIN=${path}" >>"${GITHUB_ENV}"
+      # The login writes ~/.docker/config.json, which buildx, the crossplane CLI's xpkg push and crane all read.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build, check and scan each platform, push the image and the package
+        env:
+          VERSION: ${{ github.ref_name }}
+          REGISTRY: ${{ env.IMAGE }}
+          PUSH: "1"
+        run: hack/release/release.sh
+      - name: Report the digests
+        id: digests
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          image="${IMAGE}@$(cat _output/release/image-digest)"
+          package="${PACKAGE}@$(cat _output/release/package-digest)"
+          for ref in "${image}" "${package}"; do
+            [[ "${ref}" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] || { echo "error: not a reference by digest: ${ref}" >&2; exit 1; }
+          done
+          # words FILE: FILE's "<os>/<arch> <digest>" lines as ARCH=DIGEST words, each checked.
+          words() {
+            local platform digest out=()
+            while read -r platform digest; do
+              [[ "${platform}" =~ ^linux/[a-z0-9]+$ && "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+                { echo "error: not a platform and a digest in $1: ${platform} ${digest}" >&2; return 1; }
+              out+=("${platform#linux/}=${digest}")
+            done <"$1"
+            echo "${out[*]}"
+          }
+          image_manifests=$(words _output/release/image-manifests)
+          package_manifests=$(words _output/release/package-manifests)
+          read -r -a packages <<<"${package_manifests}"
+          platforms=()
+          for m in "${packages[@]}"; do platforms+=("linux/${m%%=*}"); done
+          amd64=$(tr ' ' '\n' <<<"${package_manifests}" | sed -n 's/^amd64=//p')
+          arm64=$(tr ' ' '\n' <<<"${package_manifests}" | sed -n 's/^arm64=//p')
+          [ -n "${amd64}" ] && [ -n "${arm64}" ] || { echo "error: the package lacks amd64 or arm64: ${package_manifests}" >&2; exit 1; }
+          {
+            echo "image=${image}"
+            echo "package=${package}"
+            echo "package_digest=${package#*@}"
+            echo "image_manifests=${image_manifests}"
+            echo "package_manifests=${package_manifests}"
+            echo "package_amd64=${amd64}"
+            echo "package_arm64=${arm64}"
+          } >>"${GITHUB_OUTPUT}"
+          list=$(IFS=,; echo "${platforms[*]}")
+          {
+            echo "### Released ${VERSION}"
+            echo
+            echo "Package: \`${package}\` (${list//,/, })"
+            echo
+            for m in "${packages[@]}"; do echo "- linux/${m%%=*}: \`${PACKAGE}@${m#*=}\`"; done
+            echo
+            echo "Image: \`${image}\` (${list//,/, })"
+            echo
+            echo "Install the package by digest. RELEASING.md says how to verify both."
+          } >>"${GITHUB_STEP_SUMMARY}"
+      # The sign job attests these on each platform's package digest.
+      - name: Keep the package SBOMs for the sign job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-sboms
+          path: _output/release/sbom-*.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signing and attesting are their own job so that nothing else in the workflow holds id-token: write or
+  # attestations: write. It runs no repository code, only cosign, the provenance action and the download of the build
+  # job's SBOM files, and takes the digests the build job reported.
+  sign:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      packages: write # cosign and the provenance action write signatures and attestations to GHCR
+      id-token: write # the OIDC token traded for a short-lived signing certificate; no secret
+      attestations: write # the provenance action records its attestations with GitHub
+    steps:
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          # renovate: datasource=github-releases depName=sigstore/cosign
+          cosign-release: v3.1.4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-sboms
+          path: ${{ runner.temp }}/sboms
+      # ~/.docker/config.json, which cosign and the provenance action's registry push read.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # --recursive signs each index and every manifest it lists: each platform image or package, and the image's
+      # BuildKit attestation manifests. A digest a cluster resolves for its own platform carries a signature too.
+      - name: Sign the image and the package by digest
+        env:
+          IMAGE_REF: ${{ needs.build.outputs.image }}
+          PACKAGE_REF: ${{ needs.build.outputs.package }}
+        run: |
+          cosign sign --yes --recursive "${IMAGE_REF}"
+          cosign sign --yes --recursive "${PACKAGE_REF}"
+      # The image's SBOM and provenance are BuildKit's, pushed with it. The crossplane CLI builds the package and makes
+      # neither: cosign attests each platform package's SPDX SBOM (Trivy, from the package file the build job checked)
+      # on that package's digest, and the steps after it attest SLSA build provenance.
+      - name: Attest each platform package's SBOM
+        env:
+          PACKAGE_MANIFESTS: ${{ needs.build.outputs.package_manifests }}
+          SBOMS: ${{ runner.temp }}/sboms
+        run: |
+          read -r -a manifests <<<"${PACKAGE_MANIFESTS}"
+          for m in "${manifests[@]}"; do
+            cosign attest --yes --type spdxjson --predicate "${SBOMS}/sbom-${m%%=*}.spdx.json" "${PACKAGE}@${m#*=}"
+          done
+      # GitHub's SLSA v1 build provenance for this run, signed with the same workflow identity, recorded with GitHub and
+      # pushed to GHCR next to each subject. No storage record: that needs artifact-metadata: write as well.
+      - name: Attest the package index's provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.PACKAGE }}
+          subject-digest: ${{ needs.build.outputs.package_digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the linux/amd64 package's provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.PACKAGE }}
+          subject-digest: ${{ needs.build.outputs.package_amd64 }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the linux/arm64 package's provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.PACKAGE }}
+          subject-digest: ${{ needs.build.outputs.package_arm64 }}
+          push-to-registry: true
+          create-storage-record: false
+
+  # Verification is separate from signing so a successful sign job cannot by itself publish a release. Every check is
+  # pinned to this tag's release workflow, the tagged commit and a push trigger, so nothing signed by another workflow,
+  # ref or commit passes. Every run of this tag shares that identity and commit, so the pins cannot tell those runs
+  # apart: the digests the GitHub Release names are the release (RELEASING.md).
+  verify:
+    needs: [build, sign]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      packages: read # read the signatures and attestations from GHCR
+      attestations: read # read the provenance GitHub recorded
+    env:
+      ISSUER: https://token.actions.githubusercontent.com
+      IDENTITY: https://github.com/agentkourier/provider-claude-managed-agents/.github/workflows/release.yml@refs/tags/${{ github.ref_name }}
+      IMAGE_REF: ${{ needs.build.outputs.image }}
+      PACKAGE_REF: ${{ needs.build.outputs.package }}
+      IMAGE_MANIFESTS: ${{ needs.build.outputs.image_manifests }}
+      PACKAGE_MANIFESTS: ${{ needs.build.outputs.package_manifests }}
+    steps:
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          # renovate: datasource=github-releases depName=sigstore/cosign
+          cosign-release: v3.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the signatures of the image, the package and each platform image and package
+        run: |
+          read -r -a images <<<"${IMAGE_MANIFESTS}"
+          read -r -a packages <<<"${PACKAGE_MANIFESTS}"
+          refs=("${IMAGE_REF}" "${PACKAGE_REF}")
+          for m in "${images[@]}"; do refs+=("${IMAGE}@${m#*=}"); done
+          for m in "${packages[@]}"; do refs+=("${PACKAGE}@${m#*=}"); done
+          for ref in "${refs[@]}"; do
+            cosign verify "${ref}" --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${IDENTITY}" \
+              --certificate-github-workflow-sha "${GITHUB_SHA}" --certificate-github-workflow-trigger push >/dev/null
+            echo "verified the signature of ${ref}"
+          done
+      - name: Verify each platform package's SBOM
+        run: |
+          read -r -a packages <<<"${PACKAGE_MANIFESTS}"
+          for m in "${packages[@]}"; do
+            cosign verify-attestation "${PACKAGE}@${m#*=}" --type spdxjson \
+              --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${IDENTITY}" \
+              --certificate-github-workflow-sha "${GITHUB_SHA}" --certificate-github-workflow-trigger push >/dev/null
+            echo "verified the SBOM attestation of ${PACKAGE}@${m#*=}"
+          done
+      # Twice per digest: the bundle pushed to GHCR next to it (--bundle-from-oci, what a consumer pulling the package
+      # finds), and the one GitHub recorded, which gh matches against the repository that has the name today.
+      - name: Verify the provenance of the package index and each platform package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r -a packages <<<"${PACKAGE_MANIFESTS}"
+          refs=("${PACKAGE_REF}")
+          for m in "${packages[@]}"; do refs+=("${PACKAGE}@${m#*=}"); done
+          for ref in "${refs[@]}"; do
+            for source in --bundle-from-oci --bundle-from-oci=false; do
+              gh attestation verify "oci://${ref}" "${source}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+                --source-ref "${GITHUB_REF}" --source-digest "${GITHUB_SHA}" \
+                --cert-oidc-issuer "${ISSUER}" --deny-self-hosted-runners \
+                --predicate-type https://slsa.dev/provenance/v1 >/dev/null
+              echo "verified the provenance of ${ref} (${source})"
+            done
+          done
+
+  # No checkout is intentional: this job only publishes the verified digests and generated notes. It has the only
+  # contents: write permission in the workflow, and no registry or signing permission. With it, unlike the gate, it can
+  # list draft releases.
+  publish:
+    needs: [build, verify]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # list releases, drafts included, and create the GitHub Release after verification
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
+      IMAGE_REF: ${{ needs.build.outputs.image }}
+      PACKAGE_REF: ${{ needs.build.outputs.package }}
+    steps:
+      - name: Create or confirm the release record
+        shell: bash
+        run: |
+          set -euo pipefail
+          prerelease=false
+          [[ "${TAG}" == *-* ]] && prerelease=true
+          # Every release, drafts included (only a token that can write contents lists drafts), whose tag is this one.
+          releases=$(gh api --paginate --slurp "repos/${REPOSITORY}/releases?per_page=100")
+          matching=$(jq -c --arg tag "${TAG}" '[.[][] | select(.tag_name == $tag)]' <<<"${releases}")
+          if [ "$(jq '[.[] | select(.draft)] | length' <<<"${matching}")" -gt 0 ]; then
+            echo "error: a draft release has the tag ${TAG}; delete it and re-run this job" >&2
+            exit 1
+          fi
+          case "$(jq length <<<"${matching}")" in
+            0) ;;
+            1)
+              # A re-run after the release was created: leave it if it names these digests, fail otherwise.
+              # shellcheck disable=SC2016
+              if jq -e --arg image "${IMAGE_REF}" --arg package "${PACKAGE_REF}" --argjson prerelease "${prerelease}" '
+                  .[0] | (.body // "") as $body
+                  | (.prerelease // false) == $prerelease
+                  and ($body | contains("Package: `" + $package + "`"))
+                  and ($body | contains("Image: `" + $image + "`"))
+                ' <<<"${matching}" >/dev/null; then
+                echo "release ${TAG} already names the verified digests; leaving it unchanged"
+                exit 0
+              fi
+              echo "error: release ${TAG} exists with a conflicting prerelease state or digests" >&2
+              exit 1
+              ;;
+            *)
+              echo "error: more than one release has the tag ${TAG}" >&2
+              exit 1
+              ;;
+          esac
+
+          generated=$(gh api --method POST "repos/${REPOSITORY}/releases/generate-notes" \
+            --field "tag_name=${TAG}" --field "target_commitish=${SHA}")
+          body=$(jq -r '.body // empty' <<<"${generated}")
+          [ -n "${body}" ] || { echo "error: GitHub generated no release notes" >&2; exit 1; }
+          # The backticks are Markdown, not a command substitution.
+          # shellcheck disable=SC2016
+          body=$(printf '%s\n\n## Verified artifacts\n\n- Package: `%s`\n- Image: `%s`\n\nThese digests are the release; any other digest in the repositories is not. Install the package by digest. Both are signed by the release workflow of this tag; RELEASING.md says how to verify them.\n' \
+            "${body}" "${PACKAGE_REF}" "${IMAGE_REF}")
+          payload="${RUNNER_TEMP}/release-payload.json"
+          # shellcheck disable=SC2016
+          jq -n --arg tag "${TAG}" --arg name "${TAG}" --arg body "${body}" --argjson prerelease "${prerelease}" \
+            '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: $prerelease, make_latest: "legacy"}' \
+            >"${payload}"
+          gh api --method POST "repos/${REPOSITORY}/releases" --input "${payload}" >/dev/null
+          echo "created release ${TAG} with the verified package and image digests"
