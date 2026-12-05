@@ -19,8 +19,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # govulncheck (hack/security/govulncheck.sh pins its version) over the provider's module: the code the image ships.
-  # The tools module (tools/go.mod, the crossplane CLI that builds the package) ships nothing and is not scanned.
+  # govulncheck (hack/security/govulncheck.sh; its version is pinned as a tool in tools/go.mod) over the provider's
+  # module: the code the image ships. The tools module (tools/go.mod: the crossplane CLI that builds the package, and
+  # govulncheck itself) ships nothing and is not scanned.
   govulncheck:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -46,7 +47,7 @@ jobs:
           path: |
             ${{ steps.go-env.outputs.modcache }}
             ${{ steps.go-env.outputs.gocache }}
-          key: go-govulncheck-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'hack/security/govulncheck.sh') }}
+          key: go-govulncheck-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'tools/go.sum') }}
           restore-keys: go-govulncheck-${{ runner.os }}-
       - run: hack/security/govulncheck.sh .
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.go-cache.outputs.cache-hit != 'true' }}

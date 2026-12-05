@@ -14,8 +14,9 @@ saves both of us time.
 ## Build and test
 
 Use the Go version declared in [go.mod](go.mod). The Go tools the build needs (golangci-lint, goimports, Upjet's
-scraper) are pinned in `go.mod` and run through `go tool`; the `crossplane` CLI that builds the package is pinned in
-`tools/go.mod`, a module of its own because its dependencies do not fit the provider's Kubernetes version.
+scraper) are pinned in `go.mod` and run through `go tool`; the `crossplane` CLI that builds the package, and
+govulncheck, are pinned in `tools/go.mod`, a module of its own because the CLI's dependencies do not fit the provider's
+Kubernetes version.
 
 ```sh
 make fmt lint test build
