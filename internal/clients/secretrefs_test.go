@@ -273,8 +273,10 @@ func TestCheckSkillFiles(t *testing.T) {
 			if err == nil {
 				t.Fatal("setup succeeded, want a refusal")
 			}
-			if !strings.Contains(err.Error(), "no content") {
-				t.Errorf("error = %q, want it to say the file has no content", err)
+			for _, want := range []string{`"s/token"`, "no content"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %s", err, want)
+				}
 			}
 			if strings.Contains(err.Error(), "source") {
 				t.Errorf("error names source, which the Skill does not have: %q", err)

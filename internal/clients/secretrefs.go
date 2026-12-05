@@ -79,9 +79,11 @@ func checkSecretRefs(ctx context.Context, c client.Reader, mg resource.Managed) 
 // and the async connector's Create returns before the create has run, so the
 // annotation stays after a create that failed.
 //
-// This fails closed while a create is in flight (initProvider references are
-// still checked for the few seconds before the ID is recorded), and open in
-// one case: an external name, set by a user or left from an object deleted
+// This fails closed while a create is in flight: initProvider references are
+// still checked until an Observe records the ID. If an initProvider-only
+// Secret is deleted in that window, Connect is refused, so no Observe runs to
+// record the ID, and the resource stays refused until the Secret is restored
+// (a delete still runs). It fails open in one case: an external name, set by a user or left from an object deleted
 // out of band, for an object that no longer exists. The resource counts as
 // created, Upjet recreates the object, and a missing initProvider-only Secret
 // is sent as "". spec.forProvider references are still checked.
