@@ -1,0 +1,37 @@
+# An agent with one MCP server. Upstream marks a server's URL sensitive, so the URL is read from a Secret
+# (urlSecretRef) and never appears in the resource. Every MCP server must be named by an mcpToolset in tools.
+# The Secret's value is a placeholder: replace it before applying.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: example-agent-mcp
+  namespace: default
+type: Opaque
+stringData:
+  url: https://mcp.example.com/0000-0000-0000-0000-0000
+---
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Agent
+metadata:
+  name: example-agent
+  namespace: default
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    name: example-agent
+    description: A general-purpose agent with the built-in tools and one MCP server.
+    model:
+      id: claude-opus-5-5
+    system: You are a general-purpose agent. Use the connected tools to complete the user's task.
+    mcpServers:
+      - url:
+          name: docs
+          urlSecretRef:
+            name: example-agent-mcp
+            key: url
+    tools:
+      - agentToolset20260401: {}
+      - mcpToolset:
+          mcpServerName: docs

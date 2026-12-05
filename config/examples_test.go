@@ -4,12 +4,35 @@
 package config_test
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
 	"testing"
 
+	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/pruning"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	kjson "k8s.io/apimachinery/pkg/runtime/serializer/json"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/kube-openapi/pkg/validation/spec"
+	"k8s.io/kube-openapi/pkg/validation/strfmt"
+	"k8s.io/kube-openapi/pkg/validation/validate"
 	"sigs.k8s.io/yaml"
+
+	"github.com/agentkourier/provider-claude-managed-agents/config"
 )
 
 // TestProviderConfigExamplesHaveRequiredFields checks that the ProviderConfig
@@ -72,6 +95,440 @@ func missingRequired(s apiextensionsv1.JSONSchemaProps, v any, at string) []stri
 		if p, ok := s.Properties[k]; ok {
 			out = append(out, missingRequired(p, child, at+"."+k)...)
 		}
+	}
+	return out
+}
+
+// managedGroup is the API group of every managed resource.
+const managedGroup = config.ShortGroup + "." + config.RootGroup
+
+// exampleSets are the directories under examples/ whose manifests are meant
+// to be applied together, each with what it must hold.
+var exampleSets = []struct {
+	dir string
+	// kinds are the managed resource kinds the set must hold.
+	kinds []string
+}{
+	{dir: "namespaced", kinds: sortedKinds()},
+	{dir: "demo", kinds: []string{"Agent", "Environment", "Vault", "VaultCredential"}},
+	{dir: "policy"},
+}
+
+func sortedKinds() []string {
+	var out []string
+	for _, k := range config.Kinds {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// example is one manifest of an example file.
+type example struct {
+	file string
+	obj  map[string]any
+}
+
+func (e example) kind() string       { s, _ := e.obj["kind"].(string); return s }
+func (e example) apiVersion() string { s, _ := e.obj["apiVersion"].(string); return s }
+func (e example) name() string       { s, _ := nested(e.obj, "metadata", "name").(string); return s }
+func (e example) namespace() string {
+	s, _ := nested(e.obj, "metadata", "namespace").(string)
+	return s
+}
+func (e example) String() string {
+	return fmt.Sprintf("%s %s/%s (%s)", e.kind(), e.namespace(), e.name(), e.file)
+}
+
+// readExamples returns every manifest of the .yaml files under examples/dir.
+// Only .yaml files count: the package build (crossplane xpkg build
+// --examples-root) reads those, and a template such as secret.yaml.tmpl is
+// for a person to copy.
+func readExamples(t *testing.T, dir string) []example {
+	t.Helper()
+	var out []example
+	root := filepath.Join("..", "examples", dir)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		r := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(b)))
+		for {
+			doc, err := r.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			var obj map[string]any
+			if err := yaml.Unmarshal(doc, &obj); err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			if obj == nil {
+				// The package build refuses a document without a kind,
+				// a comment-only one included.
+				return fmt.Errorf("%s holds a document with no object", path)
+			}
+			rel, _ := filepath.Rel(filepath.Join("..", "examples"), path)
+			out = append(out, example{file: rel, obj: obj})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) == 0 {
+		t.Fatalf("no examples under %s", root)
+	}
+	return out
+}
+
+// crdSchema is a served version of a CRD in package/crds, in the forms the
+// checks below take.
+type crdSchema struct {
+	v1         *apiextensionsv1.JSONSchemaProps
+	openAPI    *spec.Schema
+	structural *structuralschema.Structural
+}
+
+// readCRDs returns every CRD in package/crds by group, version and kind.
+func readCRDs(t *testing.T) map[schema.GroupVersionKind]crdSchema {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "package", "crds", "*.yaml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no CRDs (err %v)", err)
+	}
+	out := map[schema.GroupVersionKind]crdSchema{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		crd := &apiextensionsv1.CustomResourceDefinition{}
+		if err := yaml.Unmarshal(b, crd); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range crd.Spec.Versions {
+			if !v.Served {
+				continue
+			}
+			s := v.Schema.OpenAPIV3Schema
+			var internal apiextensions.JSONSchemaProps
+			if err := apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(s, &internal, nil); err != nil {
+				t.Fatal(err)
+			}
+			structural, err := structuralschema.NewStructural(&internal)
+			if err != nil {
+				t.Fatalf("%s: %v", f, err)
+			}
+			j, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			openAPI := &spec.Schema{}
+			if err := json.Unmarshal(j, openAPI); err != nil {
+				t.Fatal(err)
+			}
+			gvk := schema.GroupVersionKind{Group: crd.Spec.Group, Version: v.Name, Kind: crd.Spec.Names.Kind}
+			out[gvk] = crdSchema{v1: s, openAPI: openAPI, structural: structural}
+		}
+	}
+	return out
+}
+
+// TestExamplesApplyAgainstTheCRDs checks every manifest under examples/ the
+// way the API server would on apply, without a cluster: an object of a CRD
+// in package/crds against that CRD's schema (types, enums and required
+// fields, unknown fields, which kubectl's strict field validation refuses,
+// and the CRD's validation rules); any other object strictly against its
+// built-in type.
+func TestExamplesApplyAgainstTheCRDs(t *testing.T) {
+	crds := readCRDs(t)
+	strict := kjson.NewSerializerWithOptions(kjson.DefaultMetaFactory, clientgoscheme.Scheme, clientgoscheme.Scheme,
+		kjson.SerializerOptions{Yaml: true, Strict: true})
+	for _, set := range exampleSets {
+		for _, e := range readExamples(t, set.dir) {
+			t.Run(e.String(), func(t *testing.T) {
+				gvk := schema.FromAPIVersionAndKind(e.apiVersion(), e.kind())
+				crd, ok := crds[gvk]
+				if !ok {
+					b, err := yaml.Marshal(e.obj)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, _, err := strict.Decode(b, nil, nil); err != nil {
+						t.Errorf("not a CRD in package/crds, and not a valid built-in object: %v", err)
+					}
+					return
+				}
+				if res := validate.NewSchemaValidator(crd.openAPI, nil, "", strfmt.Default).Validate(e.obj); !res.IsValid() {
+					for _, err := range res.Errors {
+						t.Errorf("schema: %v", err)
+					}
+				}
+				obj := deepCopyJSON(t, e.obj)
+				if unknown := pruning.PruneWithOptions(obj, crd.structural, true,
+					structuralschema.UnknownFieldPathOptions{TrackUnknownFieldPaths: true}); len(unknown) > 0 {
+					t.Errorf("fields the CRD does not have: %v", unknown)
+				}
+				for _, err := range ruleErrors(crd.v1, e.obj) {
+					t.Error(err)
+				}
+			})
+		}
+	}
+}
+
+// requiredParameterRule is the only validation rule Upjet generates: a
+// required argument may be given in spec.forProvider or spec.initProvider,
+// and is required only under management policies that create or update.
+var requiredParameterRule = regexp.MustCompile(`^!\('\*' in self\.managementPolicies \|\| 'Create' in self\.managementPolicies \|\| 'Update' in self\.managementPolicies\) \|\| has\(self\.forProvider\.(\w+)\) \|\| \(has\(self\.initProvider\) && has\(self\.initProvider\.(\w+)\)\)$`)
+
+// ruleErrors evaluates the CRD's x-kubernetes-validations rules on obj. It
+// knows only the rule Upjet generates on spec, and fails on any other, so a
+// rule it cannot evaluate is never passed over.
+func ruleErrors(s *apiextensionsv1.JSONSchemaProps, obj map[string]any) []error {
+	var errs []error
+	walkSchema(*s, "", func(path string, p apiextensionsv1.JSONSchemaProps) {
+		for _, r := range p.XValidations {
+			m := requiredParameterRule.FindStringSubmatch(r.Rule)
+			if path != ".spec" || m == nil || m[1] != m[2] {
+				errs = append(errs, fmt.Errorf("the CRD has a rule this test cannot evaluate, at %s: %s", path, r.Rule))
+				continue
+			}
+			specObj, _ := obj["spec"].(map[string]any)
+			policies := []any{"*"} // the CRD's default
+			if p, ok := specObj["managementPolicies"].([]any); ok {
+				policies = p
+			}
+			if !slices.ContainsFunc(policies, func(p any) bool { return p == "*" || p == "Create" || p == "Update" }) {
+				continue
+			}
+			field := m[1]
+			if nested(specObj, "forProvider", field) == nil && nested(specObj, "initProvider", field) == nil {
+				errs = append(errs, fmt.Errorf("rule: %s", r.Message))
+			}
+		}
+	})
+	return errs
+}
+
+// walkSchema calls fn on s and every schema below it, with its path.
+func walkSchema(s apiextensionsv1.JSONSchemaProps, path string, fn func(string, apiextensionsv1.JSONSchemaProps)) {
+	fn(path, s)
+	for k, p := range s.Properties {
+		walkSchema(p, path+"."+k, fn)
+	}
+	if s.Items != nil && s.Items.Schema != nil {
+		walkSchema(*s.Items.Schema, path+"[]", fn)
+	}
+	if s.AdditionalProperties != nil && s.AdditionalProperties.Schema != nil {
+		walkSchema(*s.AdditionalProperties.Schema, path+"{}", fn)
+	}
+}
+
+// TestExampleSetsPassThePreflightChecks checks that each example set, applied
+// as it is, would not be refused by the provider before it calls the API:
+// every Secret a managed resource names through a ...SecretRef is in the set,
+// in the resource's namespace, with the key it names; every Skill file has
+// content; and every ProviderConfig and Vault a resource refers to is in the
+// set. It also checks each set holds the kinds it is for.
+func TestExampleSetsPassThePreflightChecks(t *testing.T) {
+	for _, set := range exampleSets {
+		t.Run(set.dir, func(t *testing.T) {
+			examples := readExamples(t, set.dir)
+			has := func(kind, ns, name string) bool {
+				return slices.ContainsFunc(examples, func(e example) bool {
+					return e.kind() == kind && e.namespace() == ns && e.name() == name
+				})
+			}
+			secretKeys := map[string][]string{} // namespace/name: keys
+			for _, e := range examples {
+				if e.kind() != "Secret" {
+					continue
+				}
+				id := e.namespace() + "/" + e.name()
+				for _, field := range []string{"data", "stringData"} {
+					m, _ := e.obj[field].(map[string]any)
+					for k := range m {
+						secretKeys[id] = append(secretKeys[id], k)
+					}
+				}
+			}
+			var kinds []string
+			for _, e := range examples {
+				gvk := schema.FromAPIVersionAndKind(e.apiVersion(), e.kind())
+				if gvk.Group != managedGroup {
+					continue
+				}
+				if !slices.Contains(kinds, e.kind()) {
+					kinds = append(kinds, e.kind())
+				}
+				specObj, _ := e.obj["spec"].(map[string]any)
+				for _, ref := range secretRefs(specObj, "spec") {
+					keys, ok := secretKeys[e.namespace()+"/"+ref.name]
+					switch {
+					case !ok:
+						t.Errorf("%s: %s names Secret %s/%s, which the set does not make", e, ref.field, e.namespace(), ref.name)
+					case !slices.Contains(keys, ref.key):
+						t.Errorf("%s: %s names key %q of Secret %s, which has keys %v", e, ref.field, ref.key, ref.name, keys)
+					}
+				}
+				if pc, ok := specObj["providerConfigRef"].(map[string]any); ok {
+					kind, _ := pc["kind"].(string)
+					name, _ := pc["name"].(string)
+					ns := e.namespace()
+					if kind == "ClusterProviderConfig" {
+						ns = ""
+					}
+					if !has(kind, ns, name) {
+						t.Errorf("%s names %s %s, which the set does not make", e, kind, name)
+					}
+				} else {
+					t.Errorf("%s sets no providerConfigRef: name the set's own, not the cluster's default", e)
+				}
+				if name, ok := nested(specObj, "forProvider", "vaultIdRef", "name").(string); ok && !has("Vault", e.namespace(), name) {
+					t.Errorf("%s: vaultIdRef names Vault %s, which the set does not make", e, name)
+				}
+				if e.kind() == "Skill" {
+					for _, at := range []string{"forProvider", "initProvider"} {
+						files, _ := nested(specObj, at, "file").([]any)
+						for i, f := range files {
+							if m, _ := f.(map[string]any); m["content"] == nil {
+								t.Errorf("%s: spec.%s.file[%d] has no content, which the provider refuses", e, at, i)
+							}
+						}
+					}
+				}
+			}
+			sort.Strings(kinds)
+			if !slices.Equal(kinds, set.kinds) {
+				t.Errorf("the set holds managed resource kinds %v, want %v", kinds, set.kinds)
+			}
+		})
+	}
+}
+
+type ref struct{ field, name, key string }
+
+// secretRefs returns every ...SecretRef under v, at any depth.
+func secretRefs(v any, at string) []ref {
+	var out []ref
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if m, ok := child.(map[string]any); ok && strings.HasSuffix(k, "SecretRef") {
+				name, _ := m["name"].(string)
+				key, _ := m["key"].(string)
+				out = append(out, ref{field: at + "." + k, name: name, key: key})
+				continue
+			}
+			out = append(out, secretRefs(child, at+"."+k)...)
+		}
+	case []any:
+		for i, child := range v {
+			out = append(out, secretRefs(child, fmt.Sprintf("%s[%d]", at, i))...)
+		}
+	}
+	return out
+}
+
+// policyObjectPath is a path into the admitted object in a CEL expression.
+var policyObjectPath = regexp.MustCompile(`\b(?:object|oldObject)((?:\.\w+)+)`)
+
+// TestModelPolicyMatchesTheAgentCRD checks the admission policy example
+// against the generated Agent CRD: its rule names the Agent's group, a served
+// version and its resource, and every field path its expressions read is in
+// the Agent's schema. The e2e installs it and checks what it admits.
+func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
+	crds := readCRDs(t)
+	var agent *apiextensionsv1.JSONSchemaProps
+	var version string
+	for gvk, c := range crds {
+		if gvk.Group == managedGroup && gvk.Kind == "Agent" {
+			agent, version = c.v1, gvk.Version
+		}
+	}
+	if agent == nil {
+		t.Fatal("no Agent CRD")
+	}
+	var policies int
+	for _, e := range readExamples(t, "policy") {
+		if e.kind() != "ValidatingAdmissionPolicy" {
+			continue
+		}
+		policies++
+		rules, _ := nested(e.obj, "spec", "matchConstraints", "resourceRules").([]any)
+		if len(rules) != 1 {
+			t.Fatalf("%s: %d resource rules, want 1", e, len(rules))
+		}
+		r, _ := rules[0].(map[string]any)
+		for field, want := range map[string]string{"apiGroups": managedGroup, "apiVersions": version, "resources": "agents"} {
+			// A wildcard version would also turn off the API server's
+			// type check of the expressions.
+			if got, _ := r[field].([]any); !slices.Equal(got, []any{want}) {
+				t.Errorf("%s: resource rule %s = %v, want [%s]", e, field, got, want)
+			}
+		}
+		b, err := json.Marshal(e.obj["spec"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths := policyObjectPath.FindAllStringSubmatch(string(b), -1)
+		if len(paths) == 0 {
+			t.Fatalf("%s reads no field of the object", e)
+		}
+		for _, p := range paths {
+			if !schemaHas(*agent, strings.Split(strings.TrimPrefix(p[1], "."), ".")) {
+				t.Errorf("%s reads %s, which the Agent CRD does not have", e, p[0])
+			}
+		}
+	}
+	if policies == 0 {
+		t.Fatal("no ValidatingAdmissionPolicy under examples/policy")
+	}
+}
+
+// schemaHas reports whether the object property path is in s.
+func schemaHas(s apiextensionsv1.JSONSchemaProps, path []string) bool {
+	for _, p := range path {
+		child, ok := s.Properties[p]
+		if !ok {
+			return false
+		}
+		s = child
+	}
+	return true
+}
+
+// nested returns the value at path in m, or nil.
+func nested(m map[string]any, path ...string) any {
+	var v any = m
+	for _, p := range path {
+		mm, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = mm[p]
+	}
+	return v
+}
+
+// deepCopyJSON copies a decoded JSON value.
+func deepCopyJSON(t *testing.T, v map[string]any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }

@@ -1,0 +1,115 @@
+# The demo's full set: an Environment, a Vault, a credential in it for an MCP server, and an Agent that uses that
+# server, all in the managed-agents-demo namespace. hack/demo.sh applies it against a real workspace.
+#
+# Before applying it by hand, create the ProviderConfig's Secret, anthropic-creds, in the namespace (the README's
+# ProviderConfig section shows its format); hack/demo.sh creates it from ANTHROPIC_API_KEY. The demo-mcp Secret's
+# values are placeholders: the credential stores the placeholder token, and nothing calls the MCP server, because
+# the demo starts no session.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: managed-agents-demo
+---
+apiVersion: anthropic.m.agentkourier.dev/v1beta1
+kind: ProviderConfig
+metadata:
+  name: demo
+  namespace: managed-agents-demo
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: anthropic-creds
+      namespace: managed-agents-demo
+      key: credentials
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: demo-mcp
+  namespace: managed-agents-demo
+type: Opaque
+stringData:
+  url: https://mcp.example.com/0000-0000-0000-0000-0000
+  token: fake-token-0000-0000
+---
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Environment
+metadata:
+  name: demo-environment
+  namespace: managed-agents-demo
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: demo
+  forProvider:
+    name: provider-demo-environment
+    description: Made by the provider-claude-managed-agents demo.
+    config:
+      cloud:
+        networking:
+          limited:
+            allowPackageManagers: true
+            allowedHosts:
+              - mcp.example.com
+---
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Vault
+metadata:
+  name: demo-vault
+  namespace: managed-agents-demo
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: demo
+  forProvider:
+    displayName: provider-demo-vault
+---
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: VaultCredential
+metadata:
+  name: demo-credential
+  namespace: managed-agents-demo
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: demo
+  forProvider:
+    displayName: provider-demo-credential
+    vaultIdRef:
+      name: demo-vault
+    auth:
+      staticBearer:
+        mcpServerUrlSecretRef:
+          name: demo-mcp
+          key: url
+        tokenWoSecretRef:
+          name: demo-mcp
+          key: token
+        tokenWoVersion: 1
+---
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Agent
+metadata:
+  name: demo-agent
+  namespace: managed-agents-demo
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: demo
+  forProvider:
+    name: provider-demo-agent
+    description: Made by the provider-claude-managed-agents demo.
+    model:
+      id: claude-opus-5-5
+    system: You are a demo agent. Use the connected tools to complete the user's task.
+    mcpServers:
+      - url:
+          name: demo
+          urlSecretRef:
+            name: demo-mcp
+            key: url
+    tools:
+      - agentToolset20260401: {}
+      - mcpToolset:
+          mcpServerName: demo

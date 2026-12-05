@@ -1,0 +1,75 @@
+# Bounds the models an Agent may use, per namespace, at admission.
+#
+# The binding applies the policy to namespaces labelled managedagents.agentkourier.dev/bound-models: "true". In such
+# a namespace an Agent may name only the models listed, comma-separated, in the namespace's annotation
+# managedagents.agentkourier.dev/allowed-models; with the annotation missing or empty it may name none. Namespaces
+# without the label are not checked. Namespaces are cluster-scoped, so whoever may label and annotate them sets the
+# bound, not the team that writes Agents in them (unless it may also edit its Namespace).
+#
+# The policy reads the model from spec.forProvider.model.id and from spec.initProvider.model.id: the provider merges
+# initProvider into what it sends on create, so a bound that read only forProvider could be passed through
+# initProvider. It checks creates, and updates that change either model. An update that leaves the models as they
+# were is admitted even when the namespace no longer allows them, so the provider's own writes to an existing Agent
+# (its finalizer, late-initialized fields) are never refused. Deletes are not checked.
+#
+# MCP server hosts cannot be bounded here: an Agent's server URLs are read from Secrets and are not in the resource.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: managedagents-agent-models
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    # A named version, not "*": the API server type-checks the expressions against that version's schema only when
+    # the rule names it. matchPolicy Equivalent (the default) still matches a request made through another version.
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["managedagents.anthropic.m.agentkourier.dev"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["agents"]
+  variables:
+    - name: allowed
+      expression: >-
+        has(namespaceObject.metadata.annotations) &&
+        'managedagents.agentkourier.dev/allowed-models' in namespaceObject.metadata.annotations
+        ? namespaceObject.metadata.annotations['managedagents.agentkourier.dev/allowed-models']
+            .split(',').map(m, m.trim()).filter(m, m != '')
+        : []
+    - name: models
+      expression: >-
+        (has(object.spec.forProvider.model) && has(object.spec.forProvider.model.id)
+          ? [object.spec.forProvider.model.id] : []) +
+        (has(object.spec.initProvider) && has(object.spec.initProvider.model) && has(object.spec.initProvider.model.id)
+          ? [object.spec.initProvider.model.id] : [])
+    - name: oldModels
+      expression: >-
+        oldObject == null ? [] :
+        (has(oldObject.spec.forProvider.model) && has(oldObject.spec.forProvider.model.id)
+          ? [oldObject.spec.forProvider.model.id] : []) +
+        (has(oldObject.spec.initProvider) && has(oldObject.spec.initProvider.model) &&
+          has(oldObject.spec.initProvider.model.id)
+          ? [oldObject.spec.initProvider.model.id] : [])
+    - name: denied
+      expression: variables.models.filter(m, !(m in variables.allowed))
+  validations:
+    - expression: >-
+        (request.operation == 'UPDATE' && variables.models == variables.oldModels) ||
+        size(variables.denied) == 0
+      messageExpression: >-
+        'Agent model ' + variables.denied.join(', ') + ' is not allowed in namespace ' +
+        namespaceObject.metadata.name + '; its annotation managedagents.agentkourier.dev/allowed-models allows ' +
+        (size(variables.allowed) == 0 ? 'none' : variables.allowed.join(', '))
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: managedagents-agent-models
+spec:
+  policyName: managedagents-agent-models
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        managedagents.agentkourier.dev/bound-models: "true"
