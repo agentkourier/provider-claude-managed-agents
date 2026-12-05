@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,28 +41,30 @@ const clusterName = "provider-cma-e2e"
 // poll is the provider's --poll; settling waits for three of them.
 const poll = 10 * time.Second
 
-// Fake values. None is a real credential, and each is kept low in entropy so
-// a secret scanner does not take it for one; each must never appear in a
-// managed resource, an event or the provider's log.
+// Fake values. None is a real credential, and each is kept below 3.2 bits of
+// entropy per character so a secret scanner does not take it for one; each
+// must never appear in a managed resource, an event or the provider's log. No
+// value is a substring of another, so the scan names the one it found.
 const (
-	fakeAPIKey        = "sk-ant-api03-e2e-fake-test-key-0000"
-	fakeClusterAPIKey = "sk-ant-api03-e2e-fake-test-key-2222"
-	fakeTokenV1       = "e2e-fake-bearer-one-0000"
-	fakeTokenV2       = "e2e-fake-bearer-two-0000"
-	fakeMCPURL        = "https://mcp.e2e.invalid/fake-sse-path-0000"
+	fakeAPIKey        = "sk-ant-api03-fake-0000-0000-0000-0000"
+	fakeClusterAPIKey = "sk-ant-api03-fake-2222-2222-2222-2222"
+	fakeTokenV1       = "fake-bearer-1111-1111"
+	fakeTokenV2       = "fake-bearer-2222-2222"
+	fakeMCPURL        = "https://mcp.invalid/0000-0000-0000-0000-0000"
 	// The agent's MCP server URLs, which upstream marks sensitive.
-	fakeAgentMCPURL    = "https://mcp.e2e.invalid/fake-agent-path-0000"
-	fakeAgentMCPURLTwo = "https://mcp.e2e.invalid/fake-agent-path-1111"
+	fakeAgentMCPURL    = "https://mcp.invalid/1111-1111-1111-1111-1111"
+	fakeAgentMCPURLTwo = "https://mcp.invalid/2222-2222-2222-2222-2222"
 	// An OAuth credential's values.
-	fakeAccessToken   = "e2e-fake-access-one-0000"
-	fakeRefreshToken  = "e2e-fake-refresh-one-0000"
-	fakeRefreshTwo    = "e2e-fake-refresh-two-0000"
-	fakeTokenEndpoint = "https://auth.e2e.invalid/fake-token-path-0000"
+	fakeAccessToken   = "fake-access-0000-0000"
+	fakeRefreshToken  = "fake-refresh-0000-0000"
+	fakeRefreshTwo    = "fake-refresh-2222-2222"
+	fakeTokenEndpoint = "https://auth.invalid/0000-0000-0000-0000-0000"
 	// An environment variable credential's value.
-	fakeSecretValue = "e2e-fake-env-value-0000"
+	fakeSecretValue = "fake-value-0000-0000"
 	// The values the fake echoes back in a refusal.
-	fakeEchoToken  = "e2e-fake-echoed-token-0000"
-	fakeEchoMCPURL = "https://mcp.e2e.invalid/fake-echoed-path-0000"
+	fakeEchoToken    = "fake-echoed-0000-0000"
+	fakeEchoTokenTwo = "fake-echoed-2222-2222"
+	fakeEchoMCPURL   = "https://mcp.invalid/3333-3333-3333-3333-3333"
 
 	tokenSecret  = "mcp-token"
 	credsSecret  = "provider-creds"
@@ -75,7 +78,7 @@ var fakeSecrets = map[string]string{
 	"agent MCP URL": fakeAgentMCPURL, "agent MCP URL two": fakeAgentMCPURLTwo,
 	"access token": fakeAccessToken, "refresh token": fakeRefreshToken, "refresh token two": fakeRefreshTwo,
 	"token endpoint": fakeTokenEndpoint, "secret value": fakeSecretValue,
-	"echoed token": fakeEchoToken, "echoed MCP URL": fakeEchoMCPURL,
+	"echoed token": fakeEchoToken, "echoed token two": fakeEchoTokenTwo, "echoed MCP URL": fakeEchoMCPURL,
 }
 
 // suite is the state the tests share.
@@ -109,6 +112,12 @@ func run(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	unlock, err := lockCluster()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer unlock()
 	e2e.provider = &providerProcess{
 		bin:     filepath.Join(e2e.artifacts, "provider"),
 		logPath: filepath.Join(e2e.artifacts, "provider.log"), pidPath: filepath.Join(e2e.artifacts, "provider.pid"),
@@ -143,6 +152,8 @@ func run(m *testing.M) int {
 		defer logMu.Unlock()
 		_, _ = fmt.Fprintf(fakeLog, "%s %s\n", time.Now().UTC().Format(time.RFC3339Nano), r)
 	}))
+	// The request hook logs an unexpected request too (marked so); TestE2E
+	// and the check after m.Run fail the run on any.
 	srv := httptest.NewServer(e2e.api)
 	defer srv.Close()
 	e2e.apiURL = srv.URL
@@ -171,6 +182,10 @@ func run(m *testing.M) int {
 		return 1
 	}
 	code := m.Run()
+	if u := unexpectedRequests(); len(u) > 0 {
+		fmt.Fprintf(os.Stderr, "the fake API had %d requests no route serves: %v\n", len(u), u)
+		code = 1
+	}
 	if code != 0 {
 		fmt.Fprintf(os.Stderr, "artifacts (provider log, fake API log): %s\n", e2e.artifacts)
 	}
@@ -200,8 +215,12 @@ func ensureCluster(ctx context.Context, root, dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("kind get clusters: %w", err)
 	}
+	path := filepath.Join(dir, "kubeconfig")
 	if !slices.Contains(strings.Fields(string(out)), clusterName) {
-		create := exec.CommandContext(ctx, "kind", "create", "cluster", "--name", clusterName, "--wait", "120s")
+		// --kubeconfig: kind writes the new context there, not into
+		// ~/.kube/config, and does not change the current context.
+		create := exec.CommandContext(ctx, "kind", "create", "cluster", "--name", clusterName, "--wait", "120s",
+			"--kubeconfig", path)
 		create.Stdout, create.Stderr = os.Stdout, os.Stderr
 		if err := create.Run(); err != nil {
 			return "", fmt.Errorf("kind create cluster: %w", err)
@@ -211,7 +230,6 @@ func ensureCluster(ctx context.Context, root, dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("kind get kubeconfig: %w", err)
 	}
-	path := filepath.Join(dir, "kubeconfig")
 	if err := os.WriteFile(path, kc, 0o600); err != nil {
 		return "", err
 	}
@@ -247,24 +265,17 @@ func newKubeClient(kubeconfig string) (client.Client, error) {
 const runLabel = "e2e.agentkourier.dev/provider-cma"
 
 // removeOldRuns deletes every namespace and ClusterProviderConfig this test
-// made, after stripping the finalizers of the managed resources in each
-// namespace and of the ClusterProviderConfigs: no provider has to be running,
-// and no API call is made for them.
+// made, after stripping the finalizers that would hold them: the managed
+// resources', the ProviderConfigs' and ProviderConfigUsages' in each
+// namespace, and the ClusterProviderConfigs'. No provider has to be running
+// (the run stops its own first), and no API call is made for them.
 func removeOldRuns(ctx context.Context, kube client.Client) error {
 	var cpcs v1beta1.ClusterProviderConfigList
 	if err := kube.List(ctx, &cpcs, client.HasLabels{runLabel}); err != nil {
 		return err
 	}
 	for i := range cpcs.Items {
-		pc := &cpcs.Items[i]
-		if len(pc.GetFinalizers()) > 0 {
-			patch := client.MergeFrom(pc.DeepCopy())
-			pc.SetFinalizers(nil)
-			if err := client.IgnoreNotFound(kube.Patch(ctx, pc, patch)); err != nil {
-				return err
-			}
-		}
-		if err := client.IgnoreNotFound(kube.Delete(ctx, pc)); err != nil {
+		if err := stripAndDelete(ctx, kube, &cpcs.Items[i]); err != nil {
 			return err
 		}
 	}
@@ -273,19 +284,32 @@ func removeOldRuns(ctx context.Context, kube client.Client) error {
 		return err
 	}
 	for _, ns := range nss.Items {
+		var objs []client.Object
 		for _, l := range managedLists() {
 			if err := kube.List(ctx, l, client.InNamespace(ns.Name)); err != nil {
 				return err
 			}
 			for _, mg := range items(l) {
-				if len(mg.GetFinalizers()) == 0 {
-					continue
-				}
-				patch := client.MergeFrom(mg.DeepCopyObject().(client.Object))
-				mg.SetFinalizers(nil)
-				if err := client.IgnoreNotFound(kube.Patch(ctx, mg, patch)); err != nil {
-					return err
-				}
+				objs = append(objs, mg)
+			}
+		}
+		var pcus v1beta1.ProviderConfigUsageList
+		if err := kube.List(ctx, &pcus, client.InNamespace(ns.Name)); err != nil {
+			return err
+		}
+		for i := range pcus.Items {
+			objs = append(objs, &pcus.Items[i])
+		}
+		var pcs v1beta1.ProviderConfigList
+		if err := kube.List(ctx, &pcs, client.InNamespace(ns.Name)); err != nil {
+			return err
+		}
+		for i := range pcs.Items {
+			objs = append(objs, &pcs.Items[i])
+		}
+		for _, o := range objs {
+			if err := strip(ctx, kube, o); err != nil {
+				return err
 			}
 		}
 		if err := client.IgnoreNotFound(kube.Delete(ctx, &ns)); err != nil {
@@ -293,4 +317,51 @@ func removeOldRuns(ctx context.Context, kube client.Client) error {
 		}
 	}
 	return nil
+}
+
+// strip removes o's finalizers.
+func strip(ctx context.Context, kube client.Client, o client.Object) error {
+	if len(o.GetFinalizers()) == 0 {
+		return nil
+	}
+	patch := client.MergeFrom(o.DeepCopyObject().(client.Object))
+	o.SetFinalizers(nil)
+	return client.IgnoreNotFound(kube.Patch(ctx, o, patch))
+}
+
+// stripAndDelete removes o's finalizers and deletes it.
+func stripAndDelete(ctx context.Context, kube client.Client, o client.Object) error {
+	if err := strip(ctx, kube, o); err != nil {
+		return err
+	}
+	return client.IgnoreNotFound(kube.Delete(ctx, o))
+}
+
+// lockCluster takes an exclusive lock on the cluster for this run, so two
+// runs at once fail fast instead of acting on each other's resources. The
+// lock is a file under the temporary directory, named after the cluster, and
+// the kernel releases it when the process ends however it ends.
+func lockCluster() (unlock func(), err error) {
+	path := filepath.Join(os.TempDir(), clusterName+".e2e.lock")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("opening the run lock: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("another e2e run against %s holds %s; wait for it to finish: %w", clusterName, path, err)
+	}
+	return func() { _ = f.Close() }, nil
+}
+
+// unexpectedRequests returns the fake's log records of requests no route
+// serves.
+func unexpectedRequests() []string {
+	var out []string
+	for _, r := range e2e.api.Requests() {
+		if r.Unexpected {
+			out = append(out, r.String())
+		}
+	}
+	return out
 }

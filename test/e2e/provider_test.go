@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,17 +38,21 @@ type providerProcess struct {
 // metrics listener.
 var providerArgs = []string{"--poll=" + poll.String(), "--debug", "--certs-dir=", "--metrics-bind-address=0"}
 
-// providerEnv is the host's environment less every ANTHROPIC_ variable (the
-// provider must take its credentials from the ProviderConfig alone) and any
-// KUBECONFIG, plus the kind cluster's kubeconfig.
+// providerEnvAllowed are the host variables the provider gets. Nothing else
+// is passed: not ANTHROPIC_ variables (the provider must take its
+// credentials from the ProviderConfig alone), not KUBECONFIG, and not
+// whatever else the host holds.
+var providerEnvAllowed = []string{"PATH", "HOME", "TMPDIR", "USER", "LANG", "LC_ALL", "TZ"}
+
+// providerEnv is the allowed part of the host's environment plus the kind
+// cluster's kubeconfig.
 func providerEnv(host []string, kubeconfig string) []string {
-	env := make([]string, 0, len(host)+1)
+	env := make([]string, 0, len(providerEnvAllowed)+1)
 	for _, kv := range host {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "ANTHROPIC_") || name == "KUBECONFIG" {
-			continue
+		if slices.Contains(providerEnvAllowed, name) {
+			env = append(env, kv)
 		}
-		env = append(env, kv)
 	}
 	return append(env, "KUBECONFIG="+kubeconfig)
 }
@@ -84,9 +89,12 @@ func (p *providerProcess) start() error {
 	return os.WriteFile(p.pidPath, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 }
 
-// stopLeftover stops a provider an earlier run started and never stopped
-// (a test that panics skips TestMain's cleanup). It acts only on a PID whose
-// command is this run's provider binary.
+// stopLeftover stops a provider an earlier run started and never stopped. A
+// run that ends in a panic, a -timeout one included, skips TestMain's
+// cleanup and leaves the provider running with its PID file in place; the
+// next run, once it holds the cluster lock, reads the file and kills that
+// PID. It acts only on a PID whose command is this run's provider binary,
+// so a recycled PID is left alone.
 func (p *providerProcess) stopLeftover(ctx context.Context) error {
 	b, err := os.ReadFile(p.pidPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -112,9 +120,19 @@ func (p *providerProcess) stopLeftover(ctx context.Context) error {
 // kill ends the provider at once, as a crash or an evicted pod would.
 func (p *providerProcess) kill() { p.signal(syscall.SIGKILL) }
 
-// stop ends the provider gracefully. It is safe to call when it is not
-// running.
-func (p *providerProcess) stop() { p.signal(syscall.SIGTERM) }
+// stop ends the provider gracefully and removes its PID file. It is safe to
+// call when it is not running.
+func (p *providerProcess) stop() {
+	p.signal(syscall.SIGTERM)
+	_ = os.Remove(p.pidPath)
+}
+
+// running reports whether the provider has been started and not stopped.
+func (p *providerProcess) running() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cmd != nil
+}
 
 func (p *providerProcess) signal(sig syscall.Signal) {
 	p.mu.Lock()
