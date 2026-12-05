@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,10 +14,12 @@ import (
 )
 
 // The variables the livecheck reads. It reads none but these, and only through
-// the getenv it is given.
+// the getenv it is given. The SDK's own ANTHROPIC_BASE_URL is not among them:
+// a stray one in a shell must not send the key elsewhere, so another endpoint
+// has to be named with the livecheck's LIVECHECK_BASE_URL.
 const (
 	envAPIKey      = "ANTHROPIC_API_KEY" //nolint:gosec // G101: a variable's name, not a credential
-	envBaseURL     = "ANTHROPIC_BASE_URL"
+	envBaseURL     = "LIVECHECK_BASE_URL"
 	envContext     = "LIVECHECK_CLUSTER_CONTEXT"
 	envKubeconfig  = "KUBECONFIG"
 	envPoll        = "LIVECHECK_POLL"
@@ -52,7 +55,7 @@ type config struct {
 	// nowhere else.
 	apiKey redacted
 	// baseURL, when set, is where both the provider and the livecheck's own
-	// client send their calls.
+	// client send their calls, from LIVECHECK_BASE_URL.
 	baseURL string
 	// clusterContext names the kubeconfig context of a cluster that runs the
 	// provider and holds its CRDs.
@@ -81,6 +84,23 @@ func (c config) String() string {
 
 // GoString is String, for %#v.
 func (c config) GoString() string { return c.String() }
+
+// target names the API a run calls, for its banner: the production API, or the
+// host of the base URL (the fake's, or LIVECHECK_BASE_URL's), never its path or
+// query.
+func (c config) target() string {
+	if c.baseURL == "" {
+		return "the real API"
+	}
+	host := c.baseURL
+	if u, err := url.Parse(c.baseURL); err == nil {
+		host = u.Host
+	}
+	if c.fake {
+		return "the fake API at " + host
+	}
+	return "the API at " + host
+}
 
 // required is what a run cannot start without: the API key and the cluster's
 // context, or for a --fake run the context alone.
@@ -114,6 +134,11 @@ func loadConfig(getenv func(string) string, fake bool) (config, error) {
 		// A fake run sends nothing to the real API: not the key, and not to a
 		// base URL from the environment. connect points both at the fake.
 		cfg.apiKey, cfg.baseURL = fakeAPIKey, ""
+	}
+	if cfg.baseURL != "" {
+		if u, err := url.Parse(cfg.baseURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return config{}, fmt.Errorf("%s=%q: want an http or https URL", envBaseURL, cfg.baseURL)
+		}
 	}
 	if kc := getenv(envKubeconfig); kc != "" {
 		cfg.kubeconfig = filepath.SplitList(kc)

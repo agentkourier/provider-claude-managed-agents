@@ -90,10 +90,14 @@ It needs a cluster where the provider runs with a short poll and its CRDs are in
 | `LIVECHECK_PROVIDER_LOG` | A file the provider's `--debug` output is appended to: proves the polls, and is scanned for secrets. Optional, and worth setting. |
 | `LIVECHECK_MODEL` | The agents' model. Default `claude-haiku-4-5`. |
 | `LIVECHECK_ONLY` | Comma-separated kinds or check names to run (a kind runs its own checks too). Default: all. |
-| `ANTHROPIC_BASE_URL` | Another API endpoint, for the provider and the livecheck both. Optional. |
+| `LIVECHECK_BASE_URL` | Another API endpoint (an `http` or `https` URL), for the provider and the livecheck both. Optional; the run's first line then names its host instead of the real API. |
 
 It refuses to start, before any call, unless the two required variables are set, and exits 2. Of the SDK's own
-variables it reads none: `ANTHROPIC_AUTH_TOKEN` and the like are ignored.
+variables it reads none: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the like are ignored, so a stray one in the
+shell cannot send the key elsewhere.
+
+What it prints goes through a filter that replaces the API key, the run's made-up values and the workspace or
+organization ID an API error quotes with `[redacted]`.
 
 ### The provider on the host, against the e2e's kind cluster
 

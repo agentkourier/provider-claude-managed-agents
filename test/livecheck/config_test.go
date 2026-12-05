@@ -85,6 +85,34 @@ func TestFakeRunIgnoresTheRealKey(t *testing.T) {
 	}
 }
 
+// The SDK's ANTHROPIC_BASE_URL is never read: only LIVECHECK_BASE_URL moves a
+// run off the production API, and the banner then names its host.
+func TestBaseURL(t *testing.T) {
+	vars := maps.Clone(testVars)
+	vars["ANTHROPIC_BASE_URL"] = "https://stray.invalid"
+	cfg, err := loadConfig(getenv(vars), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.baseURL != "" || cfg.target() != "the real API" {
+		t.Errorf("with ANTHROPIC_BASE_URL set: base URL %q, target %q; want none and the real API", cfg.baseURL, cfg.target())
+	}
+	vars[envBaseURL] = "https://gateway.invalid/v1?team=x"
+	if cfg, err = loadConfig(getenv(vars), false); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.baseURL != vars[envBaseURL] || cfg.target() != "the API at gateway.invalid" {
+		t.Errorf("with %s set: base URL %q, target %q", envBaseURL, cfg.baseURL, cfg.target())
+	}
+	vars[envBaseURL] = "gateway.invalid"
+	if _, err := loadConfig(getenv(vars), false); err == nil || !strings.Contains(err.Error(), envBaseURL) {
+		t.Errorf("a base URL with no scheme: %v, want a refusal naming %s", err, envBaseURL)
+	}
+	if got := (config{fake: true, baseURL: "http://127.0.0.1:4000"}).target(); got != "the fake API at 127.0.0.1:4000" {
+		t.Errorf("fake target = %q", got)
+	}
+}
+
 func TestLoadConfig(t *testing.T) {
 	vars := maps.Clone(testVars)
 	vars[envPoll] = "20s"

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -55,7 +56,50 @@ type report struct {
 	facts   []fact
 }
 
+// newReport returns a report that prints to out, which should be the run's
+// scrubber.
 func newReport(out io.Writer) *report { return &report{out: out} }
+
+// workspaceID matches the IDs an API error carries in its text: the SDK's
+// error appends "(Workspace-ID: ...)" from the answer's header.
+var workspaceID = regexp.MustCompile(`(?i)((?:workspace|organization)-id: *)[^)\s]+`)
+
+// scrubber is a Writer that redacts the run's secrets, and the workspace and
+// organization IDs of API errors, from every write before it reaches out. A
+// write must hold whole lines, as every one of the livecheck's does, so that
+// no secret is split across two.
+type scrubber struct {
+	out     io.Writer
+	secrets []string
+}
+
+// newScrubber returns a scrubber for secrets (the key and the run's values);
+// empty ones are ignored.
+func newScrubber(out io.Writer, secrets ...string) *scrubber {
+	s := &scrubber{out: out}
+	for _, v := range secrets {
+		if v != "" {
+			s.secrets = append(s.secrets, v)
+		}
+	}
+	// The longest first, so that a secret holding another is redacted whole.
+	sort.SliceStable(s.secrets, func(i, j int) bool { return len(s.secrets[i]) > len(s.secrets[j]) })
+	return s
+}
+
+// Write writes p to out with every secret and ID replaced by [redacted]. It
+// reports len(p) written when out takes the scrubbed text.
+func (s *scrubber) Write(p []byte) (int, error) {
+	text := string(p)
+	for _, v := range s.secrets {
+		text = strings.ReplaceAll(text, v, "[redacted]")
+	}
+	text = workspaceID.ReplaceAllString(text, "${1}[redacted]")
+	if _, err := io.WriteString(s.out, text); err != nil {
+		return 0, fmt.Errorf("write the report: %w", err)
+	}
+	return len(p), nil
+}
 
 // logf prints a line of what a check is doing, under its name.
 func (r *report) logf(check, format string, args ...any) {

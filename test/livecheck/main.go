@@ -77,37 +77,40 @@ func run(ctx context.Context, e env, fake bool) int {
 		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
 		return 2
 	}
-	s, err := e.connect(ctx, &cfg)
-	if err != nil {
-		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
-		return 1
-	}
-	defer s.close()
-	if err := preflight(ctx, s.kube); err != nil {
-		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
-		return 1
-	}
 	prefix, values, err := newRun()
 	if err != nil {
 		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
 		return 1
 	}
+	// Everything printed from here on goes through out: an error of the API's
+	// or the cluster's can quote the key, a value or the workspace's ID.
+	secrets := []string{string(cfg.apiKey)}
+	for _, v := range values {
+		secrets = append(secrets, v)
+	}
+	out := newScrubber(e.out, secrets...)
+	s, err := e.connect(ctx, &cfg)
+	if err != nil {
+		_, _ = fmt.Fprintln(out, "livecheck:", err)
+		return 1
+	}
+	defer s.close()
+	if err := preflight(ctx, s.kube); err != nil {
+		_, _ = fmt.Fprintln(out, "livecheck:", err)
+		return 1
+	}
 	l := &livecheck{
-		cfg: cfg, kube: s.kube, ws: s.ws, rep: newReport(e.out), t: timing{poll: cfg.poll, tick: 2 * time.Second},
+		cfg: cfg, kube: s.kube, ws: s.ws, rep: newReport(out), t: timing{poll: cfg.poll, tick: 2 * time.Second},
 		prefix: prefix, ns: prefix, values: values,
 	}
 	if cfg.providerLog != "" {
 		l.log = newProviderLog(cfg.providerLog)
 	}
-	target := "the real API"
-	if cfg.fake {
-		target = "the fake API at " + cfg.baseURL
-	}
-	_, _ = fmt.Fprintf(e.out, "livecheck run %s against %s, cluster context %s\n", prefix, target, cfg.clusterContext)
+	_, _ = fmt.Fprintf(out, "livecheck run %s against %s, cluster context %s\n", prefix, cfg.target(), cfg.clusterContext)
 	err = l.run(ctx)
 	l.rep.summary()
 	if err != nil {
-		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
+		_, _ = fmt.Fprintln(out, "livecheck:", err)
 		return 1
 	}
 	if l.rep.failed() {
