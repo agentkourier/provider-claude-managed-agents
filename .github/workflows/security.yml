@@ -89,8 +89,9 @@ jobs:
           if-no-files-found: warn
 
   # The production image for each release platform, scanned with the pinned Trivy and the release policy
-  # (hack/security/scan-image.sh: HIGH and CRITICAL fail, fixed or not). The Dockerfile cross-compiles on the runner's
-  # own architecture and copies the binary onto distroless, so the arm64 build emulates nothing.
+  # (hack/security/scan-image.sh: HIGH and CRITICAL fail, fixed or not, unless .trivyignore.yaml ignores them; Go runs
+  # that file's check). The Dockerfile cross-compiles on the runner's own architecture and copies the binary onto
+  # distroless, so the arm64 build emulates nothing.
   image:
     name: trivy (${{ matrix.name }})
     runs-on: ubuntu-26.04
@@ -114,6 +115,10 @@ jobs:
           # The release's BuildKit, pinned by digest (release.yml).
           # renovate: datasource=docker depName=moby/buildkit
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Install pinned Trivy
         id: trivy
         run: |

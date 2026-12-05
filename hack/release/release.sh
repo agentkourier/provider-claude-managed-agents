@@ -20,17 +20,17 @@
 #              BUILD_RETRY_WAIT seconds (default 15) before the first retry and twice as long before each next one
 #
 # For each platform it builds the image alone into the local image store and checks it: non-root (65532:65532), the
-# platform asked for, no ANTHROPIC_* variable in its environment, and on the host's own platform that `--help` shows
-# the 5m poll default. It then scans it with Trivy (HIGH and CRITICAL fail, fixed or not) and builds that platform's
-# package with the image embedded as its runtime, which check-xpkg.sh holds to package/'s metadata and CRDs, and Trivy
-# writes the package's SPDX SBOM to OUT/sbom-<arch>.spdx.json. Only when every platform passed does it build the
-# multi-platform image, with SBOM and max-mode provenance, from the cache the checks filled, and push it (or write it to
-# the OCI archive). compare-image.sh then requires each platform image in it to have exactly the layers that platform's
-# check scanned and packaged, and fails the run before any package is pushed if one differs; an image already pushed by
-# then is left unsigned, which is not a release. Last it pushes the packages (one index over the platforms' packages,
-# push-xpkg.sh). The digests go to OUT/image-digest and OUT/image-manifests (each platform's image), OUT/package-digest
-# (the index) and OUT/package-manifests (each platform's package). Every build gets the commit's time as
-# SOURCE_DATE_EPOCH.
+# platform asked for, no ANTHROPIC_* variable in its environment, and on the host's own platform that `--help` shows the
+# 5m poll default. It then scans it with Trivy (HIGH and CRITICAL fail, fixed or not, unless .trivyignore.yaml ignores
+# them) and builds that platform's package with the image embedded as its runtime, which check-xpkg.sh holds to
+# package/'s metadata and CRDs, and Trivy writes the package's SPDX SBOM to OUT/sbom-<arch>.spdx.json (sbom.sh). Only
+# when every platform passed does it build the multi-platform image, with SBOM and max-mode provenance, from the cache
+# the checks filled, and push it (or write it to the OCI archive). compare-image.sh then requires each platform image in
+# it to have exactly the layers that platform's check scanned and packaged, and fails the run before any package is
+# pushed if one differs; an image already pushed by then is left unsigned, which is not a release. Last it pushes the
+# packages (one index over the platforms' packages, push-xpkg.sh). The digests go to OUT/image-digest and
+# OUT/image-manifests (each platform's image), OUT/package-digest (the index) and OUT/package-manifests (each platform's
+# package). Every build gets the commit's time as SOURCE_DATE_EPOCH.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -66,6 +66,10 @@ esac
 command -v docker >/dev/null || die "docker is required"
 command -v jq >/dev/null || die "jq is required"
 command -v go >/dev/null || die "go is required (it builds the crossplane CLI from tools/go.mod)"
+# Before anything is built: scan-image.sh and sbom.sh refuse these too, and would stop the run only after a build.
+# shellcheck source=hack/security/trivy-lib.sh
+source "${ROOT}/hack/security/trivy-lib.sh"
+refuse_trivy_env
 
 REVISION=$(git -C "${ROOT}" rev-parse HEAD)
 DIRTY=$(git -C "${ROOT}" status --porcelain)
@@ -183,13 +187,10 @@ check_platform() {
   "${HERE}/check-xpkg.sh" "${xpkg}" | tail -1
   XPKGS+=("${xpkg}")
 
-  # The package's SBOM, which the release workflow attests on the platform's package digest. Trivy reads the file
-  # (a Docker image archive); the SPDX format turns its vulnerability scan off, so it needs no database.
+  # The package's SBOM, which the release workflow attests on the platform's package digest (sbom.sh: Trivy with no
+  # config file and no TRIVY_* variable but TRIVY_BIN).
   echo "==> ${platform}: SBOM"
-  (cd "${OUT}" && "${TRIVY_BIN}" image --input "${xpkg##*/}" --format spdx-json --output "sbom-${arch}.spdx.json" \
-    --no-progress --quiet)
-  jq -e '.spdxVersion and (.packages | length > 0)' "${OUT}/sbom-${arch}.spdx.json" >/dev/null ||
-    die "${platform}: Trivy wrote no SPDX SBOM of ${xpkg}"
+  "${HERE}/sbom.sh" "${xpkg}" "${OUT}/sbom-${arch}.spdx.json"
   echo "    ok: OUT/sbom-${arch}.spdx.json, $(jq '.packages | length' "${OUT}/sbom-${arch}.spdx.json") packages"
 }
 
