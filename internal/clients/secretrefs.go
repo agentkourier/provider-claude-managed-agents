@@ -24,7 +24,8 @@ import (
 type secretRef struct {
 	field string // the field path, such as spec.forProvider.auth.staticBearer.tokenWoSecretRef
 	name  string
-	key   string // empty when the reference takes the whole Secret
+	key   string
+	whole bool // the reference has no key: it takes the whole Secret
 }
 
 // checkSecretRefs returns an error naming every reference whose Secret or key
@@ -57,7 +58,7 @@ func checkSecretRefs(ctx context.Context, c client.Reader, mg resource.Managed) 
 		switch {
 		case s == nil:
 			missing = append(missing, fmt.Sprintf("%s names Secret %q, which does not exist", r.field, r.name))
-		case r.key != "":
+		case !r.whole:
 			if _, ok := s.Data[r.key]; !ok {
 				missing = append(missing, fmt.Sprintf("%s names key %q of Secret %q, which has no such key", r.field, r.key, r.name))
 			}
@@ -71,12 +72,21 @@ func checkSecretRefs(ctx context.Context, c client.Reader, mg resource.Managed) 
 }
 
 // created reports whether the resource's object has been created or adopted:
-// it has an external name (with IdentifierFromProvider, the API's ID, set
-// after the create, or the ID a user gave to adopt an object), or the managed
-// reconciler has recorded a successful create
-// (crossplane.io/external-create-succeeded).
+// whether it has an external name. With IdentifierFromProvider that is the
+// API's ID, which Upjet records once a create has succeeded, or the ID a user
+// gave to adopt an object. The crossplane.io/external-create-succeeded
+// annotation is not used: the managed reconciler sets it when Create returns,
+// and the async connector's Create returns before the create has run, so the
+// annotation stays after a create that failed.
+//
+// This fails closed while a create is in flight (initProvider references are
+// still checked for the few seconds before the ID is recorded), and open in
+// one case: an external name, set by a user or left from an object deleted
+// out of band, for an object that no longer exists. The resource counts as
+// created, Upjet recreates the object, and a missing initProvider-only Secret
+// is sent as "". spec.forProvider references are still checked.
 func created(mg resource.Managed) bool {
-	return meta.GetExternalName(mg) != "" || !meta.GetExternalCreateSucceeded(mg).IsZero()
+	return meta.GetExternalName(mg) != ""
 }
 
 // secretRefs lists the Secret references tr's spec declares, found the way
@@ -154,8 +164,14 @@ func selectorRefs(field string, v any) []secretRef {
 	switch t := v.(type) {
 	case map[string]any:
 		name, _ := t["name"].(string)
-		key, _ := t["key"].(string)
-		return []secretRef{{field: field, name: name, key: key}}
+		// Upjet takes a reference with a key field, even an empty one, as
+		// a key of the Secret, and one without as the whole Secret.
+		key, hasKey := t["key"]
+		if !hasKey {
+			return []secretRef{{field: field, name: name, whole: true}}
+		}
+		k, _ := key.(string)
+		return []secretRef{{field: field, name: name, key: k}}
 	case []any:
 		var out []secretRef
 		for i, e := range t {

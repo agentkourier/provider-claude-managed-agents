@@ -134,7 +134,7 @@ func TestSecretRefCheckCoversEverySensitiveArgument(t *testing.T) {
 						now := metav1.Now()
 						mg.SetDeletionTimestamp(&now)
 					}
-					_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t, tc.secrets...), mg)
+					_, err := WithPreflightChecks(okSetup, true)(context.Background(), secretsClient(t, tc.secrets...), mg)
 					if tc.want == "" || len(fields) == 0 {
 						if err != nil {
 							t.Fatalf("setup error = %v, want none", err)
@@ -191,7 +191,10 @@ func TestSecretRefCheckInitProvider(t *testing.T) {
 	}{
 		{name: "not created", want: initRef},
 		{name: "created", mark: func(c *v1alpha1.VaultCredential) { meta.SetExternalName(c, "vcrd_1") }},
-		{name: "create succeeded, name not yet recorded", mark: func(c *v1alpha1.VaultCredential) { meta.SetExternalCreateSucceeded(c, time.Now()) }},
+		// The async connector's Create returns before the create runs, so the
+		// annotation alone also follows a failed create.
+		{name: "create succeeded annotation, no external name", want: initRef,
+			mark: func(c *v1alpha1.VaultCredential) { meta.SetExternalCreateSucceeded(c, time.Now()) }},
 		{name: "forProvider's Secret present", forName: "live",
 			secrets: []client.Object{secret("team-a", "live", map[string]string{"token": fakeSecretValue})}},
 		{name: "forProvider's Secret missing", forName: "live", want: forRef},
@@ -211,7 +214,7 @@ func TestSecretRefCheckInitProvider(t *testing.T) {
 			if tc.mark != nil {
 				tc.mark(c)
 			}
-			_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t, tc.secrets...), c)
+			_, err := WithPreflightChecks(okSetup, true)(context.Background(), secretsClient(t, tc.secrets...), c)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("setup error = %v, want none", err)
@@ -230,29 +233,37 @@ func TestSecretRefCheckInitProvider(t *testing.T) {
 
 // TestCheckSkillFiles: a Skill file with no content is refused, naming its
 // path and content, unless the Skill is being deleted; empty content is
-// content.
+// content. initProvider supplies content only when Upjet merges it, that is
+// when management policies are enabled.
 func TestCheckSkillFiles(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		files   []v1alpha1.FileParameters
-		deleted bool
-		refused bool
+		name     string
+		files    []v1alpha1.FileParameters
+		initFile []v1alpha1.FileInitParameters
+		noMerge  bool
+		deleted  bool
+		refused  bool
 	}{
 		{name: "content", files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("---\nname: s\n---\n")}}},
 		{name: "empty content", files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("")}}},
 		{name: "no content", refused: true, files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("x")}, {Path: new("s/token")}}},
 		{name: "no content, being deleted", deleted: true, files: []v1alpha1.FileParameters{{Path: new("s/token")}}},
+		{name: "content from initProvider, merged",
+			files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md")}}, initFile: []v1alpha1.FileInitParameters{{Content: new("x")}}},
+		{name: "content from initProvider, not merged", noMerge: true, refused: true,
+			files: []v1alpha1.FileParameters{{Path: new("s/token")}}, initFile: []v1alpha1.FileInitParameters{{Content: new("x")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &v1alpha1.Skill{}
 			s.SetName("res")
 			s.SetNamespace("team-a")
 			s.Spec.ForProvider.File = tc.files
+			s.Spec.InitProvider.File = tc.initFile
 			if tc.deleted {
 				now := metav1.Now()
 				s.SetDeletionTimestamp(&now)
 			}
-			_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t), s)
+			_, err := WithPreflightChecks(okSetup, !tc.noMerge)(context.Background(), secretsClient(t), s)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("setup error = %v, want none", err)
@@ -262,15 +273,68 @@ func TestCheckSkillFiles(t *testing.T) {
 			if err == nil {
 				t.Fatal("setup succeeded, want a refusal")
 			}
-			for _, want := range []string{`"s/token"`, "no content"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error = %q, want it to contain %s", err, want)
-				}
+			if !strings.Contains(err.Error(), "no content") {
+				t.Errorf("error = %q, want it to say the file has no content", err)
 			}
 			if strings.Contains(err.Error(), "source") {
 				t.Errorf("error names source, which the Skill does not have: %q", err)
 			}
 		})
+	}
+}
+
+// TestSecretRefEmptyKey: a reference whose key is present but empty names the
+// Secret's "" key, as Upjet reads it, and is refused when the Secret has no
+// such key; a reference with no key field takes the whole Secret.
+func TestSecretRefEmptyKey(t *testing.T) {
+	c := &v1alpha1.VaultCredential{}
+	c.SetName("res")
+	c.SetNamespace("team-a")
+	c.Spec.ForProvider.Auth = &v1alpha1.AuthParameters{StaticBearer: &v1alpha1.StaticBearerParameters{
+		TokenWoSecretRef: selector("creds", ""),
+	}}
+	kube := secretsClient(t, secret("team-a", "creds", map[string]string{"token": fakeSecretValue}))
+	_, err := WithPreflightChecks(okSetup, true)(context.Background(), kube, c)
+	if err == nil || !strings.Contains(err.Error(), `names key "" of Secret "creds", which has no such key`) {
+		t.Fatalf("setup error = %v, want a refusal of the empty key", err)
+	}
+
+	kube = secretsClient(t, secret("team-a", "creds", map[string]string{"": fakeSecretValue}))
+	if _, err := WithPreflightChecks(okSetup, true)(context.Background(), kube, c); err != nil {
+		t.Errorf("setup with the Secret's \"\" key present: error = %v, want none", err)
+	}
+
+	if got := selectorRefs("f", map[string]any{"name": "creds"}); len(got) != 1 || !got[0].whole {
+		t.Errorf("selectorRefs() of a reference with no key = %+v, want one whole-Secret reference", got)
+	}
+}
+
+// TestSecretRefCheckAgentInitProvider checks the initProvider/forProvider
+// counterpart lookup index by index on a list: an initProvider MCP server URL
+// is skipped where forProvider's server at the same index has its own
+// reference, and checked where it has none.
+func TestSecretRefCheckAgentInitProvider(t *testing.T) {
+	a := &v1alpha1.Agent{}
+	a.SetName("res")
+	a.SetNamespace("team-a")
+	a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{
+		{URL: &v1alpha1.URLParameters{Name: new("docs"), URLSecretRef: selector("live", "url")}},
+		{URL: &v1alpha1.URLParameters{Name: new("tickets")}},
+	}
+	a.Spec.InitProvider.McpServers = []v1alpha1.McpServersInitParameters{
+		{URL: &v1alpha1.URLInitParameters{URLSecretRef: selector("gone", "url")}},
+		{URL: &v1alpha1.URLInitParameters{URLSecretRef: selector("gone", "url")}},
+	}
+	kube := secretsClient(t, secret("team-a", "live", map[string]string{"url": fakeSecretValue}))
+	_, err := WithPreflightChecks(okSetup, true)(context.Background(), kube, a)
+	if err == nil {
+		t.Fatal("setup succeeded, want a refusal of initProvider's second server")
+	}
+	if want := `spec.initProvider.mcpServers[1].url.urlSecretRef names Secret "gone"`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want it to say %s", err, want)
+	}
+	if strings.Contains(err.Error(), "spec.initProvider.mcpServers[0]") {
+		t.Errorf("error names initProvider's first server, which forProvider's reference replaces: %v", err)
 	}
 }
 
@@ -286,7 +350,7 @@ func TestWithPreflightChecks(t *testing.T) {
 		called = true
 		return okSetup(ctx, c, mg)
 	}
-	if _, err := WithPreflightChecks(ok)(context.Background(), kube, mg); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := WithPreflightChecks(ok, true)(context.Background(), kube, mg); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("setup with a missing Secret: error = %v, want the refusal", err)
 	}
 	if !called {
@@ -296,12 +360,12 @@ func TestWithPreflightChecks(t *testing.T) {
 	failing := func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
 		return terraform.Setup{}, setupErr
 	}
-	if _, err := WithPreflightChecks(failing)(context.Background(), kube, mg); !errors.Is(err, setupErr) {
+	if _, err := WithPreflightChecks(failing, true)(context.Background(), kube, mg); !errors.Is(err, setupErr) {
 		t.Errorf("setup error = %v, want %v", err, setupErr)
 	}
 
 	kube = secretsClient(t, secret("team-a", "creds", map[string]string{"token": fakeSecretValue}))
-	ts, err := WithPreflightChecks(ok)(context.Background(), kube, mg)
+	ts, err := WithPreflightChecks(ok, true)(context.Background(), kube, mg)
 	if err != nil {
 		t.Fatalf("setup with every Secret present: error = %v", err)
 	}

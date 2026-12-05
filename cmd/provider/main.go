@@ -192,7 +192,7 @@ func main() {
 		// The operation store keeps an async create's state across
 		// reconciles, so a create in flight is not started again.
 		OperationTrackerStore: tjcontroller.NewOperationStore(log),
-		SetupFn:               clients.TerraformSetupBuilder(),
+		SetupFn:               clients.TerraformSetupBuilder(*enableManagementPolicies),
 		StartWebhooks:         *certsDir != "",
 	}
 

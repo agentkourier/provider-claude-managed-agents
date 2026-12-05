@@ -179,7 +179,7 @@ func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url s
 			Configuration:     terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": url},
 			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
 		}, nil
-	})
+	}, true)
 	conn := tjcontroller.NewTerraformPluginFrameworkConnector(kube, setup, r,
 		tjcontroller.NewOperationStore(logging.NewNopLogger()),
 		tjcontroller.WithTerraformPluginFrameworkManagementPolicies(true),
