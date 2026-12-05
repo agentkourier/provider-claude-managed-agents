@@ -344,6 +344,47 @@ func TestAdoptionRefusesUndeclaredMCPServers(t *testing.T) {
 	}
 }
 
+// TestMCPServersDeclaredTwiceRefused: MCP servers in both spec.forProvider
+// and spec.initProvider are refused, on adoption and before a create. Upjet would merge the two lists by position: initProvider
+// [a, b] and forProvider [b] would send b twice and drop a.
+func TestMCPServersDeclaredTwiceRefused(t *testing.T) {
+	for _, adopt := range []bool{true, false} {
+		t.Run(map[bool]string{true: "adoption", false: "create"}[adopt], func(t *testing.T) {
+			api, url := newFakeAPI(t)
+			a := newAgent("docs-agent")
+			a.Spec.InitProvider.McpServers = initServers("a", "b")
+			a.Spec.ForProvider.McpServers = []v1alpha1.McpServersParameters{{URL: &v1alpha1.URLParameters{
+				Name: new("b"), URLSecretRef: ref("mcp", "b")}}}
+			var seeded map[string]any
+			if adopt {
+				id, err := api.Seed(fakeapi.Agents, "", map[string]any{"name": "docs-agent", "model": "claude-fake-model",
+					"mcp_servers": twoServers})
+				if err != nil {
+					t.Fatal(err)
+				}
+				seeded, _ = api.Get(id)
+				meta.SetExternalName(a, id)
+			}
+			h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url,
+				secretObj("mcp", map[string]string{"a": "https://a.example.invalid/fake", "b": "https://b.example.invalid/fake"}))
+			for i := range 3 {
+				_, err := h.connect().Observe(context.Background(), a)
+				if err == nil || !strings.Contains(err.Error(), "both spec.forProvider and spec.initProvider") {
+					t.Fatalf("Observe %d error = %v, want a refusal of servers declared twice", i, err)
+				}
+			}
+			// The reconciler neither creates nor updates after an Observe
+			// error; the fake's object is checked as it is.
+			if adopt {
+				got, _ := api.Get(meta.GetExternalName(a))
+				if !reflect.DeepEqual(got["mcp_servers"], seeded["mcp_servers"]) {
+					t.Errorf("mcp_servers = %v, want the adopted %v", got["mcp_servers"], seeded["mcp_servers"])
+				}
+			}
+		})
+	}
+}
+
 // TestAdoptionKeepsInitProviderMCPServers adopts an agent whose MCP servers
 // the spec declares only in initProvider. The path is initProvider's alone,
 // so Upjet plans it from state: adoption writes nothing, whatever the order

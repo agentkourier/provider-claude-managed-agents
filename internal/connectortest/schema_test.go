@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -212,9 +213,14 @@ func emptyVariantParents(b tfBlock, prefix []string) []emptyVariantParent {
 //     value there, it would be planned null, and lateinit.Connecter refuses
 //     that case (TestAdoptionRefusesUndeclaredMCPServers);
 //   - not ignored, so late-init can create its parent, but never sent on
-//     update: write-only (sent only when its version changes), or one whose
-//     change Terraform plans as a replacement (which Upjet refuses), so
-//     nothing is removed.
+//     update, and optional: write-only (sent only when its version changes),
+//     or one whose change Terraform plans as a replacement. The latter fails
+//     closed but stuck: late-init copies its parent without it, the plan
+//     differs from state, and Upjet refuses every update with "requires
+//     replacement" until the spec declares it. A required one is excluded
+//     whatever its kind: Upjet makes a required Secret reference a struct,
+//     not a pointer, so late-init would persist it with no Secret name, and
+//     every Connect after would fail the preflight check.
 //
 // A top-level sensitive attribute needs none of these: late-init creates no
 // parent for it, and left out of the spec it stays null in the plan as in
@@ -263,7 +269,11 @@ func TestLateInitSensitiveRefused(t *testing.T) {
 				}
 				continue
 			}
-			if notSentOnUpdate(t, fw, p.path) == "" {
+			a, _ := attributeAt(schemas[name], p.path)
+			switch {
+			case a.Required:
+				t.Errorf("%s.%s is sensitive and required, and late-init can create its parent, persisting its Secret reference with no name: ignore a parent in LateInitializer.IgnoredFields", name, key)
+			case notSentOnUpdate(t, fw, p.path) == "":
 				t.Errorf("%s.%s is sensitive and sent on update, and late-init can create its parent without it: ignore a parent in LateInitializer.IgnoredFields", name, key)
 			}
 		}
@@ -290,10 +300,101 @@ func TestLateInitSensitiveRefused(t *testing.T) {
 			t.Errorf("anthropic_beta_vault_credential.%s: %q, want %q", path, got, want)
 		}
 	}
+	// Upjet makes a required attribute's Secret reference a struct and an
+	// optional one's a pointer, as the check on required attributes assumes.
+	for _, c := range []struct {
+		field reflect.StructField
+		want  reflect.Kind
+	}{
+		{mustField(t, v1alpha1.RefreshParameters{}, "RefreshTokenWoSecretRef"), reflect.Struct},
+		{mustField(t, v1alpha1.StaticBearerParameters{}, "TokenWoSecretRef"), reflect.Pointer},
+	} {
+		if got := c.field.Type.Kind(); got != c.want {
+			t.Errorf("%s is a %s, want a %s", c.field.Name, got, c.want)
+		}
+	}
 	agent := frameworkSchema(t, pc.Resources["anthropic_beta_agent"].TerraformPluginFrameworkResource)
 	if got := notSentOnUpdate(t, agent, []string{"mcp_servers", "url", "url"}); got != "" {
 		t.Errorf("anthropic_beta_agent.mcp_servers.url.url: %q, want it sent on update", got)
 	}
+}
+
+func mustField(t *testing.T, v any, name string) reflect.StructField {
+	t.Helper()
+	f, ok := reflect.TypeOf(v).FieldByName(name)
+	if !ok {
+		t.Fatalf("%T has no field %s", v, name)
+	}
+	return f
+}
+
+// TestLateInitIgnoresAreSafe checks every path in a served resource's
+// LateInitializer.IgnoredFields. Late-init does not copy an ignored path into
+// a spec that leaves it out, so Terraform plans it from the spec. Each must be
+// one of:
+//   - required: the spec always holds it, from forProvider or initProvider;
+//   - optional and computed: left out, Terraform keeps the API's value;
+//   - optional and not computed, above a Secret reference of the kind's
+//     connection details mapping, and reached through single objects:
+//     left out of both spec.forProvider and spec.initProvider while the
+//     object holds a value there, it would be planned null, and
+//     lateinit.Connecter refuses that case.
+//
+// Any other ignored path would be planned null on adoption, and the update
+// would remove what the object holds there.
+func TestLateInitIgnoresAreSafe(t *testing.T) {
+	schemas := loadSchemas(t)
+	pc := config.GetProviderNamespaced()
+	mappings := map[string]map[string]string{}
+	for _, mg := range []resource.Terraformed{
+		&v1alpha1.Agent{}, &v1alpha1.Environment{}, &v1alpha1.Vault{},
+		&v1alpha1.VaultCredential{}, &v1alpha1.Skill{}, &v1alpha1.MemoryStore{},
+	} {
+		mappings[mg.GetTerraformResourceType()] = mg.GetConnectionDetailsMapping()
+	}
+	checked := 0
+	for name := range config.Kinds {
+		for _, f := range pc.Resources[name].LateInitializer.IgnoredFields {
+			checked++
+			path := strings.Split(f, ".")
+			a, ok := attributeAt(schemas[name], path)
+			switch {
+			case !ok:
+				t.Errorf("%s.%s is ignored by late-init but not in the schema", name, f)
+			case a.Required, a.Optional && a.Computed:
+			case !aboveRef(mappings[name], f):
+				t.Errorf("%s.%s is ignored by late-init, optional and not computed, and above no Secret reference, so the connecter does not refuse a spec that leaves it out: an update would remove it", name, f)
+			case !throughObjects(schemas[name], path):
+				t.Errorf("%s.%s is ignored by late-init under a list, which the connecter's refusal does not follow", name, f)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Error("no resource ignores anything: the walk checks the wrong config")
+	}
+}
+
+// aboveRef reports whether the Terraform path tf is above a key of mapping,
+// a list's elements written [*].
+func aboveRef(mapping map[string]string, tf string) bool {
+	for k := range mapping {
+		if strings.HasPrefix(strings.ReplaceAll(k, "[*]", "")+".", tf+".") && strings.ReplaceAll(k, "[*]", "") != tf {
+			return true
+		}
+	}
+	return false
+}
+
+// throughObjects reports whether every attribute above the last of path is
+// a single nested object.
+func throughObjects(b tfBlock, path []string) bool {
+	for i := 1; i < len(path); i++ {
+		a, ok := attributeAt(b, path[:i])
+		if !ok || a.NestedType == nil || a.NestedType.NestingMode != "single" {
+			return false
+		}
+	}
+	return true
 }
 
 func frameworkSchema(t *testing.T, r fwresource.Resource) fwschema.Schema {
