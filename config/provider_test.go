@@ -14,50 +14,50 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-func TestIsMissingRequired(t *testing.T) {
+// readFailed is the error upstream's Read reports when the SDK refuses a call,
+// as the connector tests record it, with the SDK's message as its detail.
+func readFailed(detail string) []*tfprotov6.Diagnostic {
+	return []*tfprotov6.Diagnostic{{
+		Severity: tfprotov6.DiagnosticSeverityError,
+		Summary:  "Request to the Anthropic API failed",
+		Detail:   "  " + detail,
+	}}
+}
+
+func TestMissingID(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		diags []*tfprotov6.Diagnostic
-		want  bool
+		name    string
+		idParam string
+		diags   []*tfprotov6.Diagnostic
+		want    bool
 	}{
+		{name: "the agent's own empty ID", idParam: "agent_id", diags: readFailed("missing required agent_id parameter"), want: true},
+		{name: "the credential's own empty ID", idParam: "credential_id", diags: readFailed("missing required credential_id parameter"), want: true},
 		{
-			name: "missing vault_id in the summary",
-			diags: []*tfprotov6.Diagnostic{{
-				Severity: tfprotov6.DiagnosticSeverityError,
-				Summary:  "missing required vault_id parameter",
-			}},
+			name:    "the own ID, after another error",
+			idParam: "agent_id",
+			diags: append([]*tfprotov6.Diagnostic{{Severity: tfprotov6.DiagnosticSeverityError, Summary: "Client Error"}},
+				readFailed("missing required agent_id parameter")...),
 			want: true,
 		},
+		{name: "a credential's missing vault_id is not its own ID", idParam: "credential_id", diags: readFailed("missing required vault_id parameter"), want: false},
+		{name: "another resource's ID", idParam: "skill_id", diags: readFailed("missing required agent_id parameter"), want: false},
+		{name: "an ID whose name ends in the own one", idParam: "store_id", diags: readFailed("missing required memory_store_id parameter"), want: false},
+		{name: "another error", idParam: "vault_id", diags: readFailed("401 Unauthorized"), want: false},
 		{
-			name: "missing agent_id in the detail, after another error",
-			diags: []*tfprotov6.Diagnostic{
-				{Severity: tfprotov6.DiagnosticSeverityError, Summary: "Client Error"},
-				{Severity: tfprotov6.DiagnosticSeverityError, Summary: "Error reading agent", Detail: "missing required agent_id parameter"},
-			},
-			want: true,
-		},
-		{
-			name: "another error",
-			diags: []*tfprotov6.Diagnostic{{
-				Severity: tfprotov6.DiagnosticSeverityError,
-				Summary:  "Error reading vault",
-				Detail:   "401 Unauthorized",
-			}},
-			want: false,
-		},
-		{
-			name: "a warning that says missing required",
+			name:    "a warning that says the ID is missing",
+			idParam: "vault_id",
 			diags: []*tfprotov6.Diagnostic{{
 				Severity: tfprotov6.DiagnosticSeverityWarning,
 				Summary:  "missing required vault_id parameter",
 			}},
 			want: false,
 		},
-		{name: "no diagnostics", want: false},
+		{name: "no diagnostics", idParam: "agent_id", want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isMissingRequired(tc.diags); got != tc.want {
-				t.Errorf("isMissingRequired() = %t, want %t", got, tc.want)
+			if got := missingID(tc.idParam)(tc.diags); got != tc.want {
+				t.Errorf("missingID(%q)() = %t, want %t", tc.idParam, got, tc.want)
 			}
 		})
 	}
@@ -106,10 +106,6 @@ func TestProviderResources(t *testing.T) {
 		slices.Sort(names)
 		t.Errorf("provider has %d resources %v, want the %d Managed Agents resources", len(names), names, len(want))
 	}
-	missingRequired := []*tfprotov6.Diagnostic{{
-		Severity: tfprotov6.DiagnosticSeverityError,
-		Summary:  "missing required vault_id parameter",
-	}}
 
 	for name, kind := range want {
 		t.Run(kind, func(t *testing.T) {
@@ -137,8 +133,14 @@ func TestProviderResources(t *testing.T) {
 			if r.ExternalName.IsNotFoundDiagnosticFn == nil {
 				t.Fatal("external name has no not-found check")
 			}
-			if !r.ExternalName.IsNotFoundDiagnosticFn(missingRequired) {
-				t.Error("not-found check does not treat a missing required ID as not found")
+			own := idParameters[name]
+			if !r.ExternalName.IsNotFoundDiagnosticFn(readFailed("missing required " + own + " parameter")) {
+				t.Errorf("not-found check does not treat a missing %s as not found", own)
+			}
+			for _, other := range idParameters {
+				if other != own && r.ExternalName.IsNotFoundDiagnosticFn(readFailed("missing required "+other+" parameter")) {
+					t.Errorf("not-found check treats a missing %s as not found; only %s may", other, own)
+				}
 			}
 
 			// Upstream gives a resource deletion_protection or not; the
