@@ -15,8 +15,11 @@ set -euo pipefail
 # The pins. To bump a tool, change its version here and replace its four sha256 values in pinned_sha256 with the
 # ones from that release's published checksum files (named there); a version-only edit fails every check. Keep
 # KIND_VERSION at a kind release that publishes the node image the end-to-end tests run, and KUBECTL_VERSION within
-# one minor of that image's Kubernetes.
+# one minor of that image's Kubernetes. Renovate proposes the version bumps; the sha256 values do not follow, so a
+# Renovate pull request fails until they are replaced by hand.
+# renovate: datasource=github-releases depName=kubernetes-sigs/kind
 KIND_VERSION=v0.33.0
+# renovate: datasource=github-releases depName=kubernetes/kubernetes
 KUBECTL_VERSION=v1.37.1
 
 # The staging directory of a run, inside BIN_DIR so that installing is a rename; removed on exit.

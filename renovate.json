@@ -7,7 +7,8 @@
   "enabledManagers": [
     "gomod",
     "github-actions",
-    "dockerfile"
+    "dockerfile",
+    "custom.regex"
   ],
   "dependencyDashboard": true,
   "labels": [
@@ -73,6 +74,34 @@
         "patch"
       ],
       "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Tool versions pinned in scripts, workflows and the Makefile, each under a '# renovate:' comment. Only the version moves: the installers' sha256 pins, and for Terraform the regenerated schema, are updated by hand in the same pull request (the comment beside each pin says so)",
+      "managerFilePatterns": [
+        "/^hack/security/install-[a-z]+\\.sh$/",
+        "/^hack/ci/install-kind-tools\\.sh$/",
+        "/^\\.github/workflows/release\\.yml$/",
+        "/^Makefile$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-releases) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\n[^\\n]*?(?:=|:\\s*|:=\\s*)(?<currentValue>v?[0-9][^\\s\"]*)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Images pinned by tag and digest outside a Dockerfile: the release's BuildKit (in the workflows and the dry run's instructions) and SBOM generator",
+      "managerFilePatterns": [
+        "/^hack/release/release\\.sh$/",
+        "/^\\.github/workflows/release\\.yml$/",
+        "/^\\.github/workflows/security\\.yml$/",
+        "/^RELEASING\\.md$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n[^\\n]*?:(?<currentValue>[^\\s@:]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
     }
   ]
 }

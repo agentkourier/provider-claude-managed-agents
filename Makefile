@@ -6,6 +6,8 @@ TOOLS_BIN := $(CURDIR)/.cache/bin
 # The Terraform version config/schema.json is dumped with (hack/schema.sh refuses any other). Terraform runs only
 # here, at generation time; the provider never runs it. Set with := under its own name, so a TERRAFORM_VERSION in the
 # environment cannot change the dump.
+# A bump needs make generate and the regenerated files committed with it (generate-check fails otherwise).
+# renovate: datasource=github-releases depName=hashicorp/terraform extractVersion=^v(?<version>.*)$
 export SCHEMA_TERRAFORM_VERSION := 1.9.7
 
 # What make generate writes. generate-check compares only these, so local files elsewhere cannot fail it.
