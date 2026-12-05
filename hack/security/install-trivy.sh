@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Install the exact Trivy release used by CI into a caller-owned directory and
-# print the resulting executable path.
+# Install the exact Trivy release used by CI into a directory this user owns and print the executable's path.
+#
+#   install-trivy.sh [TOOL_DIR]
+#
+# TOOL_DIR defaults to $RUNNER_TEMP, or .cache/security-tools in the repository outside CI. An installed binary that
+# already reports the pinned version is kept; otherwise install-lib.sh downloads, checks and installs the release.
 set -euo pipefail
 
 die() {
@@ -10,7 +14,8 @@ die() {
 
 # When this version changes, refresh every asset checksum below from the same release.
 TRIVY_VERSION=v0.75.0
-TOOL_DIR=${1:-${RUNNER_TEMP:-${TMPDIR:-/tmp}/provider-claude-managed-agents-security-tools}}
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+TOOL_DIR=${1:-${RUNNER_TEMP:-${ROOT}/.cache/security-tools}}
 OS=$(uname -s)
 ARCH=$(uname -m)
 
@@ -22,20 +27,8 @@ case "${OS}/${ARCH}" in
   *) die "unsupported Trivy host: ${OS}/${ARCH}" ;;
 esac
 
-command -v curl >/dev/null || die "curl is required"
-command -v tar >/dev/null || die "tar is required"
-mkdir -p "${TOOL_DIR}"
-archive="${TOOL_DIR}/${ASSET}"
-url="https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/${ASSET}"
-curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output "${archive}" "${url}"
-
-if command -v sha256sum >/dev/null; then
-  printf '%s  %s\n' "${CHECKSUM}" "${archive}" | sha256sum --check --strict - >/dev/null
-else
-  command -v shasum >/dev/null || die "sha256sum or shasum is required"
-  printf '%s  %s\n' "${CHECKSUM}" "${archive}" | shasum -a 256 --check --strict - >/dev/null
-fi
-
-tar -xzf "${archive}" -C "${TOOL_DIR}" trivy
-chmod 0755 "${TOOL_DIR}/trivy"
-printf '%s\n' "${TOOL_DIR}/trivy"
+# shellcheck source=hack/security/install-lib.sh
+source "${ROOT}/hack/security/install-lib.sh"
+install_pinned "${TOOL_DIR}" trivy "Version: ${TRIVY_VERSION#v}" \
+  "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/${ASSET}" \
+  "${CHECKSUM}" --version

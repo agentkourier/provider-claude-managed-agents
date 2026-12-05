@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Install the exact zizmor release used by CI into a caller-owned directory
-# and print the resulting executable path.
+# Install the exact zizmor release used by CI into a directory this user owns and print the executable's path.
+#
+#   install-zizmor.sh [TOOL_DIR]
+#
+# TOOL_DIR defaults to $RUNNER_TEMP, or .cache/security-tools in the repository outside CI. An installed binary that
+# already reports the pinned version is kept; otherwise install-lib.sh downloads, checks and installs the release.
 set -euo pipefail
 
 die() {
@@ -11,7 +15,8 @@ die() {
 # When this version changes, refresh every asset checksum below from the same release. zizmor's asset names
 # carry no version, so a version-only edit downloads the new release and fails its checksum here.
 ZIZMOR_VERSION=v1.30.1
-TOOL_DIR=${1:-${RUNNER_TEMP:-${TMPDIR:-/tmp}/provider-claude-managed-agents-security-tools}}
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+TOOL_DIR=${1:-${RUNNER_TEMP:-${ROOT}/.cache/security-tools}}
 OS=$(uname -s)
 ARCH=$(uname -m)
 
@@ -23,20 +28,8 @@ case "${OS}/${ARCH}" in
   *) die "unsupported zizmor host: ${OS}/${ARCH}" ;;
 esac
 
-command -v curl >/dev/null || die "curl is required"
-command -v tar >/dev/null || die "tar is required"
-mkdir -p "${TOOL_DIR}"
-archive="${TOOL_DIR}/${ASSET}"
-url="https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/${ASSET}"
-curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output "${archive}" "${url}"
-
-if command -v sha256sum >/dev/null; then
-  printf '%s  %s\n' "${CHECKSUM}" "${archive}" | sha256sum --check --strict - >/dev/null
-else
-  command -v shasum >/dev/null || die "sha256sum or shasum is required"
-  printf '%s  %s\n' "${CHECKSUM}" "${archive}" | shasum -a 256 --check --strict - >/dev/null
-fi
-
-tar -xzf "${archive}" -C "${TOOL_DIR}" zizmor
-chmod 0755 "${TOOL_DIR}/zizmor"
-printf '%s\n' "${TOOL_DIR}/zizmor"
+# shellcheck source=hack/security/install-lib.sh
+source "${ROOT}/hack/security/install-lib.sh"
+install_pinned "${TOOL_DIR}" zizmor "zizmor ${ZIZMOR_VERSION#v}" \
+  "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/${ASSET}" \
+  "${CHECKSUM}" --version

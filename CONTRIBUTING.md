@@ -23,7 +23,7 @@ make fmt lint test build
 
 `make` with no target lists every target. `make image xpkg` needs Docker. `make generate` needs Terraform at the
 version the `Makefile` sets in `SCHEMA_TERRAFORM_VERSION`, and no other. `make lint-workflows` downloads the pinned
-zizmor and needs `jq`.
+zizmor into `.cache/security-tools` (once; a later run reuses it) and needs `jq`.
 
 ## Pull requests
 
