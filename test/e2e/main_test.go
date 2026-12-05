@@ -55,7 +55,8 @@ const (
 	fakeAgentMCPURL    = "https://mcp.invalid/1111-1111-1111-1111-1111"
 	fakeAgentMCPURLTwo = "https://mcp.invalid/2222-2222-2222-2222-2222"
 	// The MCP server URL of an agent made outside the provider and adopted.
-	fakeAdoptedMCPURL = "https://mcp.invalid/4444-4444-4444-4444-4444"
+	fakeAdoptedMCPURL    = "https://mcp.invalid/4444-4444-4444-4444-4444"
+	fakeAdoptedMCPURLTwo = "https://mcp.invalid/5555-5555-5555-5555-5555"
 	// An OAuth credential's values.
 	fakeAccessToken   = "fake-access-0000-0000"
 	fakeRefreshToken  = "fake-refresh-0000-0000"
@@ -78,7 +79,8 @@ var fakeSecrets = map[string]string{
 	"API key": fakeAPIKey, "cluster API key": fakeClusterAPIKey,
 	"token v1": fakeTokenV1, "token v2": fakeTokenV2, "MCP URL": fakeMCPURL,
 	"agent MCP URL": fakeAgentMCPURL, "agent MCP URL two": fakeAgentMCPURLTwo, "adopted MCP URL": fakeAdoptedMCPURL,
-	"access token": fakeAccessToken, "refresh token": fakeRefreshToken, "refresh token two": fakeRefreshTwo,
+	"adopted MCP URL two": fakeAdoptedMCPURLTwo,
+	"access token":        fakeAccessToken, "refresh token": fakeRefreshToken, "refresh token two": fakeRefreshTwo,
 	"token endpoint": fakeTokenEndpoint, "secret value": fakeSecretValue,
 	"echoed token": fakeEchoToken, "echoed token two": fakeEchoTokenTwo, "echoed MCP URL": fakeEchoMCPURL,
 }
