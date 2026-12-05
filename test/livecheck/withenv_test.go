@@ -29,7 +29,7 @@ func TestWithEnvCallerWins(t *testing.T) {
 	}
 	run := func(dir string) (string, string) {
 		t.Helper()
-		cmd := exec.Command("sh", script, "sh", "-c", show)
+		cmd := exec.CommandContext(testContext(t), "sh", script, "sh", "-c", show)
 		cmd.Dir, cmd.Env = dir, caller
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
