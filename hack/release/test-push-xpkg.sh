@@ -57,7 +57,8 @@ done
 
 target="127.0.0.1:${port}/agentkourier/provider-claude-managed-agents:v0.0.0-ci"
 mkdir -p "${WORK}/out"
-"${HERE}/push-xpkg.sh" "${target}" "${WORK}/out" "${XPKG}" "${WORK}/metadata-only.xpkg" 2>/dev/null
+"${HERE}/push-xpkg.sh" "${target}" "${WORK}/out" "${XPKG}" "${WORK}/metadata-only.xpkg" 2>"${WORK}/push.log" ||
+  { cat "${WORK}/push.log" >&2; die "push-xpkg.sh failed"; }
 served=$("${CRANE}" digest "${target}")
 [ "${served}" = "$(cat "${WORK}/out/package-digest")" ] ||
   die "push-xpkg.sh reported $(cat "${WORK}/out/package-digest"), the registry serves ${served} for the tag"

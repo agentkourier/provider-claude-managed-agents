@@ -27,18 +27,30 @@ shift 3
 [[ "${INDEX}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "INDEX_DIGEST must be sha256:<64 hex> (got '${INDEX}')"
 [ -d "${OUT}" ] || die "OUT is not a directory: ${OUT}"
 command -v jq >/dev/null || die "jq is required"
+# An archive's blobs are its members blobs/sha256/<hex>, or ./blobs/sha256/<hex> when the archive was written from
+# a directory as `.`; either is read. The script tests use archives they write in both forms; the layout of BuildKit's
+# own type=oci archive is confirmed by the next `make release-dry-run`, which compares one.
+PREFIX=
 if [[ "${SOURCE}" == *.tar ]]; then
   [ -f "${SOURCE}" ] || die "no OCI archive ${SOURCE}"
+  members=$(tar -tf "${SOURCE}") || die "could not list the OCI archive ${SOURCE}"
+  if grep -qE '^blobs/sha256/' <<<"${members}"; then
+    PREFIX=
+  elif grep -qE '^\./blobs/sha256/' <<<"${members}"; then
+    PREFIX=./
+  else
+    die "${SOURCE} has no blobs/sha256/ members; is it an OCI archive?"
+  fi
 else
   [ -x "${CRANE:-}" ] || die "CRANE must name crane to read ${SOURCE}"
 fi
 
 # manifest DIGEST, blob DIGEST: a manifest or a blob of the image, by digest.
 manifest() {
-  if [[ "${SOURCE}" == *.tar ]]; then tar -xOf "${SOURCE}" "blobs/sha256/${1#sha256:}"; else "${CRANE}" manifest "${SOURCE}@$1"; fi
+  if [[ "${SOURCE}" == *.tar ]]; then tar -xOf "${SOURCE}" "${PREFIX}blobs/sha256/${1#sha256:}"; else "${CRANE}" manifest "${SOURCE}@$1"; fi
 }
 blob() {
-  if [[ "${SOURCE}" == *.tar ]]; then tar -xOf "${SOURCE}" "blobs/sha256/${1#sha256:}"; else "${CRANE}" blob "${SOURCE}@$1"; fi
+  if [[ "${SOURCE}" == *.tar ]]; then tar -xOf "${SOURCE}" "${PREFIX}blobs/sha256/${1#sha256:}"; else "${CRANE}" blob "${SOURCE}@$1"; fi
 }
 
 index=$(manifest "${INDEX}") || die "could not read the image index ${INDEX} from ${SOURCE}"

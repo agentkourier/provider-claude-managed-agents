@@ -267,6 +267,8 @@ INDEX_DIGEST=$(put "$(jq -cn --arg amd "${amd}" --arg arm "${arm}" --arg att "${
   {digest: $att, platform: {os: "unknown", architecture: "unknown"}}]}')")
 jq -cn --arg d "${INDEX_DIGEST}" '{schemaVersion: 2, manifests: [{digest: $d}]}' >"${OCI}/index.json"
 tar -cf "${WORK}/image.oci.tar" -C "${OCI}" index.json blobs
+# The same layout with every member under ./, as tar writes a directory given as `.`.
+tar -cf "${WORK}/image-dot.oci.tar" -C "${OCI}" .
 cat >"${WORK}/crane-oci" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in manifest | blob) d=${2#*@}; cat "${FAKE_OCI}/blobs/sha256/${d#sha256:}" ;; *) exit 2 ;; esac
@@ -287,6 +289,8 @@ d=$(scanned image-same "[\"${L1}\",\"${L2}\"]" "[\"${L1}\",\"${L3}\"]")
 expect pass "the archive's images have the scanned layers" "ok: linux/arm64 ${arm}" \
   compare "${WORK}/image.oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
 expect pass "each platform image is recorded, the attestation left out" "linux/amd64 ${amd}" cat "${d}/image-manifests"
+expect pass "an archive whose members start with ./" "ok: linux/arm64 ${arm}" \
+  compare "${WORK}/image-dot.oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
 expect pass "the registry's images have the scanned layers" "ok: linux/amd64 ${amd}" \
   compare ghcr.io/o/controller "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
 
@@ -299,6 +303,10 @@ expect fail "the same through the registry" "linux/arm64: the image ${arm} has l
 d=$(scanned image-platforms "[\"${L1}\",\"${L2}\"]" "[\"${L1}\",\"${L3}\"]")
 expect fail "the index lacks a platform" "the image index holds linux/amd64 linux/arm64, not linux/amd64 linux/arm64 linux/s390x" \
   compare "${WORK}/image.oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64 linux/s390x
+
+tar -cf "${WORK}/not-oci.tar" -C "${OCI}" index.json
+expect fail "an archive without blobs" "has no blobs/sha256/ members" \
+  compare "${WORK}/not-oci.tar" "${INDEX_DIGEST}" "${d}" linux/amd64 linux/arm64
 
 [ "${failures}" -eq 0 ] || { echo "${failures} case(s) failed" >&2; exit 1; }
 echo "all release script cases passed"

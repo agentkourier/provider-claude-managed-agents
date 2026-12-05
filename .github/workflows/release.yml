@@ -242,8 +242,9 @@ jobs:
           create-storage-record: false
 
   # Verification is separate from signing so a successful sign job cannot by itself publish a release. Every check is
-  # pinned to this tag's release workflow, the tagged commit and a push trigger: a signature or attestation an earlier
-  # run of the same tag left on another digest does not pass for these digests.
+  # pinned to this tag's release workflow, the tagged commit and a push trigger, so nothing signed by another workflow,
+  # ref or commit passes. Every run of this tag shares that identity and commit, so the pins cannot tell those runs
+  # apart: the digests the GitHub Release names are the release (RELEASING.md).
   verify:
     needs: [build, sign]
     runs-on: ubuntu-26.04
