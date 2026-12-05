@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -438,13 +439,28 @@ func secretRefs(v any, at string) []ref {
 	return out
 }
 
-// policyObjectPath is a path into the admitted object in a CEL expression.
-var policyObjectPath = regexp.MustCompile(`\b(?:object|oldObject)((?:\.\w+)+)`)
+// policyObjectPath is a path into the admitted object in a CEL expression,
+// optional selections (.?field) included.
+var policyObjectPath = regexp.MustCompile(`\b(?:object|oldObject)((?:\.\??\w+)+)`)
+
+// policyModelRoots are where the policy reads an Agent's parameters, as it
+// spells them: forProvider is required, initProvider is selected optionally.
+var policyModelRoots = map[string]string{
+	"object.spec.forProvider":      "forProvider",
+	"object.spec.?initProvider":    "initProvider",
+	"oldObject.spec.forProvider":   "forProvider",
+	"oldObject.spec.?initProvider": "initProvider",
+}
 
 // TestModelPolicyMatchesTheAgentCRD checks the admission policy example
 // against the generated Agent CRD: its rule names the Agent's group, a served
-// version and its resource, and every field path its expressions read is in
-// the Agent's schema. The e2e installs it and checks what it admits.
+// version and its resource; every field path its expressions read is in the
+// Agent's schema; and it reads every field of the Agent that names a model,
+// from forProvider and initProvider of both the object and the old object.
+// The API server does not type-check a policy's variables, and an optional
+// selection of a misspelt field is empty at run time rather than an error, so
+// a typo would let a model through unchecked: this test is what catches it.
+// The e2e installs the policy and checks what it admits.
 func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 	crds := readCRDs(t)
 	var agent *apiextensionsv1.JSONSchemaProps
@@ -456,6 +472,13 @@ func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 	}
 	if agent == nil {
 		t.Fatal("no Agent CRD")
+	}
+	params := map[string][][]string{}
+	for _, at := range []string{"forProvider", "initProvider"} {
+		params[at] = modelFields(agent.Properties["spec"].Properties[at], nil)
+		if len(params[at]) == 0 {
+			t.Fatalf("the Agent CRD's %s has no model field", at)
+		}
 	}
 	var policies int
 	for _, e := range readExamples(t, "policy") {
@@ -475,23 +498,84 @@ func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 				t.Errorf("%s: resource rule %s = %v, want [%s]", e, field, got, want)
 			}
 		}
-		b, err := json.Marshal(e.obj["spec"])
-		if err != nil {
-			t.Fatal(err)
+		var exprs []string
+		vars, _ := nested(e.obj, "spec", "variables").([]any)
+		vals, _ := nested(e.obj, "spec", "validations").([]any)
+		for _, v := range append(vars, vals...) {
+			m, _ := v.(map[string]any)
+			for _, k := range []string{"expression", "messageExpression"} {
+				if x, ok := m[k].(string); ok {
+					exprs = append(exprs, x)
+				}
+			}
 		}
-		paths := policyObjectPath.FindAllStringSubmatch(string(b), -1)
+		text := strings.Join(exprs, "\n")
+		paths := policyObjectPath.FindAllStringSubmatchIndex(text, -1)
 		if len(paths) == 0 {
 			t.Fatalf("%s reads no field of the object", e)
 		}
 		for _, p := range paths {
-			if !schemaHas(*agent, strings.Split(strings.TrimPrefix(p[1], "."), ".")) {
-				t.Errorf("%s reads %s, which the Agent CRD does not have", e, p[0])
+			segs := strings.Split(strings.TrimPrefix(strings.ReplaceAll(text[p[2]:p[3]], ".?", "."), "."), ".")
+			if p[1] < len(text) && text[p[1]] == '(' {
+				segs = segs[:len(segs)-1] // the last is a method: .orValue(...)
+			}
+			if !schemaHas(*agent, segs) {
+				t.Errorf("%s reads %s, which the Agent CRD does not have", e, text[p[0]:p[1]])
+			}
+		}
+		// Whitespace is not significant in CEL; compare without it.
+		compact := strings.Join(strings.Fields(text), "")
+		for root, at := range policyModelRoots {
+			for _, f := range params[at] {
+				if want := modelRead(root, f); !strings.Contains(compact, want) {
+					t.Errorf("%s does not read the model at %s.%s; want it to contain %s", e, root,
+						strings.Join(f, "."), want)
+				}
 			}
 		}
 	}
 	if policies == 0 {
 		t.Fatal("no ValidatingAdmissionPolicy under examples/policy")
 	}
+}
+
+// modelFields returns the paths, under s, of the fields that name a model: a
+// property named model that is a string, or the id of one that is an object.
+// An array's items are the segment "[]".
+func modelFields(s apiextensionsv1.JSONSchemaProps, at []string) [][]string {
+	var out [][]string
+	for _, k := range slices.Sorted(maps.Keys(s.Properties)) {
+		child := s.Properties[k]
+		here := append(slices.Clone(at), k)
+		switch {
+		case k == "model" && child.Type == "string":
+			out = append(out, here)
+		case k == "model" && child.Type == "object" && child.Properties["id"].Type == "string":
+			out = append(out, append(here, "id"))
+		case child.Type == "object":
+			out = append(out, modelFields(child, here)...)
+		case child.Type == "array" && child.Items != nil && child.Items.Schema != nil:
+			out = append(out, modelFields(*child.Items.Schema, append(here, "[]"))...)
+		}
+	}
+	return out
+}
+
+// modelRead is how the policy reads the model field f under root, without
+// whitespace: each field selected optionally, and the items of a list (at
+// most one) as list.orValue([]).filter(a, has(...)).map(a, a.field).
+func modelRead(root string, f []string) string {
+	i := slices.Index(f, "[]")
+	if i < 0 {
+		return root + ".?" + strings.Join(f, ".?")
+	}
+	list, item := f[:i], f[i+1:]
+	var has []string
+	for j := range item {
+		has = append(has, "has(a."+strings.Join(item[:j+1], ".")+")")
+	}
+	return root + ".?" + strings.Join(list, ".?") + ".orValue([]).filter(a," + strings.Join(has, "&&") +
+		").map(a,a." + strings.Join(item, ".") + ")"
 }
 
 // schemaHas reports whether the object property path is in s.
