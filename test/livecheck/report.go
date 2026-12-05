@@ -75,6 +75,7 @@ var workspaceIDValue = regexp.MustCompile(`\bwrkspc_[A-Za-z0-9_]+`)
 // no secret is split across two.
 type scrubber struct {
 	out     io.Writer
+	mu      sync.RWMutex
 	secrets []string
 }
 
@@ -82,6 +83,14 @@ type scrubber struct {
 // empty ones are ignored.
 func newScrubber(out io.Writer, secrets ...string) *scrubber {
 	s := &scrubber{out: out}
+	s.add(secrets...)
+	return s
+}
+
+// add adds secrets to those the scrubber redacts; empty ones are ignored.
+func (s *scrubber) add(secrets ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, v := range secrets {
 		if v != "" {
 			s.secrets = append(s.secrets, v)
@@ -89,16 +98,17 @@ func newScrubber(out io.Writer, secrets ...string) *scrubber {
 	}
 	// The longest first, so that a secret holding another is redacted whole.
 	sort.SliceStable(s.secrets, func(i, j int) bool { return len(s.secrets[i]) > len(s.secrets[j]) })
-	return s
 }
 
 // Write writes p to out with every secret and ID replaced by [redacted]. It
 // reports len(p) written when out takes the scrubbed text.
 func (s *scrubber) Write(p []byte) (int, error) {
 	text := string(p)
+	s.mu.RLock()
 	for _, v := range s.secrets {
 		text = strings.ReplaceAll(text, v, "[redacted]")
 	}
+	s.mu.RUnlock()
 	text = workspaceID.ReplaceAllString(text, "${1}[redacted]")
 	text = workspaceIDValue.ReplaceAllString(text, "[redacted]")
 	if _, err := io.WriteString(s.out, text); err != nil {

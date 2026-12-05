@@ -37,6 +37,8 @@ const (
 	providerConfig = "livecheck"
 	// kubeRequestTimeout bounds each request to the cluster.
 	kubeRequestTimeout = 30 * time.Second
+	// ownershipTimeout bounds the look at a namespace whose create failed.
+	ownershipTimeout = 10 * time.Second
 )
 
 // newScheme returns a scheme with Kubernetes' types and the provider's.
@@ -180,8 +182,11 @@ func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, 
 }
 
 // labelledFor reports whether the namespace ns is there with the run label
-// set to prefix.
+// set to prefix. It asks on a context of its own, so that a run interrupted
+// during the namespace's create still recognises the namespace it made.
 func labelledFor(ctx context.Context, kube client.Client, ns, prefix string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownershipTimeout)
+	defer cancel()
 	var got corev1.Namespace
 	if err := kube.Get(ctx, client.ObjectKey{Name: ns}, &got); err != nil {
 		return false

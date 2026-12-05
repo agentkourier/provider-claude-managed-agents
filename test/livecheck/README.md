@@ -84,7 +84,8 @@ look for the prefix if a run was interrupted.
 
 ## How to run it
 
-It needs a cluster where the provider runs with a short poll and its CRDs are installed, and two variables:
+It needs a cluster where the provider runs with a short poll and its CRDs are installed, and two variables, from the
+environment or from `.env` (see below; the environment wins):
 
 | Variable | |
 |----------|-|
@@ -96,7 +97,8 @@ It needs a cluster where the provider runs with a short poll and its CRDs are in
 | `LIVECHECK_ONLY` | Comma-separated kinds or check names to run (a kind runs its own checks too). Default: all. |
 | `LIVECHECK_BASE_URL` | Another API endpoint (an `http` or `https` URL), for the provider and the livecheck both. Optional; the run's first line then names its host instead of the real API. |
 
-It refuses to start, before any call, unless the two required variables are set, and exits 2. Of the SDK's own
+It refuses to start, before any call, unless the two required variables are set (an empty value counts as unset) and
+`.env` parses, and exits 2. Of the SDK's own
 variables it reads none: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the like are ignored, so a stray one in the
 shell cannot send the key elsewhere.
 
@@ -153,17 +155,25 @@ Set `runtimeConfigRef` back afterwards: the package's default poll is 5 minutes.
 
 ### The key from .env
 
-`make livecheck` builds the livecheck into `.cache/livecheck/` and runs it from the root of the checkout through
-`test/livecheck/with-env.sh`, which reads `.env` there when there is one, with `set -a`, so a key kept there is exported
-to the livecheck without being typed or printed. `.env` and `.env.*` are gitignored.
+`make livecheck` builds the livecheck into `.cache/livecheck/` and runs it from the root of the checkout. The livecheck
+reads `.env` there itself, when there is one (`--env-file` names another; `--env-file=` reads none), so a key kept
+there reaches it without being typed or printed. `.env` and `.env.*` are gitignored.
 
-`.env` fills only what the environment leaves unset: a variable the caller exported, even as an empty value, wins over
-`.env`. So `LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e make livecheck` runs against that context whatever `.env`
-says, and the key goes only to the cluster the command line names.
+`.env` fills only what the environment leaves unset: a variable exported in the environment, even as an empty value,
+wins over `.env`. So `LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e make livecheck` runs against that context
+whatever `.env` says. The key follows the same rule, and that is a risk: an `ANTHROPIC_API_KEY` exported for every
+shell (a production key in a profile, say) wins over the test workspace's key in `.env`, and the run creates and
+deletes objects with it. The run's first line says where the key came from, `key from the environment` or
+`key from .env`, and never shows any of it; stop the run (Ctrl-C, which still cleans up) if it is not the one you
+meant, and `unset ANTHROPIC_API_KEY` first.
 
-`.env` is read as shell. Every line must be `NAME=value` (quote a value with spaces), a comment or blank: a line that
-is a bare value is run as a command, and the shell prints its error, which quotes the line, to stderr. A relative path
-in `.env` or on the command line (`KUBECONFIG`, `LIVECHECK_PROVIDER_LOG`) is taken from the root of the checkout.
+The livecheck parses `.env` itself and runs or expands nothing in it. Each line is blank, a comment (starting with
+`#`), or `NAME=value`, optionally after `export `. A value is taken as written: unquoted with no blank or quote in it,
+or wholly in matching single or double quotes (removed). A name set twice takes its last value. Any other line stops
+the run before it makes anything, exit code 2, with the line's number and none of its text.
+
+A relative path in `.env` or on the command line (`KUBECONFIG`, `LIVECHECK_PROVIDER_LOG`) is taken from the root of
+the checkout.
 
 ### Against the fake API
 

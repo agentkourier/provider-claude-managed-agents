@@ -144,7 +144,7 @@ func TestRunWithNoChecks(t *testing.T) {
 	_, ws := newFakeWorkspace(t)
 	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envOnly: "nothing"}
 	var out bytes.Buffer
-	code := run(testContext(t), env{getenv: getenv(vars), out: &out,
+	code := run(testContext(t), env{lookup: lookup(vars), out: &out,
 		connect: func(context.Context, *config) (*session, error) {
 			return &session{kube: kube, ws: ws, close: func() {}}, nil
 		}}, false)
@@ -284,7 +284,7 @@ func TestRunPanicIsScrubbedAndCleansUp(t *testing.T) {
 	_, ws := newFakeWorkspace(t)
 	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envOnly: "nothing"}
 	var out bytes.Buffer
-	code := run(testContext(t), env{getenv: getenv(vars), out: &out,
+	code := run(testContext(t), env{lookup: lookup(vars), out: &out,
 		connect: func(context.Context, *config) (*session, error) {
 			return &session{kube: kube, ws: ws, close: func() {}}, nil
 		}}, false)

@@ -14,6 +14,9 @@
 //
 //	LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e make livecheck   # from the root; the key from .env
 //
+// It reads .env in its working directory (--env-file for another) for the
+// variables the environment leaves unset, and says where the key came from.
+//
 // It refuses to start, before any call, unless ANTHROPIC_API_KEY and
 // LIVECHECK_CLUSTER_CONTEXT are set. It makes API calls only and starts no
 // session. On exit, even after a failure or an interrupt, it deletes the
@@ -49,17 +52,21 @@ import (
 
 func main() {
 	fake := flag.Bool("fake", false, "run against test/fakeapi, served by the livecheck on 127.0.0.1, instead of the real API")
+	envFile := flag.String("env-file", ".env",
+		"an env file of NAME=value lines that fills the variables the environment leaves unset; empty for none")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, env{getenv: os.Getenv, out: os.Stdout, connect: connect}, *fake)
+	code := run(ctx, env{lookup: os.LookupEnv, envFile: *envFile, out: os.Stdout, connect: connect}, *fake)
 	stop()
 	os.Exit(code)
 }
 
-// env is what a run takes from outside: the variables, where it prints, and
-// how it makes its clients.
+// env is what a run takes from outside: the variables and the env file, where
+// it prints, and how it makes its clients.
 type env struct {
-	getenv  func(string) string
+	lookup func(string) (string, bool)
+	// envFile is the env file's path; "" for none.
+	envFile string
 	out     io.Writer
 	connect func(ctx context.Context, cfg *config) (*session, error)
 }
@@ -76,20 +83,11 @@ type session struct {
 // 1 when one failed or looped or the run could not finish, 2 when it refused to
 // start.
 func run(ctx context.Context, e env, fake bool) (code int) {
-	cfg, err := loadConfig(e.getenv, fake)
-	if err != nil {
-		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
-		return 2
-	}
-	prefix, values, err := newRun()
-	if err != nil {
-		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
-		return 1
-	}
-	// Everything printed from here on goes through out: an error of the API's
-	// or the cluster's can quote the key, a value or the workspace's ID, and
-	// a Secret's data shows them in base64.
-	out := newScrubber(e.out, runSecrets(cfg, values)...)
+	// Everything the run prints goes through out: an error of the API's or
+	// the cluster's can quote the key, a value or the workspace's ID, and a
+	// Secret's data shows them in base64. It learns the secrets as the run
+	// makes or reads them.
+	out := newScrubber(e.out)
 	// A panic outside the checks (which record their own) still unwinds
 	// through the run's cleanup; it is then printed through out, not by the
 	// runtime, and the run exits 1.
@@ -99,6 +97,26 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 			code = 1
 		}
 	}()
+	v := vars{lookup: e.lookup, file: map[string]string{}, path: e.envFile}
+	if e.envFile != "" {
+		file, err := readEnvFile(e.envFile)
+		if err != nil {
+			_, _ = fmt.Fprintln(out, "livecheck:", err)
+			return 2
+		}
+		v.file = file
+	}
+	cfg, err := loadConfig(v, fake)
+	if err != nil {
+		_, _ = fmt.Fprintln(out, "livecheck:", err)
+		return 2
+	}
+	prefix, values, err := newRun()
+	if err != nil {
+		_, _ = fmt.Fprintln(out, "livecheck:", err)
+		return 1
+	}
+	out.add(runSecrets(cfg, values)...)
 	s, err := e.connect(ctx, &cfg)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "livecheck:", err)
@@ -116,7 +134,8 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 	if cfg.providerLog != "" {
 		l.log = newProviderLog(cfg.providerLog)
 	}
-	_, _ = fmt.Fprintf(out, "livecheck run %s against %s, cluster context %s\n", prefix, cfg.target(), cfg.clusterContext)
+	_, _ = fmt.Fprintf(out, "livecheck run %s against %s, cluster context %s, %s\n", prefix, cfg.target(),
+		cfg.clusterContext, cfg.keySource)
 	err = l.run(ctx)
 	l.rep.summary()
 	if err != nil {

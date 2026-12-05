@@ -21,8 +21,14 @@ const testAPIKey = "sk-ant-api03-fake-1111-1111-1111-1111-1111"
 // testVars are the variables a real run needs, with fake values.
 var testVars = map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test"}
 
-func getenv(vars map[string]string) func(string) string {
-	return func(name string) string { return vars[name] }
+// lookup looks the variables up in m, as os.LookupEnv does in the environment.
+func lookup(m map[string]string) func(string) (string, bool) {
+	return func(name string) (string, bool) { v, ok := m[name]; return v, ok }
+}
+
+// getenv returns vars of m alone, with no env file.
+func getenv(m map[string]string) vars {
+	return vars{lookup: lookup(m), file: map[string]string{}}
 }
 
 // The livecheck refuses to start, before any call, unless each of its
@@ -46,7 +52,7 @@ func TestRunNeedsItsVariables(t *testing.T) {
 			}
 			var out bytes.Buffer
 			connects := 0
-			code := run(context.Background(), env{getenv: getenv(vars), out: &out,
+			code := run(context.Background(), env{lookup: lookup(vars), out: &out,
 				connect: func(context.Context, *config) (*session, error) {
 					connects++
 					return nil, errors.New("connect must not be called")

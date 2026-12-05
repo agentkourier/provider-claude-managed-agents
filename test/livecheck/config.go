@@ -14,7 +14,8 @@ import (
 )
 
 // The variables the livecheck reads. It reads none but these, and only through
-// the getenv it is given. The SDK's own ANTHROPIC_BASE_URL is not among them:
+// the vars it is given: the environment's, or the env file's where the
+// environment leaves one unset. The SDK's own ANTHROPIC_BASE_URL is not among them:
 // a stray one in a shell must not send the key elsewhere, so another endpoint
 // has to be named with the livecheck's LIVECHECK_BASE_URL.
 const (
@@ -73,6 +74,9 @@ type config struct {
 	providerLog string
 	// fake runs against test/fakeapi, served by the livecheck itself.
 	fake bool
+	// keySource says where the key came from, for the banner: never any part
+	// of the key.
+	keySource string
 }
 
 // String describes the config without the key: fmt cannot call the key's own
@@ -111,10 +115,11 @@ func required(fake bool) []string {
 	return []string{envAPIKey, envContext}
 }
 
-// loadConfig reads the run's configuration through getenv. It refuses, before
+// loadConfig reads the run's configuration from v. It refuses, before
 // anything else happens, unless every variable required names is set, and
 // names those that are not. Its error never holds the key.
-func loadConfig(getenv func(string) string, fake bool) (config, error) {
+func loadConfig(v vars, fake bool) (config, error) {
+	getenv := v.get
 	need := required(fake)
 	var missing []string
 	for _, name := range need {
@@ -129,11 +134,12 @@ func loadConfig(getenv func(string) string, fake bool) (config, error) {
 	cfg := config{
 		apiKey: redacted(getenv(envAPIKey)), baseURL: getenv(envBaseURL), clusterContext: getenv(envContext),
 		poll: defaultPoll, model: defaultModel, providerLog: getenv(envProviderLog), fake: fake,
+		keySource: "key from " + v.source(envAPIKey),
 	}
 	if fake {
 		// A fake run sends nothing to the real API: not the key, and not to a
 		// base URL from the environment. connect points both at the fake.
-		cfg.apiKey, cfg.baseURL = fakeAPIKey, ""
+		cfg.apiKey, cfg.baseURL, cfg.keySource = fakeAPIKey, "", "the fake key"
 	}
 	if cfg.baseURL != "" {
 		if u, err := url.Parse(cfg.baseURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
