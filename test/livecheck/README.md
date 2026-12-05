@@ -66,17 +66,21 @@ key as the provider reads its credentials, a Secret of made-up credential values
 credentials for anything, never printed), a namespaced ProviderConfig, and the managed resources. The key goes to the
 cluster in that Secret's body and nowhere else: it is never printed and never in an argument list.
 
-On exit, after a failure or Ctrl-C too, it:
+On exit, after a failure, a check's panic or Ctrl-C too, it:
 
-1. strips the finalizers of every managed resource, ProviderConfigUsage and ProviderConfig in the namespace, deletes
-   them and the namespace, and waits up to 2 minutes for the namespace to go;
-2. lists every kind in the API and archives each live agent, and deletes each environment, vault (each credential in it
-   first), skill and memory store, whose name starts with the prefix. That catches objects the provider made and never
-   recorded as well as those a failed check left.
+1. if the run made its namespace, deletes every managed resource, ProviderConfigUsage and ProviderConfig in it, strips
+   the finalizers that hold them, deletes the namespace, and waits up to 2 minutes for it to go. A namespace of the
+   run's name that was already there is not the run's: the setup fails on it, and the cleanup leaves it and what is in
+   it alone;
+2. then, even when step 1 failed or ran out of time, lists every kind in the API, archived objects included, and
+   archives each live agent, and deletes each environment, vault (each credential in it first), skill and memory store,
+   whose name starts with the prefix and a hyphen. That catches objects the provider made and never recorded as well
+   as those a failed check left.
 
-The cleanup has 5 minutes in all. It prints what it removed, and anything it could not remove with the prefix to find it
-by. The API has no agent delete, so the run's agents stay in the workspace, archived. A create already in flight when the
-cleanup began can land after the sweep; look for the prefix if a run was interrupted.
+Step 1 has 3 minutes and step 2 has 5 of its own; each request to the cluster has 30 seconds. It prints what it
+removed, and anything it could not remove with the prefix to find it by. The API has no agent delete, so the run's
+agents stay in the workspace, archived. A create already in flight when the cleanup began can land after the sweep;
+look for the prefix if a run was interrupted.
 
 ## How to run it
 
@@ -195,5 +199,7 @@ after one change, and the key's scope. Record them with the release that was che
 | Synced=False after a change or a delete that should be refused | 2 minutes | The step fails. |
 | A deleted resource to go | 3 minutes | The step fails. |
 | Settling | 3.5 poll intervals; with a provider log, until it shows 3 polls, at most 2 poll intervals more | Too few polls in the log fails the step. |
-| Cleanup | 5 minutes in all; 2 for the namespace to go | What is left is reported with the prefix to find it by. |
+| Cleanup of the cluster | 3 minutes; 2 of them for the namespace to go | The API is swept anyway; what is left is reported. |
+| Cleanup of the API | 5 minutes, after the cluster's | What is left is reported with the prefix to find it by. |
+| One request to the cluster | 30 seconds | The request fails, and with it the step or that part of the cleanup. |
 | `LIVECHECK_POLL` | 1s to 5m | It refuses to start. |

@@ -20,9 +20,9 @@ import (
 )
 
 // newFakeWorkspace serves a new fake API and returns it with a workspace of it.
-func newFakeWorkspace(t *testing.T) (*fakeapi.Server, *workspace) {
+func newFakeWorkspace(t *testing.T, opts ...fakeapi.Option) (*fakeapi.Server, *workspace) {
 	t.Helper()
-	api := fakeapi.New()
+	api := fakeapi.New(opts...)
 	srv := httptest.NewServer(api)
 	t.Cleanup(srv.Close)
 	return api, newWorkspace(testAPIKey, srv.URL)
@@ -45,10 +45,16 @@ func seed(t *testing.T, api *fakeapi.Server, k fakeapi.Kind, parent string, fiel
 }
 
 // The sweep archives every live agent, and deletes every other object (a
-// prefixed vault's credentials with it), whose name starts with the prefix,
-// and leaves every other object alone.
+// prefixed vault's credentials with it, and archived ones), whose name starts
+// with the prefix and a hyphen, and leaves every other object alone. The fake
+// pages every list one object at a time, so the sweep has to follow next_page.
 func TestSweepRemovesWhatTheRunMade(t *testing.T) {
-	api, ws := newFakeWorkspace(t)
+	var lists int
+	api, ws := newFakeWorkspace(t, fakeapi.WithPageSize(1), fakeapi.WithRequestHook(func(r fakeapi.Request) {
+		if r.Method == http.MethodGet && r.ID == "" {
+			lists++
+		}
+	}))
 	const prefix = "livecheck-00000000"
 	mine := map[string]bool{}
 	others := map[string]bool{}
@@ -58,12 +64,19 @@ func TestSweepRemovesWhatTheRunMade(t *testing.T) {
 	add(others, seed(t, api, fakeapi.Agents, "", map[string]any{"name": "livecheck-11111111-agent", "model": "m"}))
 	add(mine, seed(t, api, fakeapi.Environments, "", map[string]any{"name": prefix + "-environment"}))
 	add(others, seed(t, api, fakeapi.Environments, "", map[string]any{"name": "production"}))
+	add(others, seed(t, api, fakeapi.Environments, "", map[string]any{"name": prefix + "0-environment"}))
+	archivedEnv := seed(t, api, fakeapi.Environments, "", map[string]any{"name": prefix + "-archived-environment"})
+	if err := api.Archive(archivedEnv); err != nil {
+		t.Fatal(err)
+	}
+	add(mine, archivedEnv)
 	vault := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": prefix + "-parent-vault"})
 	add(mine, vault)
 	add(mine, seed(t, api, fakeapi.Credentials, vault, map[string]any{"display_name": "left without the prefix",
 		"auth": map[string]any{"type": "static_bearer", "token": "fake-token-1111-1111", "mcp_server_url": "https://mcp.invalid/s"}}))
 	add(others, seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": "shared"}))
 	add(mine, seed(t, api, fakeapi.MemoryStores, "", map[string]any{"name": prefix + "-memorystore"}))
+	add(mine, seed(t, api, fakeapi.MemoryStores, "", map[string]any{"name": prefix + "-second-memorystore"}))
 	skill, err := api.SeedSkill(map[string]string{
 		prefix + "-skill/SKILL.md": "---\nname: " + prefix + "-skill\ndescription: d\n---\n",
 	})
@@ -84,6 +97,11 @@ func TestSweepRemovesWhatTheRunMade(t *testing.T) {
 	for _, s := range removed {
 		ids = append(ids, s.id)
 	}
+	// One page per object and one empty page per list at most; more than one
+	// list per kind proves the cursor was followed.
+	if lists <= 6 {
+		t.Errorf("the sweep made %d list requests; with a page size of 1 it must follow next_page", lists)
+	}
 	for id := range mine {
 		if !slices.Contains(ids, id) {
 			t.Errorf("sweep did not remove %s", id)
@@ -96,6 +114,9 @@ func TestSweepRemovesWhatTheRunMade(t *testing.T) {
 		if api.Archived(id) || api.Deleted(id) {
 			t.Errorf("sweep removed %s, which the run did not make", id)
 		}
+	}
+	if !api.Deleted(archivedEnv) {
+		t.Error("sweep left the run's archived environment")
 	}
 	if slices.Contains(ids, archived) {
 		t.Error("sweep archived an agent already archived")

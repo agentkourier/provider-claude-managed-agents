@@ -205,7 +205,7 @@ func (w *workspace) newMCPAgent(ctx context.Context, a mcpAgent) (string, error)
 // display name is name.
 func (w *workspace) credentialsNamed(ctx context.Context, vault, name string) ([]string, error) {
 	var out []string
-	pager := w.client.Beta.Vaults.Credentials.ListAutoPaging(ctx, vault, anthropic.BetaVaultCredentialListParams{})
+	pager := w.client.Beta.Vaults.Credentials.ListAutoPaging(ctx, vault, anthropic.BetaVaultCredentialListParams{IncludeArchived: anthropic.Bool(true)})
 	for pager.Next() {
 		if c := pager.Current(); c.DisplayName == name {
 			out = append(out, c.ID)
@@ -226,11 +226,15 @@ type swept struct {
 
 // sweep archives every live agent, and deletes every environment, vault (and
 // each credential in it), skill and memory store, whose name or display name
-// starts with prefix. It lists first and removes after, kind by kind, so a
+// starts with prefix and a hyphen, archived ones included where the API lists
+// them only on request. It lists first and removes after, kind by kind, so a
 // page is never read while it changes; it goes on past a failure and returns
 // every error joined. It catches what the provider made and never recorded as
 // well as what a check left.
 func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
+	// The run's names are prefix-<what>: the hyphen keeps livecheck-1234abcd
+	// from matching another run's livecheck-1234abcd0.
+	prefix += "-"
 	var done []swept
 	var errs []error
 	remove := func(k kind, id, name string, call func() error) {
@@ -250,7 +254,7 @@ func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
 			})
 		}
 	}
-	envs := w.client.Beta.Environments.ListAutoPaging(ctx, anthropic.BetaEnvironmentListParams{})
+	envs := w.client.Beta.Environments.ListAutoPaging(ctx, anthropic.BetaEnvironmentListParams{IncludeArchived: anthropic.Bool(true)})
 	for _, e := range collect(envs.Next, envs.Current, envs.Err, &errs, "environments") {
 		if strings.HasPrefix(e.Name, prefix) {
 			remove(kEnvironment, e.ID, e.Name, func() error {
@@ -259,12 +263,12 @@ func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
 			})
 		}
 	}
-	vaults := w.client.Beta.Vaults.ListAutoPaging(ctx, anthropic.BetaVaultListParams{})
+	vaults := w.client.Beta.Vaults.ListAutoPaging(ctx, anthropic.BetaVaultListParams{IncludeArchived: anthropic.Bool(true)})
 	for _, v := range collect(vaults.Next, vaults.Current, vaults.Err, &errs, "vaults") {
 		if !strings.HasPrefix(v.DisplayName, prefix) {
 			continue
 		}
-		creds := w.client.Beta.Vaults.Credentials.ListAutoPaging(ctx, v.ID, anthropic.BetaVaultCredentialListParams{})
+		creds := w.client.Beta.Vaults.Credentials.ListAutoPaging(ctx, v.ID, anthropic.BetaVaultCredentialListParams{IncludeArchived: anthropic.Bool(true)})
 		for _, c := range collect(creds.Next, creds.Current, creds.Err, &errs, "credentials of vault "+v.ID) {
 			remove(kCredential, c.ID, c.DisplayName, func() error {
 				_, err := w.client.Beta.Vaults.Credentials.Delete(ctx, c.ID, anthropic.BetaVaultCredentialDeleteParams{VaultID: v.ID})
@@ -285,7 +289,7 @@ func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
 			})
 		}
 	}
-	stores := w.client.Beta.MemoryStores.ListAutoPaging(ctx, anthropic.BetaMemoryStoreListParams{})
+	stores := w.client.Beta.MemoryStores.ListAutoPaging(ctx, anthropic.BetaMemoryStoreListParams{IncludeArchived: anthropic.Bool(true)})
 	for _, m := range collect(stores.Next, stores.Current, stores.Err, &errs, "memory stores") {
 		if strings.HasPrefix(m.Name, prefix) {
 			remove(kMemoryStore, m.ID, m.Name, func() error {
