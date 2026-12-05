@@ -1,0 +1,58 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - bodyclose     # unclosed HTTP response bodies
+    - contextcheck  # context.Context must be propagated, not dropped
+    - errcheck
+    - errorlint     # enforce %w and errors.Is/As over ==/type assertions
+    - gocritic
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - noctx          # HTTP requests must carry a context
+    - nolintlint    # a bare //nolint cannot silently bypass this config
+    - revive        # default rule set (exported comments, receiver-naming, ...)
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unused
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment  # memory layout micro-optimisation; hurts struct readability
+        - shadow          # noisy on the idiomatic `if err := ...` pattern
+    staticcheck:
+      # golangci-lint's default set, less S1005: errcheck (since v1.30) reports a dropped error received from a
+      # channel, and `_ = <-done` is how a drain says it means to drop it, which S1005 would remove again.
+      checks: ["all", "-ST1000", "-ST1003", "-ST1016", "-ST1020", "-ST1021", "-ST1022", "-S1005"]
+  exclusions:
+    # Upjet, controller-gen and angryjet write apis/ and internal/controller/; their output is not linted. The
+    # hand-written template files there (the ProviderConfig types and controller) come from the Upjet template.
+    paths:
+      - zz_generated
+      - ^apis/
+      - ^internal/controller/
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec  # test fixtures use fake credentials
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    paths:
+      - zz_generated
+      - ^apis/
+      - ^internal/controller/

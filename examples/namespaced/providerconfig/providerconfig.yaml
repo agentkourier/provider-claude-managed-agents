@@ -1,0 +1,12 @@
+apiVersion: anthropic.m.agentkourier.dev/v1beta1
+kind: ProviderConfig
+metadata:
+  name: default
+  namespace: default
+spec:
+  credentials:
+    source: Secret
+    # A ProviderConfig reads the Secret from the managed resource's namespace.
+    secretRef:
+      name: anthropic-creds
+      key: credentials
