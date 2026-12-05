@@ -138,6 +138,14 @@ func configure(p *ujconfig.Provider) {
 			"multiagent.multiagent_20261001.subagents",
 			"multiagent.multiagent_20261001.workflows",
 		)
+		// mcp_servers is not late-initialized either: each server's url is
+		// sensitive, so late-init would copy the servers without it, and the
+		// next update would remove the URLs. Declared only in initProvider,
+		// the servers are planned from state; declared nowhere while the
+		// agent has some, the generated controller's lateinit.Connecter
+		// refuses before any write, under management policies that
+		// late-initialize and update.
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "mcp_servers")
 	})
 
 	// Environment: config is computed, and one of its variants, self_hosted,

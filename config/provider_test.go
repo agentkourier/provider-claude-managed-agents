@@ -186,7 +186,7 @@ func TestLateInitIgnores(t *testing.T) {
 	pc := GetProviderNamespaced()
 	for name, want := range map[string][]string{
 		"anthropic_beta_agent": {
-			"deletion_protection", "execution_identity", "multiagent.multiagent_20261001.advisor",
+			"deletion_protection", "execution_identity", "mcp_servers", "multiagent.multiagent_20261001.advisor",
 			"multiagent.multiagent_20261001.subagents", "multiagent.multiagent_20261001.workflows",
 		},
 		"anthropic_beta_environment":      {"config", "deletion_protection"},

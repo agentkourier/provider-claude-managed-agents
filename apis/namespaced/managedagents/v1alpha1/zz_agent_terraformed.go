@@ -119,6 +119,7 @@ func (tr *Agent) LateInitialize(attrs []byte) (bool, error) {
 	opts := []resource.GenericLateInitializerOption{resource.WithZeroValueJSONOmitEmptyFilter(resource.CNameWildcard)}
 	opts = append(opts, resource.WithNameFilter("DeletionProtection"))
 	opts = append(opts, resource.WithNameFilter("ExecutionIdentity"))
+	opts = append(opts, resource.WithNameFilter("McpServers"))
 	opts = append(opts, resource.WithNameFilter("Multiagent.Multiagent20261001.Advisor"))
 	opts = append(opts, resource.WithNameFilter("Multiagent.Multiagent20261001.Subagents"))
 	opts = append(opts, resource.WithNameFilter("Multiagent.Multiagent20261001.Workflows"))
