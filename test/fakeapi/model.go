@@ -5,6 +5,7 @@ package fakeapi
 
 import (
 	"fmt"
+	"maps"
 )
 
 // writeOnlyKeys are the body fields the API takes and never returns: a
@@ -85,7 +86,7 @@ func applyBody(o *object, in map[string]any, create bool) error {
 				if k == "auth" {
 					mergeVariant(old, nv)
 				} else {
-					merge(old, nv)
+					maps.Copy(old, nv)
 				}
 				continue
 			}
@@ -102,12 +103,13 @@ func sameVariant(old, nv map[string]any) bool { return nv["type"] == nil || nv["
 // mergeVariant merges src into dst at every level: an object src sends is
 // merged into dst's object of the same variant, and anything else replaces
 // what dst holds. An update that sends auth.refresh.refresh_token alone keeps
-// refresh's client_id and token_endpoint.
+// refresh's client_id and token_endpoint. networking is the exception: the API
+// replaces it whole.
 func mergeVariant(dst, src map[string]any) {
 	for k, v := range src {
 		nv, ok := v.(map[string]any)
 		old, _ := dst[k].(map[string]any)
-		if ok && old != nil && sameVariant(old, nv) {
+		if ok && old != nil && k != "networking" && sameVariant(old, nv) {
 			mergeVariant(old, nv)
 			continue
 		}
@@ -152,7 +154,11 @@ func fillDefaults(o *object) {
 			}
 		}
 	case Environments:
-		setDefault(d, "description", nil)
+		// The API returns an environment's description as a string, empty
+		// when none was set.
+		if d["description"] == nil {
+			d["description"] = ""
+		}
 		if d["scope"] == nil {
 			d["scope"] = "organization"
 		}
@@ -169,8 +175,10 @@ func fillDefaults(o *object) {
 }
 
 // credentialDefaults adds the auth fields the API computes: an OAuth
-// credential's expiry and refresh scope, and where an environment variable's
-// value may be substituted. The fake returns each as null.
+// credential's expiry and refresh scope, returned as null, and where an
+// environment variable's value may be substituted, always an object with body
+// and header. Either one left out is the other's opposite (the upstream
+// schema's description); both left out, the fake substitutes in both.
 func credentialDefaults(a any) {
 	auth, _ := a.(map[string]any)
 	switch auth["type"] {
@@ -180,7 +188,21 @@ func credentialDefaults(a any) {
 			setDefault(refresh, "scope", nil)
 		}
 	case "environment_variable":
-		setDefault(auth, "injection_location", nil)
+		loc, _ := auth["injection_location"].(map[string]any)
+		if loc == nil {
+			loc = map[string]any{}
+		}
+		body, hasBody := loc["body"].(bool)
+		header, hasHeader := loc["header"].(bool)
+		switch {
+		case !hasBody && !hasHeader:
+			body, header = true, true
+		case !hasBody:
+			body = !header
+		case !hasHeader:
+			header = !body
+		}
+		auth["injection_location"] = map[string]any{"body": body, "header": header}
 	}
 }
 

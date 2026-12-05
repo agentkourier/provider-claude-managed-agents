@@ -24,6 +24,10 @@ type Request struct {
 	Kind   Kind
 	// ID is the object the request named, or the one a create made.
 	ID string
+	// Name is the body's name or display_name, if it has one.
+	Name string
+	// Unexpected is true for a request no route serves.
+	Unexpected bool
 	// Status is the response's status code; 0 for a create the client
 	// abandoned while it was held (Dropped).
 	Status int
@@ -44,8 +48,14 @@ func (r Request) String() string {
 	if r.Dropped {
 		b.WriteString(" (dropped)")
 	}
+	if r.Unexpected {
+		b.WriteString(" (unexpected)")
+	}
 	if r.ID != "" {
 		fmt.Fprintf(&b, " id=%s", r.ID)
+	}
+	if r.Name != "" {
+		fmt.Fprintf(&b, " name=%q", r.Name)
 	}
 	keys := make([]string, 0, len(r.Fields))
 	for k := range r.Fields {

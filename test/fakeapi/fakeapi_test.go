@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -298,18 +300,37 @@ func TestHoldBeforeCommitDropsAbandonedCreate(t *testing.T) {
 func TestHoldAfterCommitCreates(t *testing.T) {
 	s, c := newClient(t)
 	h := s.HoldCreates(Agents, true)
-	done := make(chan map[string]any)
+	type result struct {
+		out map[string]any
+		err error
+	}
+	done := make(chan result, 1)
+	// The goroutine reports to the test rather than failing it: t.Fatal
+	// must run on the test's own goroutine.
 	go func() {
-		_, out := c.json("POST", "/v1/agents", map[string]any{"name": "a", "model": "m"})
-		done <- out
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.url+"/v1/agents",
+			strings.NewReader(`{"name":"a","model":"m"}`))
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out map[string]any
+		err = json.NewDecoder(resp.Body).Decode(&out)
+		done <- result{out, err}
 	}()
 	waitClosed(t, h.Arrived())
 	if got := len(s.Objects(Agents)); got != 1 {
 		t.Errorf("%d agents while held, want 1", got)
 	}
 	h.Release()
-	if out := <-done; out["id"] == nil {
-		t.Errorf("released create = %v", out)
+	if r := <-done; r.err != nil || r.out["id"] == nil {
+		t.Errorf("released create = %v, %v", r.out, r.err)
 	}
 }
 
@@ -361,7 +382,17 @@ func TestRefuseEchoesTheBody(t *testing.T) {
 	c.okJSON("POST", path, map[string]any{"display_name": "other", "auth": map[string]any{"type": "static_bearer"}})
 
 	undo()
-	c.okJSON("POST", path, body)
+	id := c.okJSON("POST", path, body)["id"].(string)
+
+	// An update of an object with the refused name is refused too, though
+	// its body names nothing.
+	undo = s.Refuse("refused")
+	code, out = c.json("POST", path+"/"+id, map[string]any{"auth": map[string]any{"type": "static_bearer", "token": token}})
+	msg, _ = out["error"].(map[string]any)["message"].(string)
+	if code != http.StatusBadRequest || !strings.Contains(msg, token) {
+		t.Errorf("refused update: %d %q, want 400 echoing the token", code, msg)
+	}
+	undo()
 	for _, l := range logged {
 		if strings.Contains(l, token) {
 			t.Errorf("log line holds the token: %s", l)
@@ -407,10 +438,115 @@ func TestCredentialAuthMergesDeeply(t *testing.T) {
 		t.Error("write-only values after the update: want the new refresh token and the first access token")
 	}
 
-	// A variant of another type replaces the old one.
-	u = c.okJSON("POST", path+"/"+id, map[string]any{"auth": map[string]any{"type": "static_bearer", "mcp_server_url": "https://mcp.example.test/"}})
-	if _, ok := u["auth"].(map[string]any)["refresh"]; ok {
-		t.Errorf("auth after switching to static_bearer = %v, want no refresh", u["auth"])
+}
+
+// TestCredentialImmutableFieldsRefusedOnUpdate: the API's update parameters
+// have none of the fields fixed at create.
+func TestCredentialImmutableFieldsRefusedOnUpdate(t *testing.T) {
+	_, c := newClient(t)
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})
+	path := "/v1/vaults/" + v["id"].(string) + "/credentials"
+	oauth := c.okJSON("POST", path, map[string]any{"auth": map[string]any{
+		"type": "mcp_oauth", "mcp_server_url": "https://mcp.example.test/", "access_token": "at-one",
+		"refresh": map[string]any{"client_id": "client", "token_endpoint": "https://auth.example.test/token",
+			"refresh_token": "rt-one", "token_endpoint_auth": map[string]any{"type": "none"}},
+	}})["id"].(string)
+	variable := c.okJSON("POST", path, map[string]any{"auth": map[string]any{
+		"type": "environment_variable", "secret_name": "E2E_SECRET", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "unrestricted"},
+	}})["id"].(string)
+	for _, tc := range []struct {
+		id, field string
+		auth      map[string]any
+	}{
+		{oauth, "auth.mcp_server_url", map[string]any{"type": "mcp_oauth", "mcp_server_url": "https://mcp.example.test/"}},
+		{oauth, "auth.refresh.client_id", map[string]any{"type": "mcp_oauth", "refresh": map[string]any{"client_id": "other"}}},
+		{oauth, "auth.refresh.token_endpoint", map[string]any{"type": "mcp_oauth",
+			"refresh": map[string]any{"token_endpoint": "https://auth.example.test/other"}}},
+		{variable, "auth.secret_name", map[string]any{"type": "environment_variable", "secret_name": "OTHER"}},
+	} {
+		code, out := c.json("POST", path+"/"+tc.id, map[string]any{"auth": tc.auth})
+		if msg := fmt.Sprint(out["error"]); code != http.StatusBadRequest || !strings.Contains(msg, tc.field) {
+			t.Errorf("update sending %s: %d %s, want 400 naming it", tc.field, code, msg)
+		}
+	}
+}
+
+// TestBodiesRefused: a union object or union array element without a type,
+// and a null array element, are refused, on create and on update.
+func TestBodiesRefused(t *testing.T) {
+	_, c := newClient(t)
+	agent := c.okJSON("POST", "/v1/agents", map[string]any{"name": "a", "model": "m"})["id"].(string)
+	for _, tc := range []struct {
+		name, path string
+		body       map[string]any
+	}{
+		{"create: multiagent without type", "/v1/agents", map[string]any{"name": "b", "model": "m",
+			"multiagent": map[string]any{"agents": []any{}}}},
+		{"create: coordinator agent without type", "/v1/agents", map[string]any{"name": "b", "model": "m",
+			"multiagent": map[string]any{"type": "coordinator", "agents": []any{map[string]any{}}}}},
+		{"create: environment config without type", "/v1/environments", map[string]any{"name": "e",
+			"config": map[string]any{"networking": map[string]any{"type": "unrestricted"}}}},
+		{"update: null agent", "/v1/agents/" + agent, map[string]any{
+			"multiagent": map[string]any{"type": "coordinator", "agents": []any{nil}}}},
+		{"update: null tool", "/v1/agents/" + agent, map[string]any{"tools": []any{nil}}},
+		{"update: url source without type", "/v1/agents/" + agent, map[string]any{"tools": []any{map[string]any{
+			"type": "agent_toolset_20260401", "configs": []any{map[string]any{"name": "web_fetch", "type": "web_fetch",
+				"url_sources": map[string]any{"client_tool_results": map[string]any{}}}}}}}},
+	} {
+		if code, out := c.json("POST", tc.path, tc.body); code != http.StatusBadRequest {
+			t.Errorf("%s: %d %v, want 400", tc.name, code, out)
+		}
+	}
+	if got := c.okJSON("GET", "/v1/agents/"+agent, nil)["multiagent"]; got != nil {
+		t.Errorf("multiagent = %v after refused updates, want unchanged null", got)
+	}
+}
+
+// TestCredentialNetworkingReplacedWhole: an update's networking replaces the
+// stored one; it is not merged into it.
+func TestCredentialNetworkingReplacedWhole(t *testing.T) {
+	_, c := newClient(t)
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})
+	path := "/v1/vaults/" + v["id"].(string) + "/credentials"
+	id := c.okJSON("POST", path, map[string]any{"auth": map[string]any{
+		"type": "environment_variable", "secret_name": "E2E_SECRET", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "limited", "allowed_hosts": []any{"a.example.test"}, "extra": true},
+	}})["id"].(string)
+	u := c.okJSON("POST", path+"/"+id, map[string]any{"auth": map[string]any{
+		"type": "environment_variable", "networking": map[string]any{"type": "limited", "allowed_hosts": []any{"b.example.test"}},
+	}})
+	net := u["auth"].(map[string]any)["networking"].(map[string]any)
+	if _, kept := net["extra"]; kept || fmt.Sprint(net["allowed_hosts"]) != "[b.example.test]" {
+		t.Errorf("networking after the update = %v, want only the update's", net)
+	}
+}
+
+// TestUnexpectedRequestLogged: a request no route serves is logged, and goes
+// to both hooks.
+func TestUnexpectedRequestLogged(t *testing.T) {
+	var mu sync.Mutex
+	var hooked []Request
+	var unexpected []string
+	s := New(WithRequestHook(func(r Request) { mu.Lock(); hooked = append(hooked, r); mu.Unlock() }),
+		WithUnexpectedHook(func(m, p string) { mu.Lock(); unexpected = append(unexpected, m+" "+p); mu.Unlock() }))
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	c := &client{t: t, url: srv.URL}
+	if code, _ := c.json("GET", "/v1/unknown", nil); code != http.StatusNotFound {
+		t.Errorf("status %d, want 404", code)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(unexpected) != 1 || len(hooked) != 1 || !hooked[0].Unexpected || len(s.Requests()) != 1 {
+		t.Errorf("unexpected hook %v, request hook %v, log %v; want the one request in each", unexpected, hooked, s.Requests())
+	}
+}
+
+func TestEnvironmentDescriptionIsAString(t *testing.T) {
+	_, c := newClient(t)
+	if got := c.okJSON("POST", "/v1/environments", map[string]any{"name": "e"})["description"]; got != "" {
+		t.Errorf("description = %#v, want an empty string", got)
 	}
 }
 
@@ -422,8 +558,16 @@ func TestCredentialEnvironmentVariableDefaults(t *testing.T) {
 		"networking": map[string]any{"type": "unrestricted"},
 	}})
 	auth := cr["auth"].(map[string]any)
-	if _, ok := auth["injection_location"]; !ok || auth["secret_value"] != nil {
-		t.Errorf("environment_variable auth = %v, want injection_location filled and no secret_value", auth)
+	loc, _ := auth["injection_location"].(map[string]any)
+	if loc["body"] != true || loc["header"] != true || auth["secret_value"] != nil {
+		t.Errorf("environment_variable auth = %v, want injection_location body and header and no secret_value", auth)
+	}
+	cr = c.okJSON("POST", "/v1/vaults/"+v["id"].(string)+"/credentials", map[string]any{"auth": map[string]any{
+		"type": "environment_variable", "secret_name": "E2E_HEADER", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "unrestricted"}, "injection_location": map[string]any{"header": true},
+	}})
+	if loc := cr["auth"].(map[string]any)["injection_location"].(map[string]any); loc["body"] != false || loc["header"] != true {
+		t.Errorf("injection_location = %v for header alone, want body false", loc)
 	}
 }
 

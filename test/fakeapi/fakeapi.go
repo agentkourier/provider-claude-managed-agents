@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -83,7 +82,6 @@ type Server struct {
 	log       []Request
 	holds     map[Kind]*Hold
 	refused   map[string]bool
-	now       func() time.Time
 
 	onRequest    func(Request)
 	onUnexpected func(method, path string)
@@ -111,7 +109,6 @@ func New(opts ...Option) *Server {
 		objReads:  map[string]int{},
 		holds:     map[Kind]*Hold{},
 		refused:   map[string]bool{},
-		now:       time.Now,
 	}
 	for _, o := range opts {
 		o(s)
@@ -119,7 +116,7 @@ func New(opts ...Option) *Server {
 	return s
 }
 
-func (s *Server) timestamp() string { return s.now().UTC().Format(time.RFC3339Nano) }
+func (s *Server) timestamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
 func (s *Server) newID(k Kind) string {
 	s.seq++
@@ -214,10 +211,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		rec.Fields = sensitiveFields(in)
 	}
+	rec.Name = bodyName(in, displayName)
 
-	if r.Method == http.MethodPost && rt.sub == "" && s.isRefused(in) {
+	if r.Method == http.MethodPost && rt.sub == "" && s.isRefused(rt, in) {
 		s.finish(w, &rec, nil, invalid("%s the request was %s", RefusalPrefix, body))
 		return
+	}
+	if r.Method == http.MethodPost && rt.sub == "" && rt.kind != Skills {
+		if err := validate(rt.kind, in, rt.id == ""); err != nil {
+			s.finish(w, &rec, nil, err)
+			return
+		}
 	}
 	if r.Method == http.MethodPost && rt.id == "" {
 		s.create(w, r, &rec, rt, in, files, displayName)
@@ -245,11 +249,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.finish(w, &rec, resp, err)
 }
 
+// unexpected answers a request no route serves with a 404, after logging it
+// as any other request is logged and calling the unexpected hook.
 func (s *Server) unexpected(w http.ResponseWriter, r *http.Request) {
 	if s.onUnexpected != nil {
 		s.onUnexpected(r.Method, r.URL.Path)
 	}
-	writeError(w, &apiError{http.StatusNotFound, "not_found_error", "no route for " + r.Method + " " + r.URL.Path})
+	rec := Request{Method: r.Method, Path: r.URL.Path, Unexpected: true}
+	s.finish(w, &rec, nil, &apiError{http.StatusNotFound, "not_found_error", "no route for " + r.Method + " " + r.URL.Path})
+}
+
+// bodyName is a create or update body's name or display_name, for the log.
+func bodyName(in map[string]any, displayName *string) string {
+	for _, k := range []string{"name", "display_name"} {
+		if n, ok := in[k].(string); ok {
+			return n
+		}
+	}
+	if displayName != nil {
+		return *displayName
+	}
+	return ""
 }
 
 // finish records rec, counts a write, and writes the response: resp, or the
@@ -485,6 +505,3 @@ func deepCopy(m map[string]any) map[string]any {
 	_ = json.Unmarshal(b, &out)
 	return out
 }
-
-// merge copies src's top-level keys into dst.
-func merge(dst, src map[string]any) { maps.Copy(dst, src) }
