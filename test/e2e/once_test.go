@@ -571,11 +571,20 @@ func adoptMCPServers(t *testing.T) {
 	})
 	t.Run("refused-then-deleted", func(t *testing.T) {
 		t.Parallel()
+		// A resource refused from its first Observe never gets the managed
+		// finalizer, so deleting it removes only the resource: the adoption
+		// took no ownership and the agent is left as it was.
 		mg, id := refusedMCPAdoption(t, "adopt-mcp-deleted")
 		remove(t, mg)
 		gone(t, mg)
-		if !e2e.api.Archived(id) {
-			t.Errorf("the refused agent %s was not archived with its resource: %v", id, requestsFor(id))
+		if e2e.api.Archived(id) {
+			t.Errorf("deleting the refused resource archived agent %s: %v", id, requestsFor(id))
+		}
+		if got := e2e.api.ObjectWrites(id); got != 0 {
+			t.Errorf("%d writes to agent %s, want 0: %v", got, id, requestsFor(id))
+		}
+		if mcpServerURL(id) != fakeAdoptedMCPURL {
+			t.Error("deleting the refused resource changed the agent's MCP server URL")
 		}
 	})
 	t.Run("refused-then-declared", func(t *testing.T) {
