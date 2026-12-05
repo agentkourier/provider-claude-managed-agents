@@ -20,7 +20,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // readEnvFile reads the env file at path; a file that is not there holds no
 // variables. Its errors name the path and a line's number, never the line.
 func readEnvFile(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: the path is the owner's own --env-file
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]string{}, nil
 	}
