@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Run the Go vulnerability scanner over a module directory (default: the current one).
+# Run the Go vulnerability scanner over the given module directories, or with none over every module of the
+# repository but tools/: the provider's at the root, and the nested ones (test/livecheck) that ./... leaves out.
 #
 # govulncheck is a tool of tools/go.mod, which pins its version and checksums; `go tool -modfile` builds it from
-# there, and it then scans MODULE_DIR's own module.
+# there, and it then scans each directory's own module. The tools module (the crossplane CLI that builds the package,
+# and govulncheck itself) ships nothing and is not scanned by default.
 set -euo pipefail
 
 die() {
@@ -11,9 +13,22 @@ die() {
 }
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-MODULE_DIR=${1:-.}
-
-[ -d "${MODULE_DIR}" ] || die "module directory does not exist: ${MODULE_DIR}"
 command -v go >/dev/null || die "go is required"
-cd "${MODULE_DIR}"
-go tool -modfile="${ROOT}/tools/go.mod" govulncheck ./...
+
+if [ "$#" -eq 0 ]; then
+  command -v git >/dev/null || die "git is required to find the modules"
+  set -- .
+  while IFS= read -r mod; do
+    dir=$(dirname -- "${mod}")
+    [ "${dir}" = tools ] || set -- "$@" "${dir}"
+  done < <(git -C "${ROOT}" ls-files -- '*/go.mod')
+  cd "${ROOT}"
+fi
+
+status=0
+for dir in "$@"; do
+  [ -d "${dir}" ] || die "module directory does not exist: ${dir}"
+  printf '==> govulncheck %s\n' "${dir}"
+  (cd "${dir}" && go tool -modfile="${ROOT}/tools/go.mod" govulncheck ./...) || status=1
+done
+exit "${status}"

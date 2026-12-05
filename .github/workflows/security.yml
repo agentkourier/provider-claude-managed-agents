@@ -20,8 +20,9 @@ concurrency:
 
 jobs:
   # govulncheck (hack/security/govulncheck.sh; its version is pinned as a tool in tools/go.mod) over the provider's
-  # module: the code the image ships. The tools module (tools/go.mod: the crossplane CLI that builds the package, and
-  # govulncheck itself) ships nothing and is not scanned.
+  # module, the code the image ships, and the nested test module test/livecheck, which ./... leaves out. The tools
+  # module (tools/go.mod: the crossplane CLI that builds the package, and govulncheck itself) ships nothing and is not
+  # scanned.
   govulncheck:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -47,9 +48,9 @@ jobs:
           path: |
             ${{ steps.go-env.outputs.modcache }}
             ${{ steps.go-env.outputs.gocache }}
-          key: go-govulncheck-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'tools/go.sum') }}
+          key: go-govulncheck-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'tools/go.sum', 'test/livecheck/go.sum') }}
           restore-keys: go-govulncheck-${{ runner.os }}-
-      - run: hack/security/govulncheck.sh .
+      - run: hack/security/govulncheck.sh
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.go-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
