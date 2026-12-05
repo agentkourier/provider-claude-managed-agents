@@ -82,6 +82,7 @@ type Server struct {
 	objReads  map[string]int
 	log       []Request
 	holds     map[Kind]*Hold
+	refused   map[string]bool
 	now       func() time.Time
 
 	onRequest    func(Request)
@@ -109,6 +110,7 @@ func New(opts ...Option) *Server {
 		objWrites: map[string]int{},
 		objReads:  map[string]int{},
 		holds:     map[Kind]*Hold{},
+		refused:   map[string]bool{},
 		now:       time.Now,
 	}
 	for _, o := range opts {
@@ -213,6 +215,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.Fields = sensitiveFields(in)
 	}
 
+	if r.Method == http.MethodPost && rt.sub == "" && s.isRefused(in) {
+		s.finish(w, &rec, nil, invalid("%s the request was %s", RefusalPrefix, body))
+		return
+	}
 	if r.Method == http.MethodPost && rt.id == "" {
 		s.create(w, r, &rec, rt, in, files, displayName)
 		return

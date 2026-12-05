@@ -209,6 +209,37 @@ func (s *Server) Requests() []Request {
 	return slices.Clone(s.log)
 }
 
+// RefusalPrefix starts the message of every request Refuse refuses.
+const RefusalPrefix = "fake-refusal:"
+
+// Refuse answers every create or update whose JSON body has a name or
+// display_name of name with a 400 whose message is RefusalPrefix and then the
+// whole request body, write-only values included, as an API that echoes what
+// it was sent would. Nothing is stored. It holds until the returned undo is
+// called.
+func (s *Server) Refuse(name string) (undo func()) {
+	s.mu.Lock()
+	s.refused[name] = true
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		delete(s.refused, name)
+		s.mu.Unlock()
+	}
+}
+
+// isRefused reports whether a write with body in is to be refused.
+func (s *Server) isRefused(in map[string]any) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range []string{"name", "display_name"} {
+		if n, ok := in[k].(string); ok && s.refused[n] {
+			return true
+		}
+	}
+	return false
+}
+
 // Hold holds the next create of a kind; see Server.HoldCreates.
 type Hold struct {
 	afterCommit bool

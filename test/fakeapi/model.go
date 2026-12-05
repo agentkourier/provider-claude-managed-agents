@@ -49,8 +49,9 @@ func join(path, k string) string {
 }
 
 // applyBody applies a create or update body to o. An update replaces each
-// top-level field it sends, except auth and config, whose fields it merges
-// one level deep, as the API keeps what an update leaves out.
+// top-level field it sends, except auth and config, which it merges into the
+// stored ones, as the API keeps what an update leaves out: config one level
+// deep, auth at every level (see mergeVariant).
 func applyBody(o *object, in map[string]any, create bool) error {
 	wo := map[string]string{}
 	stripWriteOnly(in, "", wo)
@@ -80,14 +81,38 @@ func applyBody(o *object, in map[string]any, create bool) error {
 		case "auth", "config":
 			nv, ok := v.(map[string]any)
 			old, _ := o.data[k].(map[string]any)
-			if !create && ok && old != nil && (nv["type"] == nil || nv["type"] == old["type"]) {
-				merge(old, nv)
+			if !create && ok && old != nil && sameVariant(old, nv) {
+				if k == "auth" {
+					mergeVariant(old, nv)
+				} else {
+					merge(old, nv)
+				}
 				continue
 			}
 		}
 		o.data[k] = v
 	}
 	return nil
+}
+
+// sameVariant reports whether an update's object nv is the variant old is: it
+// names no type, or old's.
+func sameVariant(old, nv map[string]any) bool { return nv["type"] == nil || nv["type"] == old["type"] }
+
+// mergeVariant merges src into dst at every level: an object src sends is
+// merged into dst's object of the same variant, and anything else replaces
+// what dst holds. An update that sends auth.refresh.refresh_token alone keeps
+// refresh's client_id and token_endpoint.
+func mergeVariant(dst, src map[string]any) {
+	for k, v := range src {
+		nv, ok := v.(map[string]any)
+		old, _ := dst[k].(map[string]any)
+		if ok && old != nil && sameVariant(old, nv) {
+			mergeVariant(old, nv)
+			continue
+		}
+		dst[k] = v
+	}
 }
 
 // setDefault sets m[k] to v when m has no k.
@@ -134,11 +159,28 @@ func fillDefaults(o *object) {
 		d["config"] = environmentConfig(d["config"])
 	case Credentials:
 		setDefault(d, "display_name", nil)
+		credentialDefaults(d["auth"])
 	case MemoryStores:
 		setDefault(d, "description", nil)
 	}
 	if d["metadata"] == nil {
 		d["metadata"] = map[string]any{}
+	}
+}
+
+// credentialDefaults adds the auth fields the API computes: an OAuth
+// credential's expiry and refresh scope, and where an environment variable's
+// value may be substituted. The fake returns each as null.
+func credentialDefaults(a any) {
+	auth, _ := a.(map[string]any)
+	switch auth["type"] {
+	case "mcp_oauth":
+		setDefault(auth, "expires_at", nil)
+		if refresh, ok := auth["refresh"].(map[string]any); ok {
+			setDefault(refresh, "scope", nil)
+		}
+	case "environment_variable":
+		setDefault(auth, "injection_location", nil)
 	}
 }
 

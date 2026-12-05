@@ -333,6 +333,100 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("timed out")
 }
 
+// TestRefuseEchoesTheBody refuses the writes that name one object with a 400
+// whose message quotes the request body, as an API that echoes what it was
+// sent would, so a test can check the provider never shows the echo. The log
+// keeps only <set>, and undo ends the refusal.
+func TestRefuseEchoesTheBody(t *testing.T) {
+	var logged []string
+	s, c := newClient(t, WithRequestHook(func(r Request) { logged = append(logged, r.String()) }))
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})
+	path := "/v1/vaults/" + v["id"].(string) + "/credentials"
+	const token = "tok-echoed-0000"
+	body := map[string]any{"display_name": "refused", "auth": map[string]any{"type": "static_bearer", "token": token}}
+
+	undo := s.Refuse("refused")
+	code, out := c.json("POST", path, body)
+	if code != http.StatusBadRequest {
+		t.Fatalf("refused create: status %d, want 400", code)
+	}
+	msg, _ := out["error"].(map[string]any)["message"].(string)
+	if !strings.HasPrefix(msg, RefusalPrefix) || !strings.Contains(msg, token) {
+		t.Errorf("refusal message = %q, want it to start with %q and echo the token", msg, RefusalPrefix)
+	}
+	if got := len(s.Objects(Credentials)); got != 0 {
+		t.Errorf("%d credentials after a refused create, want 0", got)
+	}
+	// Other names go through while it holds.
+	c.okJSON("POST", path, map[string]any{"display_name": "other", "auth": map[string]any{"type": "static_bearer"}})
+
+	undo()
+	c.okJSON("POST", path, body)
+	for _, l := range logged {
+		if strings.Contains(l, token) {
+			t.Errorf("log line holds the token: %s", l)
+		}
+	}
+	if r := s.Requests()[1]; r.Status != http.StatusBadRequest || r.Fields["auth.token"] != Set {
+		t.Errorf("refused request's record = %s, want 400 with auth.token=<set>", r)
+	}
+}
+
+// TestCredentialAuthMergesDeeply updates one field of an mcp_oauth
+// credential's refresh: the API keeps the fields the update leaves out, at
+// every level, and the update's write-only values replace the stored ones.
+func TestCredentialAuthMergesDeeply(t *testing.T) {
+	s, c := newClient(t)
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})
+	path := "/v1/vaults/" + v["id"].(string) + "/credentials"
+	cr := c.okJSON("POST", path, map[string]any{"auth": map[string]any{
+		"type": "mcp_oauth", "mcp_server_url": "https://mcp.example.test/", "access_token": "at-one",
+		"refresh": map[string]any{
+			"client_id": "client", "token_endpoint": "https://auth.example.test/token", "refresh_token": "rt-one",
+			"token_endpoint_auth": map[string]any{"type": "none"},
+		},
+	}})
+	id := cr["id"].(string)
+	auth := cr["auth"].(map[string]any)
+	if _, ok := auth["expires_at"]; !ok {
+		t.Errorf("mcp_oauth auth = %v, want expires_at filled", auth)
+	}
+	if _, ok := auth["refresh"].(map[string]any)["scope"]; !ok {
+		t.Errorf("refresh = %v, want scope filled", auth["refresh"])
+	}
+
+	u := c.okJSON("POST", path+"/"+id, map[string]any{"auth": map[string]any{
+		"type": "mcp_oauth", "refresh": map[string]any{"refresh_token": "rt-two"},
+	}})
+	refresh := u["auth"].(map[string]any)["refresh"].(map[string]any)
+	if refresh["client_id"] != "client" || refresh["token_endpoint"] != "https://auth.example.test/token" ||
+		refresh["token_endpoint_auth"].(map[string]any)["type"] != "none" {
+		t.Errorf("refresh after an update of refresh_token alone = %v, want its other fields kept", refresh)
+	}
+	if !s.WriteOnlyEquals(id, "auth.refresh.refresh_token", "rt-two") || !s.WriteOnlyEquals(id, "auth.access_token", "at-one") {
+		t.Error("write-only values after the update: want the new refresh token and the first access token")
+	}
+
+	// A variant of another type replaces the old one.
+	u = c.okJSON("POST", path+"/"+id, map[string]any{"auth": map[string]any{"type": "static_bearer", "mcp_server_url": "https://mcp.example.test/"}})
+	if _, ok := u["auth"].(map[string]any)["refresh"]; ok {
+		t.Errorf("auth after switching to static_bearer = %v, want no refresh", u["auth"])
+	}
+}
+
+func TestCredentialEnvironmentVariableDefaults(t *testing.T) {
+	_, c := newClient(t)
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})
+	cr := c.okJSON("POST", "/v1/vaults/"+v["id"].(string)+"/credentials", map[string]any{"auth": map[string]any{
+		"type": "environment_variable", "secret_name": "E2E_SECRET", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "unrestricted"},
+	}})
+	auth := cr["auth"].(map[string]any)
+	if _, ok := auth["injection_location"]; !ok || auth["secret_value"] != nil {
+		t.Errorf("environment_variable auth = %v, want injection_location filled and no secret_value", auth)
+	}
+}
+
 func TestMultiagentDefaults(t *testing.T) {
 	_, c := newClient(t)
 	a := c.okJSON("POST", "/v1/agents", map[string]any{"name": "a", "model": "m", "multiagent": map[string]any{
