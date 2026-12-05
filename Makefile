@@ -71,7 +71,7 @@ CROSSPLANE := go tool -modfile=$(CURDIR)/tools/go.mod crossplane
 IMAGE      ?= provider-claude-managed-agents:dev
 XPKG_FILE  := _output/provider-claude-managed-agents-$(VERSION).xpkg
 
-.PHONY: image xpkg
+.PHONY: image xpkg lint-workflows test-scripts release-dry-run
 
 image: ## Build the controller image for this host's platform, tagged IMAGE (default provider-claude-managed-agents:dev; Docker)
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
@@ -80,3 +80,12 @@ xpkg: image ## Build the Crossplane package from package/ with that image embedd
 	@mkdir -p _output
 	$(CROSSPLANE) xpkg build --package-root=package --examples-root=examples --embed-runtime-image=$(IMAGE) \
 		--package-file=$(XPKG_FILE)
+
+lint-workflows: ## Lint .github/workflows with zizmor after proving its policy fails each unsafe fixture (pinned zizmor unless ZIZMOR_BIN is set; needs jq)
+	hack/security/lint-workflows.sh
+
+test-scripts: ## Test the release gate scripts (hack/release) against a fake gh
+	hack/release/test.sh
+
+release-dry-run: ## Build, check and scan the multi-arch image and packages as a release would, push and sign nothing (VERSION=vX.Y.Z; Docker, jq)
+	DRY_RUN=1 VERSION="$(VERSION)" hack/release/release.sh

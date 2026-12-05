@@ -1,0 +1,141 @@
+# Source, secret and image scans on pull requests, pushes to main and a daily schedule (a new advisory fails a scan
+# with no change in the repository). The jobs' names are required checks of the main ruleset and
+# SECURITY_REQUIRED_JOBS in hack/release/check-ci.sh; a rename here is a change to both.
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+# Nothing by default; each job asks for what it uses.
+permissions: {}
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # govulncheck (hack/security/govulncheck.sh pins its version) over the provider's module: the code the image ships.
+  # The tools module (tools/go.mod, the crossplane CLI that builds the package) ships nothing and is not scanned.
+  govulncheck:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: setup-go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: go-env
+        name: Locate the Go caches
+        run: |
+          echo "modcache=$(go env GOMODCACHE)" >>"${GITHUB_OUTPUT}"
+          echo "gocache=$(go env GOCACHE)" >>"${GITHUB_OUTPUT}"
+      - id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-env.outputs.modcache }}
+            ${{ steps.go-env.outputs.gocache }}
+          key: go-govulncheck-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'hack/security/govulncheck.sh') }}
+          restore-keys: go-govulncheck-${{ runner.os }}-
+      - run: hack/security/govulncheck.sh .
+      - if: ${{ !cancelled() && github.event_name == 'push' && steps.go-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-env.outputs.modcache }}
+            ${{ steps.go-env.outputs.gocache }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  # The whole git history, with the pinned, checksum-verified Gitleaks (hack/security/install-gitleaks.sh) and
+  # hack/security/gitleaks.toml. The redacted report is kept as an artifact.
+  secrets:
+    name: gitleaks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned Gitleaks
+        id: gitleaks
+        run: |
+          path=$(hack/security/install-gitleaks.sh "${RUNNER_TEMP}/security-tools")
+          echo "path=${path}" >>"${GITHUB_OUTPUT}"
+      - name: Scan repository history
+        env:
+          GITLEAKS_BIN: ${{ steps.gitleaks.outputs.path }}
+        run: hack/security/scan-secrets.sh . "${RUNNER_TEMP}/gitleaks.sarif"
+      - name: Upload redacted Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitleaks-report
+          path: ${{ runner.temp }}/gitleaks.sarif
+          if-no-files-found: warn
+
+  # The production image for each release platform, scanned with the pinned Trivy and the release policy
+  # (hack/security/scan-image.sh: HIGH and CRITICAL fail, fixed or not). The Dockerfile cross-compiles on the runner's
+  # own architecture and copies the binary onto distroless, so the arm64 build emulates nothing.
+  image:
+    name: trivy (${{ matrix.name }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-amd64
+            platform: linux/amd64
+          - name: linux-arm64
+            platform: linux/arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Install pinned Trivy
+        id: trivy
+        run: |
+          path=$(hack/security/install-trivy.sh "${RUNNER_TEMP}/security-tools")
+          echo "path=${path}" >>"${GITHUB_OUTPUT}"
+      - name: Build the production image
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          IMAGE_REF: provider-claude-managed-agents-security:${{ matrix.name }}
+        run: |
+          docker buildx build \
+            --platform "${PLATFORM}" \
+            --build-arg "VERSION=security-${GITHUB_SHA}" \
+            --load \
+            --tag "${IMAGE_REF}" \
+            .
+      - name: Scan the image
+        env:
+          IMAGE_REF: provider-claude-managed-agents-security:${{ matrix.name }}
+          PLATFORM: ${{ matrix.platform }}
+          TRIVY_BIN: ${{ steps.trivy.outputs.path }}
+          REPORT_NAME: trivy-${{ matrix.name }}
+        run: hack/security/scan-image.sh "${IMAGE_REF}" "${PLATFORM}" "${RUNNER_TEMP}/${REPORT_NAME}.sarif"
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-${{ matrix.name }}
+          path: ${{ runner.temp }}/trivy-${{ matrix.name }}.sarif
+          if-no-files-found: warn
