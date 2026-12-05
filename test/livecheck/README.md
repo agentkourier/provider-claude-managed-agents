@@ -100,8 +100,9 @@ It refuses to start, before any call, unless the two required variables are set,
 variables it reads none: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the like are ignored, so a stray one in the
 shell cannot send the key elsewhere.
 
-What it prints goes through a filter that replaces the API key, the run's made-up values and the workspace or
-organization ID an API error quotes with `[redacted]`.
+What it prints, a panic's trace included, goes through a filter that replaces with `[redacted]` the API key, the
+run's made-up values, the base64 of each and of the credentials JSON (as a Secret's data shows them), the workspace or
+organization ID an API error's header label names, and any `wrkspc_` ID.
 
 ### The provider on the host, against the e2e's kind cluster
 

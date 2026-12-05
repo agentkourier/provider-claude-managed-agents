@@ -28,6 +28,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"flag"
 	"fmt"
@@ -36,6 +37,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"slices"
 	"syscall"
 	"time"
 
@@ -72,7 +75,7 @@ type session struct {
 // run runs the livecheck and returns its exit code: 0 when every check passed,
 // 1 when one failed or looped or the run could not finish, 2 when it refused to
 // start.
-func run(ctx context.Context, e env, fake bool) int {
+func run(ctx context.Context, e env, fake bool) (code int) {
 	cfg, err := loadConfig(e.getenv, fake)
 	if err != nil {
 		_, _ = fmt.Fprintln(e.out, "livecheck:", err)
@@ -84,12 +87,18 @@ func run(ctx context.Context, e env, fake bool) int {
 		return 1
 	}
 	// Everything printed from here on goes through out: an error of the API's
-	// or the cluster's can quote the key, a value or the workspace's ID.
-	secrets := []string{string(cfg.apiKey)}
-	for _, v := range values {
-		secrets = append(secrets, v)
-	}
-	out := newScrubber(e.out, secrets...)
+	// or the cluster's can quote the key, a value or the workspace's ID, and
+	// a Secret's data shows them in base64.
+	out := newScrubber(e.out, runSecrets(cfg, values)...)
+	// A panic outside the checks (which record their own) still unwinds
+	// through the run's cleanup; it is then printed through out, not by the
+	// runtime, and the run exits 1.
+	defer func() {
+		if r := recover(); r != nil {
+			_, _ = fmt.Fprintf(out, "livecheck: panic: %v\n%s", r, debug.Stack())
+			code = 1
+		}
+	}()
 	s, err := e.connect(ctx, &cfg)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "livecheck:", err)
@@ -118,6 +127,26 @@ func run(ctx context.Context, e env, fake bool) int {
 		return 1
 	}
 	return 0
+}
+
+// runSecrets is what the run's output must never show: the key, the made-up
+// values, and the base64 of each and of the credentials JSON, as a Secret's
+// data holds them.
+func runSecrets(cfg config, values map[string]string) []string {
+	plain := []string{string(cfg.apiKey)}
+	for _, v := range values {
+		plain = append(plain, v)
+	}
+	if creds, err := credentialsJSON(cfg); err == nil {
+		plain = append(plain, string(creds))
+	}
+	secrets := slices.Clone(plain)
+	for _, v := range plain {
+		if v != "" {
+			secrets = append(secrets, base64.StdEncoding.EncodeToString([]byte(v)))
+		}
+	}
+	return secrets
 }
 
 // connect makes the cluster's client and the API's, and for a fake run

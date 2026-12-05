@@ -64,8 +64,13 @@ func newReport(out io.Writer) *report { return &report{out: out} }
 // error appends "(Workspace-ID: ...)" from the answer's header.
 var workspaceID = regexp.MustCompile(`(?i)((?:workspace|organization)-id: *)[^)\s]+`)
 
+// workspaceIDValue matches a workspace ID anywhere, as an error's body can
+// quote one. Workspace IDs start wrkspc_; the SDK shows no fixed form for an
+// organization's, so those are redacted only where a header label names them.
+var workspaceIDValue = regexp.MustCompile(`\bwrkspc_[A-Za-z0-9_]+`)
+
 // scrubber is a Writer that redacts the run's secrets, and the workspace and
-// organization IDs of API errors, from every write before it reaches out. A
+// organization IDs of API errors (any wrkspc_ ID, too), from every write before it reaches out. A
 // write must hold whole lines, as every one of the livecheck's does, so that
 // no secret is split across two.
 type scrubber struct {
@@ -95,6 +100,7 @@ func (s *scrubber) Write(p []byte) (int, error) {
 		text = strings.ReplaceAll(text, v, "[redacted]")
 	}
 	text = workspaceID.ReplaceAllString(text, "${1}[redacted]")
+	text = workspaceIDValue.ReplaceAllString(text, "[redacted]")
 	if _, err := io.WriteString(s.out, text); err != nil {
 		return 0, fmt.Errorf("write the report: %w", err)
 	}

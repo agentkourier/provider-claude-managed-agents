@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"slices"
 	"strings"
@@ -238,5 +239,102 @@ func TestDeleteAndStrip(t *testing.T) {
 	}
 	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(held), held); !kerrors.IsNotFound(err) {
 		t.Errorf("the held resource is still there: %v", err)
+	}
+}
+
+// The run's output hides the key, the values and the credentials JSON in
+// base64 too, as a Secret's data shows them.
+func TestRunSecretsCoverBase64(t *testing.T) {
+	cfg, err := loadConfig(getenv(testVars), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{keyToken: "fake-token-9999-9999"}
+	creds, err := credentialsJSON(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	s := newScrubber(&out, runSecrets(cfg, values)...)
+	b64 := base64.StdEncoding.EncodeToString
+	leaks := []string{testAPIKey, b64([]byte(testAPIKey)), values[keyToken], b64([]byte(values[keyToken])), b64(creds)}
+	_, _ = fmt.Fprintln(s, strings.Join(leaks, " "))
+	for _, leak := range leaks {
+		if strings.Contains(out.String(), leak) {
+			t.Errorf("the output shows %q: %s", leak, out.String())
+		}
+	}
+}
+
+// A panic in the run's own goroutine, after its namespace is made, still
+// unwinds through the cleanup, prints through the scrubber, and exits 1.
+func TestRunPanicIsScrubbedAndCleansUp(t *testing.T) {
+	s, err := newScheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, l client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := l.(*corev1.EventList); ok {
+				panic("a bug near " + testAPIKey)
+			}
+			return c.List(ctx, l, opts...)
+		},
+	}).Build()
+	_, ws := newFakeWorkspace(t)
+	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envOnly: "nothing"}
+	var out bytes.Buffer
+	code := run(testContext(t), env{getenv: getenv(vars), out: &out,
+		connect: func(context.Context, *config) (*session, error) {
+			return &session{kube: kube, ws: ws, close: func() {}}, nil
+		}}, false)
+	if code != 1 {
+		t.Errorf("run = %d, want 1", code)
+	}
+	if !strings.Contains(out.String(), "livecheck: panic: a bug near [redacted]") || strings.Contains(out.String(), testAPIKey) {
+		t.Errorf("the panic is not printed scrubbed:\n%s", out.String())
+	}
+	var nss corev1.NamespaceList
+	if err := kube.List(context.Background(), &nss); err != nil || len(nss.Items) != 0 {
+		t.Errorf("namespaces left: %v %v", nss.Items, err)
+	}
+	if !strings.Contains(out.String(), "removing the API objects named livecheck-") {
+		t.Errorf("the API was not swept:\n%s", out.String())
+	}
+}
+
+// A namespace create that fails other than for an existing name, after the
+// server made the namespace (a timeout, say), is the run's when the
+// namespace carries the run's label; one without it is not.
+func TestSetupOwnsANamespaceItsFailedCreateMade(t *testing.T) {
+	const prefix = "livecheck-77777777"
+	for _, tc := range []struct {
+		label string
+		owned bool
+	}{{prefix, true}, {"another-run", false}} {
+		s, err := newScheme()
+		if err != nil {
+			t.Fatal(err)
+		}
+		kube := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.CreateOption) error {
+				if ns, ok := o.(*corev1.Namespace); ok {
+					ns.Labels = map[string]string{runLabel: tc.label}
+					if err := c.Create(ctx, ns, opts...); err != nil {
+						return err
+					}
+					return kerrors.NewTimeoutError("the create's answer was lost", 1)
+				}
+				return c.Create(ctx, o, opts...)
+			},
+		}).Build()
+		cfg, err := loadConfig(getenv(testVars), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owned, err := setupNamespace(context.Background(), kube, prefix, prefix, cfg, map[string]string{})
+		if err == nil || owned != tc.owned {
+			t.Errorf("label %q: setup = owned %t, %v; want owned %t and the create's error", tc.label, owned, err, tc.owned)
+		}
 	}
 }

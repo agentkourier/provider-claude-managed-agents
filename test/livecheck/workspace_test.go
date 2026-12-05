@@ -258,11 +258,12 @@ func TestScope(t *testing.T) {
 }
 
 // An API error's text carries the workspace's ID, and the body can echo what a
-// request sent: the report, printing through the run's scrubber, shows
+// request sent or quote another workspace ID: the report, printing through the run's scrubber, shows
 // neither, nor the key, in a result, a log line or the summary.
 func TestErrorsAreScrubbed(t *testing.T) {
 	const (
 		workspaceHeader = "wrkspc_0000_0000_0000"
+		workspaceInBody = "wrkspc_1111_1111_1111"
 		value           = "fake-value-0000-0000"
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -270,19 +271,20 @@ func TestErrorsAreScrubbed(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"permission_error","message":"` + testAPIKey +
-			` may not read ` + value + `"}}`))
+			` may not read ` + value + ` in ` + workspaceInBody + `"}}`))
 	}))
 	t.Cleanup(srv.Close)
 	_, err := newWorkspace(testAPIKey, srv.URL).get(testContext(t), kVault, "", "vlt_fake")
-	if err == nil || !strings.Contains(err.Error(), workspaceHeader) || !strings.Contains(err.Error(), value) {
-		t.Fatalf("the API's error = %v; this test needs one that holds the workspace ID and the value", err)
+	if err == nil || !strings.Contains(err.Error(), workspaceHeader) || !strings.Contains(err.Error(), value) ||
+		!strings.Contains(err.Error(), workspaceInBody) {
+		t.Fatalf("the API's error = %v; this test needs one that holds the workspace IDs and the value", err)
 	}
 	var out bytes.Buffer
 	rep := newReport(newScrubber(&out, testAPIKey, value, ""))
 	rep.record("vault", time.Now(), err)
 	rep.logf("vault", "retrying after %v", err)
 	rep.summary()
-	for _, leak := range []string{workspaceHeader, value, testAPIKey} {
+	for _, leak := range []string{workspaceHeader, workspaceInBody, value, testAPIKey} {
 		if strings.Contains(out.String(), leak) {
 			t.Errorf("the report shows %q:\n%s", leak, out.String())
 		}

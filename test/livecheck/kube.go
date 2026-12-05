@@ -141,13 +141,9 @@ func items(l client.ObjectList) []client.Object {
 // even when a later create failed: a namespace that was already there (its
 // create refused) is not the run's, and the cleanup leaves it alone.
 func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, cfg config, values map[string]string) (owned bool, err error) {
-	creds := map[string]string{"api_key": string(cfg.apiKey)}
-	if cfg.baseURL != "" {
-		creds["base_url"] = cfg.baseURL
-	}
-	credsJSON, err := json.Marshal(creds)
+	credsJSON, err := credentialsJSON(cfg)
 	if err != nil {
-		return false, fmt.Errorf("encode the provider's credentials: %w", err)
+		return false, err
 	}
 	objs := []client.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: prefix}}},
@@ -167,14 +163,44 @@ func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, 
 		},
 	}
 	for i, o := range objs {
-		if err := kube.Create(ctx, o); err != nil {
+		err := kube.Create(ctx, o)
+		if i == 0 {
+			// The namespace is first: once its create succeeds, it is the
+			// run's. A create that failed other than for an existing name (a
+			// timeout, say) may have made it anyway: then it is the run's if
+			// it carries the run's label.
+			owned = err == nil || (!kerrors.IsAlreadyExists(err) && labelledFor(ctx, kube, ns, prefix))
+		}
+		if err != nil {
 			// The error names the object, never its data.
 			return owned, fmt.Errorf("create %T %s: %w", o, o.GetName(), err)
 		}
-		// The namespace is first: once its create succeeds, it is the run's.
-		owned = owned || i == 0
 	}
 	return owned, nil
+}
+
+// labelledFor reports whether the namespace ns is there with the run label
+// set to prefix.
+func labelledFor(ctx context.Context, kube client.Client, ns, prefix string) bool {
+	var got corev1.Namespace
+	if err := kube.Get(ctx, client.ObjectKey{Name: ns}, &got); err != nil {
+		return false
+	}
+	return got.Labels[runLabel] == prefix
+}
+
+// credentialsJSON is the provider's credentials as the run's Secret holds
+// them: the API key, and the base URL when the run has one.
+func credentialsJSON(cfg config) ([]byte, error) {
+	creds := map[string]string{"api_key": string(cfg.apiKey)}
+	if cfg.baseURL != "" {
+		creds["base_url"] = cfg.baseURL
+	}
+	b, err := json.Marshal(creds)
+	if err != nil {
+		return nil, fmt.Errorf("encode the provider's credentials: %w", err)
+	}
+	return b, nil
 }
 
 // cleanupCluster removes what a run made in the cluster, whatever state it is
