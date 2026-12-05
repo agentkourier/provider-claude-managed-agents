@@ -1,0 +1,270 @@
+// Copyright 2026 The Agent Kourier Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	corev1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/v1beta1"
+)
+
+// managedLists returns an empty list of each managed resource kind.
+func managedLists() []client.ObjectList {
+	return []client.ObjectList{
+		&v1alpha1.AgentList{}, &v1alpha1.EnvironmentList{}, &v1alpha1.VaultList{},
+		&v1alpha1.VaultCredentialList{}, &v1alpha1.SkillList{}, &v1alpha1.MemoryStoreList{},
+	}
+}
+
+// items returns a managed resource list's items.
+func items(l client.ObjectList) []xpresource.Managed {
+	var out []xpresource.Managed
+	switch l := l.(type) {
+	case *v1alpha1.AgentList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	case *v1alpha1.EnvironmentList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	case *v1alpha1.VaultList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	case *v1alpha1.VaultCredentialList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	case *v1alpha1.SkillList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	case *v1alpha1.MemoryStoreList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	}
+	return out
+}
+
+// setupNamespace makes the run's namespace with the ProviderConfig, its
+// Secret pointing at the fake, and the Secret credentials read their token
+// and MCP URL from.
+func setupNamespace(ctx context.Context, kube client.Client, ns, apiURL string) error {
+	creds, err := json.Marshal(map[string]string{"api_key": fakeAPIKey, "base_url": apiURL})
+	if err != nil {
+		return err
+	}
+	objs := []client.Object{
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: "true"}}},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: credsSecret, Namespace: ns},
+			StringData: map[string]string{"credentials": string(creds)},
+		},
+		tokenSecretObject(ns, tokenSecret, fakeTokenV1),
+		&v1beta1.ProviderConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: providerConf, Namespace: ns},
+			Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+				Source: xpv2.CredentialsSourceSecret,
+				CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
+					SecretReference: xpv2.SecretReference{Name: credsSecret, Namespace: ns}, Key: "credentials",
+				}},
+			}},
+		},
+	}
+	for _, o := range objs {
+		if err := kube.Create(ctx, o); err != nil {
+			return fmt.Errorf("creating %T %s: %w", o, o.GetName(), err)
+		}
+	}
+	return nil
+}
+
+func tokenSecretObject(ns, name, token string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		StringData: map[string]string{"token": token, "url": fakeMCPURL},
+	}
+}
+
+// eventually calls cond every second until it returns true or timeout
+// passes, then fails the test with cond's last description.
+func eventually(t *testing.T, timeout time.Duration, what string, cond func() (bool, string)) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var last string
+	for {
+		ok, desc := cond()
+		if ok {
+			return
+		}
+		last = desc
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for %s; last: %s", timeout, what, last)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func key(mg client.Object) client.ObjectKey { return client.ObjectKeyFromObject(mg) }
+
+// create creates mg, retrying when the API server times out (kind's etcd
+// does under load). A retry that finds the object made by the attempt that
+// timed out takes it.
+func create(t *testing.T, mg client.Object) {
+	t.Helper()
+	ctx := context.Background()
+	var err error
+	for attempt := range 5 {
+		err = e2e.kube.Create(ctx, mg)
+		switch {
+		case err == nil:
+			return
+		case attempt > 0 && kerrors.IsAlreadyExists(err):
+			get(t, mg)
+			return
+		case kerrors.IsTimeout(err) || kerrors.IsServerTimeout(err) || kerrors.IsInternalError(err) ||
+			kerrors.IsTooManyRequests(err) || strings.Contains(err.Error(), "request timed out"):
+			t.Logf("creating %s: %v; retrying", mg.GetName(), err)
+			time.Sleep(2 * time.Second)
+		default:
+			t.Fatalf("creating %s: %v", mg.GetName(), err)
+		}
+	}
+	t.Fatalf("creating %s: %v", mg.GetName(), err)
+}
+
+func get(t *testing.T, mg client.Object) {
+	t.Helper()
+	if err := e2e.kube.Get(context.Background(), key(mg), mg); err != nil {
+		t.Fatalf("getting %s: %v", mg.GetName(), err)
+	}
+}
+
+// change applies mutate to the latest copy of mg and updates it, retrying
+// on a conflict with the provider's own writes.
+func change(t *testing.T, mg client.Object, mutate func()) {
+	t.Helper()
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := e2e.kube.Get(context.Background(), key(mg), mg); err != nil {
+			return err
+		}
+		mutate()
+		return e2e.kube.Update(context.Background(), mg)
+	})
+	if err != nil {
+		t.Fatalf("updating %s: %v", mg.GetName(), err)
+	}
+}
+
+func remove(t *testing.T, mg client.Object) {
+	t.Helper()
+	if err := e2e.kube.Delete(context.Background(), mg); err != nil {
+		t.Fatalf("deleting %s: %v", mg.GetName(), err)
+	}
+}
+
+// conditions describes mg's conditions for a failure message.
+func conditions(mg xpresource.Managed) string {
+	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(mg)
+	if err != nil {
+		return err.Error()
+	}
+	status, _ := u["status"].(map[string]any)
+	b, _ := json.Marshal(status["conditions"])
+	return string(b)
+}
+
+// ready waits until mg is Ready and Synced with an external name, and
+// returns the name.
+func ready(t *testing.T, mg xpresource.Managed) string {
+	t.Helper()
+	eventually(t, 3*time.Minute, mg.GetName()+" Ready and Synced", func() (bool, string) {
+		if err := e2e.kube.Get(context.Background(), key(mg), mg); err != nil {
+			return false, err.Error()
+		}
+		ok := mg.GetCondition(xpv2.TypeReady).Status == corev1.ConditionTrue &&
+			mg.GetCondition(xpv2.TypeSynced).Status == corev1.ConditionTrue && externalName(mg) != ""
+		return ok, conditions(mg) + " external-name=" + externalName(mg)
+	})
+	return externalName(mg)
+}
+
+func externalName(mg client.Object) string { return mg.GetAnnotations()["crossplane.io/external-name"] }
+
+// gone waits until mg no longer exists.
+func gone(t *testing.T, mg xpresource.Managed) {
+	t.Helper()
+	eventually(t, 2*time.Minute, mg.GetName()+" gone", func() (bool, string) {
+		err := e2e.kube.Get(context.Background(), key(mg), mg)
+		if kerrors.IsNotFound(err) {
+			return true, ""
+		}
+		if err != nil {
+			return false, err.Error()
+		}
+		return false, conditions(mg)
+	})
+}
+
+// settle waits for three polls of the object (three GETs) and fails if any
+// request other than a GET named it meanwhile.
+func settle(t *testing.T, id string) {
+	t.Helper()
+	reads, writes := e2e.api.ObjectReads(id), e2e.api.ObjectWrites(id)
+	eventually(t, 3*poll+time.Minute, fmt.Sprintf("three polls of %s", id), func() (bool, string) {
+		got := e2e.api.ObjectReads(id) - reads
+		return got >= 3, fmt.Sprintf("%d GETs", got)
+	})
+	if got := e2e.api.ObjectWrites(id) - writes; got != 0 {
+		t.Errorf("%s: %d writes across three polls, want 0; requests: %v", id, got, requestsFor(id))
+	}
+}
+
+// requestsFor returns the fake's log records for one object, for failure
+// messages.
+func requestsFor(id string) []string {
+	var out []string
+	for _, r := range e2e.api.Requests() {
+		if r.ID == id {
+			out = append(out, r.String())
+		}
+	}
+	return out
+}
+
+// events returns the events about the object named name in the run's
+// namespace.
+func events(t *testing.T, name string) []corev1.Event {
+	t.Helper()
+	var l corev1.EventList
+	if err := e2e.kube.List(context.Background(), &l, client.InNamespace(e2e.ns)); err != nil {
+		t.Fatalf("listing events: %v", err)
+	}
+	var out []corev1.Event
+	for _, e := range l.Items {
+		if e.InvolvedObject.Name == name {
+			out = append(out, e)
+		}
+	}
+	return out
+}

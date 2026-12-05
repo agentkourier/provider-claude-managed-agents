@@ -41,3 +41,18 @@ test: ## Run the unit tests with the race detector
 
 build: ## Build the provider binary into bin/
 	go build -ldflags '$(LDFLAGS)' -o bin/provider ./cmd/provider
+
+# --- e2e (kind) ---------------------------------------------------------------------------------------------------
+# The e2e runs the provider and a fake API on the host against a kind cluster that holds only the CRDs; it needs kind,
+# kubectl and a container runtime for kind, and no image of the provider. It touches no cluster but this one.
+E2E_CLUSTER := provider-cma-e2e
+.PHONY: e2e e2e-cluster e2e-down
+
+e2e-cluster: ## Create the e2e kind cluster (provider-cma-e2e) if it is missing
+	@kind get clusters 2>/dev/null | grep -qx '$(E2E_CLUSTER)' || kind create cluster --name $(E2E_CLUSTER) --wait 120s
+
+e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vault,... picks kinds)
+	go test -tags e2e ./test/e2e/... -v -count=1 -timeout 30m
+
+e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
+	kind delete cluster --name $(E2E_CLUSTER)
