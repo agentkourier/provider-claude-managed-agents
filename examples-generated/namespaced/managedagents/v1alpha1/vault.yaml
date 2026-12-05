@@ -1,0 +1,14 @@
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Vault
+metadata:
+  annotations:
+    meta.upbound.io/example-id: managedagents/v1alpha1/vault
+  labels:
+    testing.upbound.io/example-name: example_beta_vault
+  name: example-beta-vault
+  namespace: default
+spec:
+  forProvider:
+    displayName: Example vault
+    metadata:
+      environment: production

@@ -1,0 +1,26 @@
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Skill
+metadata:
+  annotations:
+    meta.upbound.io/example-id: managedagents/v1alpha1/skill
+  labels:
+    testing.upbound.io/example-name: example_beta_skill
+  name: example-beta-skill
+  namespace: default
+spec:
+  forProvider:
+    displayName: House SQL style
+    file:
+    - content: |
+        ---
+        name: sql-style
+        description: Write SQL that follows the team's house style.
+        ---
+
+        Lowercase keywords, one clause per line, CTEs over nested subqueries.
+      path: sql-style/SKILL.md
+    - content: |
+        - lowercase keywords
+        - one clause per line
+        - prefer CTEs
+      path: sql-style/conventions.md
