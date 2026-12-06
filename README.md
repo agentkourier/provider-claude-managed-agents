@@ -413,8 +413,8 @@ a Vault, a VaultCredential and an Agent. `make demo-down` removes those objects 
 (they leave `deletionProtection` unset, so deleting the resources archives the Agent and deletes the others), then the
 cluster. It keeps the cluster, and exits non-zero, whenever it cannot tell that the objects are gone: when the
 cluster's API server does not answer within 120 seconds, when it cannot read the namespace or the CRDs, or when
-resources are still there 10 minutes into either of its two delete phases (credentials and agents, then vaults and
-environments). Run it again once the cause is fixed. Not configurable.
+resources are still there 10 minutes into either of its two delete phases (agents, credentials, skills and memory
+stores, then vaults and environments). Run it again once the cause is fixed. Not configurable.
 
 It needs Docker, kind, kubectl, Helm (v3 or v4), curl and Go, and `ANTHROPIC_API_KEY` set to a workspace API key; the
 script never prints the key or puts it on a command line, and no command it runs inherits it. It always targets the
