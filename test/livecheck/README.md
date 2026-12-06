@@ -45,7 +45,9 @@ What the fake only guessed:
 | `forced-replacement` | Moving a credential to another vault is refused with Synced=False; across a poll the credential is not written, stays in its vault, and none is made in the other vault. Records the message, and what deleting the refused resource does to the credential. |
 | `no-secret-leaks` | The API key and the run's made-up credential values appear in no managed resource, ProviderConfig or event in the namespace, nor in the provider's log when the run has one. |
 
-It also records the key's credential scope: its kind by prefix (a workspace API key or an Admin API key), whether the
+It also records the key's credential scope: its kind by prefix (a workspace API key, `sk-ant-api`; an Admin API key,
+`sk-ant-admin`; an OAuth access token, `sk-ant-oat`; else another `sk-ant-` kind, or a prefix not recognised, with no
+part of the key shown and workspace or admin not determined), whether the
 API's answers carried `anthropic-organization-id` or `anthropic-workspace-id` (present or not; values are never
 shown), and how many of its own calls the API answered 401 or 403.
 

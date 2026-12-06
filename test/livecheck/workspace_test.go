@@ -255,6 +255,19 @@ func TestScope(t *testing.T) {
 	if got := ws.scope("sk-ant-admin01-0000-0000-0000"); !strings.Contains(got, "Admin API key") {
 		t.Errorf("scope of an admin key = %q", got)
 	}
+	for key, want := range map[string]string{
+		"sk-ant-oat01-0000-0000-0000": "an OAuth access token (sk-ant-oat...)",
+		"sk-ant-xyz00-0000-0000-0000": "an sk-ant- key of a kind not recognised (workspace or admin key not determined)",
+		"fake-0000-0000-0000":         "key prefix not recognised (workspace or admin key not determined)",
+	} {
+		got := ws.scope(redacted(key))
+		if !strings.HasPrefix(got, want+";") {
+			t.Errorf("scope of %q = %q, want it to start %q", key, got, want)
+		}
+		if strings.Contains(got, "0000") || strings.Contains(got, "xyz") {
+			t.Errorf("scope of %q = %q shows part of the key", key, got)
+		}
+	}
 }
 
 // An API error's text carries the workspace's ID, and the body can echo what a

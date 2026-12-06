@@ -96,8 +96,13 @@ func (w *workspace) scope(apiKey redacted) string {
 		kindOf = "an Admin API key (sk-ant-admin...)"
 	case strings.HasPrefix(key, "sk-ant-api"):
 		kindOf = "a workspace API key (sk-ant-api...)"
+	case strings.HasPrefix(key, "sk-ant-oat"):
+		kindOf = "an OAuth access token (sk-ant-oat...)"
+	case strings.HasPrefix(key, "sk-ant-"):
+		// Only the family is shown: what follows may be the secret itself.
+		kindOf = "an sk-ant- key of a kind not recognised (workspace or admin key not determined)"
 	default:
-		kindOf = "a key of no known prefix"
+		kindOf = "key prefix not recognised (workspace or admin key not determined)"
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
