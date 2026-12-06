@@ -114,7 +114,7 @@ cluster_exists() {
 use_cluster() {
   mkdir -p "${STATE}"
   (umask 077 && kind get kubeconfig --name "${CLUSTER}" >"${KUBECONFIG_FILE}") ||
-    die "cannot read the kubeconfig of kind cluster ${CLUSTER} (is docker running, and its node container running and not paused?); nothing was removed"
+    die "cannot read the kubeconfig of kind cluster ${CLUSTER} (is docker running, and its node container running and not paused?)"
   export KUBECONFIG=${KUBECONFIG_FILE}
 }
 
