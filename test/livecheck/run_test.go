@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -345,10 +344,7 @@ func TestSetupOwnsANamespaceItsFailedCreateMade(t *testing.T) {
 // client-go's klog lines and controller-runtime's log lines go through the
 // run's scrubber, not straight to stderr.
 func TestLogsAreScrubbed(t *testing.T) {
-	t.Cleanup(func() {
-		klog.ClearLogger()
-		ctrllog.SetLogger(logr.Discard())
-	})
+	t.Cleanup(klog.ClearLogger)
 	const secret = "fake-token-6666-6666"
 	var out bytes.Buffer
 	routeLogs(newScrubber(&out, secret))

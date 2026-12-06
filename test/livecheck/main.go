@@ -180,7 +180,8 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 }
 
 // routeLogs sends klog's lines, and controller-runtime's, to w, one line a
-// write, in place of stderr.
+// write, in place of stderr. controller-runtime takes only the first logger it
+// is given, so it is given klog's, which follows each klog.SetLogger.
 func routeLogs(w io.Writer) {
 	logger := funcr.New(func(prefix, args string) {
 		if prefix != "" {
@@ -190,7 +191,7 @@ func routeLogs(w io.Writer) {
 		_, _ = fmt.Fprintf(w, "log: %s\n", args)
 	}, funcr.Options{})
 	klog.SetLogger(logger)
-	ctrllog.SetLogger(logger)
+	ctrllog.SetLogger(klog.NewKlogr())
 }
 
 // runSecrets is what the run's output must never show: the key, the made-up
