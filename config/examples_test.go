@@ -337,8 +337,8 @@ func walkSchema(s apiextensionsv1.JSONSchemaProps, path string, fn func(string, 
 // as it is, would not be refused by the provider before it calls the API:
 // every Secret a managed resource names through a ...SecretRef is in the set,
 // in the resource's namespace, with the key it names; every Skill file has
-// content; and every ProviderConfig and Vault a resource refers to is in the
-// set. It also checks each set holds the kinds it is for.
+// content; every environment variable VaultCredential sets networking; and
+// every ProviderConfig and Vault a resource refers to is in the set. It also checks each set holds the kinds it is for.
 func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 	for _, set := range exampleSets {
 		t.Run(set.dir, func(t *testing.T) {
@@ -404,6 +404,14 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 								t.Errorf("%s: spec.%s.file[%d] has no content, which the provider refuses", e, at, i)
 							}
 						}
+					}
+				}
+				if e.kind() == "VaultCredential" {
+					forEnv := nested(specObj, "forProvider", "auth", "environmentVariable")
+					initEnv := nested(specObj, "initProvider", "auth", "environmentVariable")
+					if (forEnv != nil || initEnv != nil) && nested(specObj, "forProvider", "auth", "environmentVariable", "networking") == nil &&
+						nested(specObj, "initProvider", "auth", "environmentVariable", "networking") == nil {
+						t.Errorf("%s: auth.environmentVariable sets no networking, which the provider refuses", e)
 					}
 				}
 			}

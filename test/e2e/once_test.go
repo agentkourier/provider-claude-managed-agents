@@ -38,6 +38,7 @@ var onceScenarios = []onceScenario{
 	{"refusal-echoing-a-secret", []fakeapi.Kind{fakeapi.Agents, fakeapi.Credentials}, refusalEchoingASecret},
 	{"agent-mcp-url-from-secret", []fakeapi.Kind{fakeapi.Agents}, agentMCPURLFromSecret},
 	{"credential-auth-types", []fakeapi.Kind{fakeapi.Credentials}, credentialAuthTypes},
+	{"credential-without-networking-refused", []fakeapi.Kind{fakeapi.Credentials}, credentialWithoutNetworkingRefused},
 	{"vault-id-selector", []fakeapi.Kind{fakeapi.Vaults, fakeapi.Credentials}, vaultIDSelector},
 	{"cluster-provider-config", []fakeapi.Kind{fakeapi.Vaults}, clusterProviderConfig},
 	{"skill-adopt-different-files", []fakeapi.Kind{fakeapi.Skills}, skillAdoptDifferentFiles},
@@ -301,6 +302,69 @@ func credentialAuthTypes(t *testing.T) {
 		remove(t, mg)
 		gone(t, mg)
 	})
+}
+
+// credentialWithoutNetworkingRefused: the API requires networking for an
+// environment variable credential, so the provider refuses one whose spec
+// sets none, with Synced=False naming the field, and sends nothing. Given
+// networking, it is created. Networking taken out again is refused the same
+// way, with no write, and the refused resource can still be deleted.
+func credentialWithoutNetworkingRefused(t *testing.T) {
+	const name = "no-networking-credential"
+	const refusal = "spec.forProvider.auth.environmentVariable sets no networking"
+	secretObject(t, name, map[string]string{"value": fakeSecretValue})
+	mg := &v1alpha1.VaultCredential{ObjectMeta: meta(name), Spec: v1alpha1.VaultCredentialSpec{ManagedResourceSpec: spec(),
+		ForProvider: v1alpha1.VaultCredentialParameters{
+			VaultIDRef:  &xpv2.NamespacedReference{Name: credentialParent},
+			DisplayName: str(name),
+			Auth: &v1alpha1.AuthParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableParameters{
+				SecretName:             str("E2E_FAKE_VARIABLE"),
+				SecretValueWoSecretRef: selector(name, "value"),
+				SecretValueWoVersion:   new(1.0),
+			}},
+		}}}
+	create(t, mg)
+	refused := func(what string) {
+		t.Helper()
+		eventually(t, 2*time.Minute, what, func() (bool, string) {
+			get(t, mg)
+			c := mg.GetCondition(xpv2.TypeSynced)
+			return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, refusal), conditions(mg)
+		})
+	}
+	refused("Synced=False naming the missing networking")
+	var writes []string
+	for _, r := range e2e.api.Requests() {
+		if r.Name == name && r.Method != "GET" {
+			writes = append(writes, r.String())
+		}
+	}
+	if len(writes) != 0 {
+		t.Fatalf("writes for %s: %v, want none", name, writes)
+	}
+
+	change(t, mg, func() {
+		mg.Spec.ForProvider.Auth.EnvironmentVariable.Networking = &v1alpha1.EnvironmentVariableNetworkingParameters{
+			Unrestricted: &v1alpha1.NetworkingUnrestrictedParameters{},
+		}
+	})
+	id := ready(t, mg)
+	afterFirstPoll(t, id)
+	settle(t, id)
+	before := e2e.api.ObjectWrites(id)
+
+	change(t, mg, func() { mg.Spec.ForProvider.Auth.EnvironmentVariable.Networking = nil })
+	refused("Synced=False naming the networking taken out")
+	// A poll interval and more: still nothing sent.
+	time.Sleep(poll + 10*time.Second)
+	if got := e2e.api.ObjectWrites(id) - before; got != 0 {
+		t.Errorf("%d writes after networking was taken out, want 0: %v", got, requestsFor(id))
+	}
+	remove(t, mg)
+	gone(t, mg)
+	if !e2e.api.Deleted(id) {
+		t.Errorf("the refused credential %s was not deleted with its resource", id)
+	}
 }
 
 // vaultIDSelector: a credential names its vault by a label selector; the

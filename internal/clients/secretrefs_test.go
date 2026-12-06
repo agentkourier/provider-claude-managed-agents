@@ -60,6 +60,14 @@ func withEveryRef(t *testing.T, newKind func() ujresource.Terraformed) (ujresour
 		}
 		fields = append(fields, f)
 	}
+	// An environment variable credential needs networking, or the networking
+	// check refuses it before the Secret references are read.
+	const envVar = "spec.forProvider.auth.environmentVariable"
+	if _, err := paved.GetValue(envVar); err == nil {
+		if err := paved.SetValue(envVar+".networking.unrestricted", map[string]any{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	b, err := json.Marshal(obj)
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +284,85 @@ func TestCheckSkillFiles(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "source") {
 				t.Errorf("error names source, which the Skill does not have: %q", err)
+			}
+		})
+	}
+}
+
+// TestCheckCredentialNetworking: an environment variable credential whose
+// spec sets no networking is refused, naming the field, unless it is being
+// deleted. Networking from either of spec.forProvider and spec.initProvider
+// counts, as Upjet merges them. An environment variable only in
+// spec.initProvider is checked until the object is created: after that
+// Upjet takes it from the object, which has networking.
+func TestCheckCredentialNetworking(t *testing.T) {
+	limited := &v1alpha1.EnvironmentVariableNetworkingParameters{
+		Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{new("api.example.test")}},
+	}
+	const forField, initField = "spec.forProvider.auth.environmentVariable", "spec.initProvider.auth.environmentVariable"
+	for _, tc := range []struct {
+		name    string
+		forEnv  *v1alpha1.EnvironmentVariableParameters
+		initEnv *v1alpha1.EnvironmentVariableInitParameters
+		bearer  bool // spec.forProvider.auth is a static bearer token instead
+		created bool
+		deleted bool
+		// want is the field the refusal names; empty wants no error.
+		want string
+	}{
+		{name: "limited", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: limited}},
+		{name: "unrestricted", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
+			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Unrestricted: &v1alpha1.NetworkingUnrestrictedParameters{}}}},
+		{name: "no networking", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")}, want: forField},
+		{name: "no networking, created", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
+			created: true, want: forField},
+		{name: "no networking, being deleted", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
+			deleted: true},
+		{name: "networking from initProvider, merged", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
+		{name: "only in initProvider, no networking", initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E")},
+			want: initField},
+		{name: "only in initProvider, no networking, created", created: true,
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E")}},
+		{name: "only in initProvider, networking", initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"),
+			Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
+		{name: "static bearer", bearer: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &v1alpha1.VaultCredential{}
+			c.SetName("res")
+			c.SetNamespace("team-a")
+			if tc.forEnv != nil {
+				c.Spec.ForProvider.Auth = &v1alpha1.AuthParameters{EnvironmentVariable: tc.forEnv}
+			}
+			if tc.bearer {
+				c.Spec.ForProvider.Auth = &v1alpha1.AuthParameters{StaticBearer: &v1alpha1.StaticBearerParameters{}}
+			}
+			if tc.initEnv != nil {
+				c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{EnvironmentVariable: tc.initEnv}
+			}
+			if tc.created {
+				meta.SetExternalName(c, "vcrd_1")
+			}
+			if tc.deleted {
+				now := metav1.Now()
+				c.SetDeletionTimestamp(&now)
+			}
+			_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t), c)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("setup error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("setup succeeded, want a refusal")
+			}
+			for _, want := range []string{tc.want + " sets no networking", "the API requires networking", "team-a/res"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
+				}
 			}
 		})
 	}

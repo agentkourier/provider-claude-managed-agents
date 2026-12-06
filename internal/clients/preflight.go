@@ -24,6 +24,10 @@ import (
 //     whose Secret went first can still be deleted.
 //   - a Skill file with no content. Upstream would refuse it naming `source`,
 //     a field this provider does not have.
+//   - an environment variable VaultCredential with no networking. The API
+//     refuses to create one, and keeps the networking an update leaves out,
+//     so the provider would update it on every poll. Upstream's validator
+//     that requires it never runs here.
 //
 // Upjet calls the setup function from Connect, before it reads any Secret
 // value and before Observe, Create, Update or Delete, so a refusal fails the
@@ -42,7 +46,8 @@ import (
 //
 // The provider always runs with management policies enabled, so Upjet merges
 // spec.initProvider into the parameters it sends; the Skill check reads the
-// parameters the same way.
+// parameters the same way, and the networking check takes networking from
+// either.
 func WithPreflightChecks(setup terraform.SetupFn) terraform.SetupFn {
 	return func(ctx context.Context, c client.Client, mg resource.Managed) (terraform.Setup, error) {
 		ts, err := setup(ctx, c, mg)
@@ -53,6 +58,9 @@ func WithPreflightChecks(setup terraform.SetupFn) terraform.SetupFn {
 			return ts, nil
 		}
 		if err := checkSkillFiles(mg); err != nil {
+			return terraform.Setup{}, err
+		}
+		if err := checkCredentialNetworking(mg); err != nil {
 			return terraform.Setup{}, err
 		}
 		if err := checkSecretRefs(ctx, c, mg); err != nil {
@@ -87,4 +95,46 @@ func checkSkillFiles(mg resource.Managed) error {
 		}
 	}
 	return nil
+}
+
+// checkCredentialNetworking refuses a VaultCredential whose environment
+// variable auth sets no networking, in spec.forProvider or spec.initProvider,
+// which Upjet merges. The API requires networking for an environment_variable
+// credential: it refuses a create without it (400, auth.networking: Field
+// required) and keeps it when an update leaves it out, so a spec without it
+// would be planned as a change on every poll. Upstream's validator requiring
+// it is a schema validator, which never runs here.
+//
+// An environment variable only in spec.initProvider is checked until the
+// object is created (has an external name, as checkSecretRefs counts it):
+// after that Upjet takes initProvider-only fields from the object, which has
+// networking, and sends no change.
+func checkCredentialNetworking(mg resource.Managed) error {
+	c, ok := mg.(*v1alpha1.VaultCredential)
+	if !ok {
+		return nil
+	}
+	var forEnv *v1alpha1.EnvironmentVariableParameters
+	if a := c.Spec.ForProvider.Auth; a != nil {
+		forEnv = a.EnvironmentVariable
+	}
+	var initEnv *v1alpha1.EnvironmentVariableInitParameters
+	if a := c.Spec.InitProvider.Auth; a != nil {
+		initEnv = a.EnvironmentVariable
+	}
+	var field string
+	switch {
+	case forEnv != nil:
+		field = "spec.forProvider.auth.environmentVariable"
+	case initEnv != nil && !created(c):
+		field = "spec.initProvider.auth.environmentVariable"
+	default:
+		return nil
+	}
+	if (forEnv != nil && forEnv.Networking != nil) || (initEnv != nil && initEnv.Networking != nil) {
+		return nil
+	}
+	return fmt.Errorf("VaultCredential %s/%s: %s sets no networking, in spec.forProvider or spec.initProvider; "+
+		"the API requires networking for an environment variable credential, so nothing is sent until it is set "+
+		"(networking.unrestricted, or networking.limited.allowedHosts)", c.GetNamespace(), c.GetName(), field)
 }
