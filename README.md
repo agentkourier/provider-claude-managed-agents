@@ -47,7 +47,9 @@ can change after that date. The provider's end-to-end tests run in CI
 against a fake API, in a kind cluster that holds the CRDs, with the provider running outside the cluster. CI installs
 kind v0.33.0 ([hack/ci/install-kind-tools.sh](hack/ci/install-kind-tools.sh)), whose default node image is
 `kindest/node:v1.37.0` (Kubernetes v1.37.0, as the kind v0.33.0 binary names it).
-The demo below, the first run of the provider from its own package and image, has not run yet.
+On 2026-12-06 the demo below ran once against the real API: Crossplane 2.5.0 installed the provider from its own
+package and ran it from its own image, the four objects of the example set became Synced and Ready, and over the
+next five-minute poll the provider made no update and logged no error.
 
 ## Install
 
