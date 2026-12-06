@@ -72,6 +72,19 @@ type harness struct {
 // configuration, in place of reading a ProviderConfig.
 func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string, objs ...client.Object) *harness {
 	t.Helper()
+	return buildHarness(t, mg, r, url, clients.WithPreflightChecks, objs...)
+}
+
+// newHarnessWithoutPreflight is newHarness without the provider's pre-flight
+// checks, to show what a spec they refuse would send.
+func newHarnessWithoutPreflight(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string, objs ...client.Object) *harness {
+	t.Helper()
+	return buildHarness(t, mg, r, url, func(s terraform.SetupFn) terraform.SetupFn { return s }, objs...)
+}
+
+func buildHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string,
+	wrap func(terraform.SetupFn) terraform.SetupFn, objs ...client.Object) *harness {
+	t.Helper()
 	s := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(s); err != nil {
 		t.Fatal(err)
@@ -80,7 +93,7 @@ func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url s
 		t.Fatal(err)
 	}
 	kube := fake.NewClientBuilder().WithScheme(s).WithObjects(append(objs, mg.(client.Object))...).Build()
-	setup := clients.WithPreflightChecks(func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
+	setup := wrap(func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
 		return terraform.Setup{
 			Configuration:     terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": url},
 			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
