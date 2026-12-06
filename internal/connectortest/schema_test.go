@@ -202,9 +202,10 @@ func emptyVariantParents(b tfBlock, prefix []string) []emptyVariantParent {
 }
 
 // TestLateInitSensitiveRefused walks every served resource's schema for a
-// sensitive attribute the spec sets, nested under another attribute. The API
-// never returns its value, so late-init would copy its parent without it, and
-// the next update would remove the value. Each must be one of:
+// sensitive attribute the spec sets, nested under another attribute. Its value
+// never reaches status.atProvider, and the spec takes it only from a Secret
+// reference, which late-init cannot fill, so late-init would copy its parent
+// without it, and the next update would remove the value. Each must be one of:
 //   - under a path the resource's late-init ignores that is required and
 //     top-level, or optional and computed (safelyIgnored): the spec always
 //     holds a top-level required one, and Terraform keeps the API's value of

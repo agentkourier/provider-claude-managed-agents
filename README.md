@@ -241,9 +241,10 @@ creating one.
   `vaultIdRef` or `vaultIdSelector`).
 - **Skill.** An adopted skill is taken over at its live version: its declared files are not published on adoption,
   even when they differ; the next change to them publishes a new version.
-- **Agent MCP servers.** The API never returns a server's URL, so the provider cannot copy it into the spec. An agent
-  whose object has MCP servers must declare them, each with `urlSecretRef`, in exactly one of `spec.forProvider` and
-  `spec.initProvider`:
+- **Agent MCP servers.** Upstream marks a server's URL sensitive, so its value never reaches `status.atProvider`, and
+  the spec takes it only from a Secret reference (`urlSecretRef`), which late initialization cannot fill: the provider
+  cannot copy the servers into the spec. An agent whose object has MCP servers must declare them, each with
+  `urlSecretRef`, in exactly one of `spec.forProvider` and `spec.initProvider`:
   - declared in neither, under management policies that late-initialize and update (the default `*` does), the
     resource is refused with `Synced=False` (`refusing to late-initialize`) before any write;
   - declared in both, under policies that create or update, it is refused (`refusing to merge`), because Upjet merges
