@@ -24,11 +24,11 @@ import (
 //     whose Secret went first can still be deleted.
 //   - a Skill file with no content. Upstream would refuse it naming `source`,
 //     a field this provider does not have.
-//   - an environment variable VaultCredential with no networking. The API
-//     refuses to create one, and keeps the networking an update leaves out,
-//     so the provider would update it on every poll. Upstream's validator
-//     that requires it never runs here. Networking with neither or both of
-//     unrestricted and limited is refused too, as upstream would.
+//   - an environment variable VaultCredential whose networking is missing,
+//     sets neither or both of unrestricted and limited, or is limited with no
+//     allowed hosts. Upstream's validators that refuse these never run here,
+//     and what upstream sends instead is no networking, unrestricted alone,
+//     or limited with no hosts (checkCredentialNetworking).
 //
 // Upjet calls the setup function from Connect, before it reads any Secret
 // value and before Observe, Create, Update or Delete, so a refusal fails the
@@ -99,21 +99,27 @@ func checkSkillFiles(mg resource.Managed) error {
 }
 
 // checkCredentialNetworking refuses a VaultCredential whose environment
-// variable auth sets no networking, in spec.forProvider or spec.initProvider,
-// which Upjet merges. The API requires networking for an environment_variable
-// credential: it refuses a create without it (400, auth.networking: Field
-// required) and keeps it when an update leaves it out, so a spec without it
-// would be planned as a change on every poll. Upstream's validator requiring
-// it is a schema validator, which never runs here.
+// variable auth has networking that upstream's validators would refuse, which
+// never run here, so that it is not sent as upstream would send it:
 //
-// It also refuses networking that, merged, sets neither or both of
-// unrestricted and limited, which upstream's ExactlyOneOf validator would
-// refuse; what the API does with either has not been checked.
+//   - no networking. The API requires it: a run against the real API saw it
+//     refuse a create without it (400, auth.networking: Field required) and
+//     keep it when an update sent null for it, so the credential was updated
+//     on every poll.
+//   - neither unrestricted nor limited. Upstream sends no networking, as if
+//     it were missing.
+//   - both. Upstream sends unrestricted alone and drops limited's allowed
+//     hosts, so the secret could be sent to any host.
+//   - limited with no allowed hosts, or an empty list. Upstream sends limited
+//     with no hosts; what the API does with that is unverified.
 //
-// An environment variable only in spec.initProvider is checked until the
-// object is created (has an external name, as checkSecretRefs counts it):
-// after that Upjet takes initProvider-only fields from the object, which has
-// networking, and sends no change.
+// Until the object is created, networking from spec.forProvider and
+// spec.initProvider counts together, as Upjet merges them. Once it is created
+// (has an external name, as checkSecretRefs counts it), Upjet takes the
+// fields only spec.initProvider declares from the object: forProvider's
+// networking is judged alone, and when forProvider declares none but
+// initProvider does, or the environment variable is only in initProvider,
+// the networking is the object's and is not checked.
 func checkCredentialNetworking(mg resource.Managed) error {
 	c, ok := mg.(*v1alpha1.VaultCredential)
 	if !ok {
@@ -127,39 +133,74 @@ func checkCredentialNetworking(mg resource.Managed) error {
 	if a := c.Spec.InitProvider.Auth; a != nil {
 		initEnv = a.EnvironmentVariable
 	}
+	exists := created(c)
 	var field string
 	switch {
 	case forEnv != nil:
 		field = "spec.forProvider.auth.environmentVariable"
-	case initEnv != nil && !created(c):
+	case initEnv != nil && !exists:
 		field = "spec.initProvider.auth.environmentVariable"
 	default:
 		return nil
 	}
-	var set, unrestricted, limited bool
-	if forEnv != nil && forEnv.Networking != nil {
-		set = true
-		unrestricted = forEnv.Networking.Unrestricted != nil
-		limited = forEnv.Networking.Limited != nil
+	var n networkingView
+	if forEnv != nil {
+		n.addFor(forEnv.Networking)
 	}
 	if initEnv != nil && initEnv.Networking != nil {
-		set = true
-		unrestricted = unrestricted || initEnv.Networking.Unrestricted != nil
-		limited = limited || initEnv.Networking.Limited != nil
+		if exists {
+			if forEnv.Networking == nil {
+				return nil
+			}
+		} else {
+			n.addInit(initEnv.Networking)
+		}
 	}
-	const exactlyOne = "set exactly one: upstream requires it, and what the API does otherwise is unverified, " +
-		"so nothing is sent until then"
+	ns, name := c.GetNamespace(), c.GetName()
 	switch {
-	case !set:
+	case !n.set:
 		return fmt.Errorf("VaultCredential %s/%s: %s sets no networking, in spec.forProvider or spec.initProvider; "+
 			"the API requires networking for an environment variable credential, so nothing is sent until it is set "+
-			"(networking.unrestricted, or networking.limited.allowedHosts)", c.GetNamespace(), c.GetName(), field)
-	case !unrestricted && !limited:
-		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets neither unrestricted nor limited, in spec.forProvider "+
-			"or spec.initProvider; %s", c.GetNamespace(), c.GetName(), field, exactlyOne)
-	case unrestricted && limited:
-		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets both unrestricted and limited, across spec.forProvider "+
-			"and spec.initProvider; %s", c.GetNamespace(), c.GetName(), field, exactlyOne)
+			"(networking.unrestricted, or networking.limited.allowedHosts)", ns, name, field)
+	case !n.unrestricted && !n.limited:
+		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets neither unrestricted nor limited; upstream then "+
+			"sends no networking, which the API refuses on a create and leaves as it was on an update, so the credential "+
+			"would be updated on every poll; nothing is sent until exactly one is set", ns, name, field)
+	case n.unrestricted && n.limited:
+		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets both unrestricted and limited; upstream then "+
+			"sends unrestricted alone and drops limited.allowedHosts, so the secret could be sent to any host; nothing "+
+			"is sent until exactly one is set", ns, name, field)
+	case n.limited && !n.hosts:
+		return fmt.Errorf("VaultCredential %s/%s: %s.networking.limited sets no allowedHosts; upstream then sends "+
+			"limited with no hosts, and what the API does with that is unverified; nothing is sent until allowedHosts "+
+			"names at least one host", ns, name, field)
 	}
 	return nil
+}
+
+// networkingView is what a credential's networking declares, across
+// spec.forProvider and spec.initProvider as Upjet merges them.
+type networkingView struct {
+	set, unrestricted, limited, hosts bool
+}
+
+func (v *networkingView) addFor(n *v1alpha1.EnvironmentVariableNetworkingParameters) {
+	if n == nil {
+		return
+	}
+	v.set = true
+	v.unrestricted = v.unrestricted || n.Unrestricted != nil
+	if n.Limited != nil {
+		v.limited = true
+		v.hosts = v.hosts || len(n.Limited.AllowedHosts) > 0
+	}
+}
+
+func (v *networkingView) addInit(n *v1alpha1.EnvironmentVariableNetworkingInitParameters) {
+	v.set = true
+	v.unrestricted = v.unrestricted || n.Unrestricted != nil
+	if n.Limited != nil {
+		v.limited = true
+		v.hosts = v.hosts || len(n.Limited.AllowedHosts) > 0
+	}
 }

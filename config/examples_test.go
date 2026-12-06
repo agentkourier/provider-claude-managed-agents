@@ -338,8 +338,10 @@ func walkSchema(s apiextensionsv1.JSONSchemaProps, path string, fn func(string, 
 // every Secret a managed resource names through a ...SecretRef is in the set,
 // in the resource's namespace, with the key it names; every Skill file has
 // content; every environment variable VaultCredential sets networking, with
-// exactly one of unrestricted and limited; and
-// every ProviderConfig and Vault a resource refers to is in the set. It also checks each set holds the kinds it is for.
+// exactly one of unrestricted and limited, and allowed hosts for limited; and
+// every ProviderConfig and Vault a resource refers to is in the set. It also
+// checks each set holds the kinds it is for. The examples create their
+// objects, so networking from forProvider and initProvider counts together.
 func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 	for _, set := range exampleSets {
 		t.Run(set.dir, func(t *testing.T) {
@@ -410,7 +412,7 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 				if e.kind() == "VaultCredential" {
 					forEnv := nested(specObj, "forProvider", "auth", "environmentVariable")
 					initEnv := nested(specObj, "initProvider", "auth", "environmentVariable")
-					var set bool
+					var set, hosts bool
 					variants := map[string]bool{}
 					for _, at := range []string{"forProvider", "initProvider"} {
 						n, ok := nested(specObj, at, "auth", "environmentVariable", "networking").(map[string]any)
@@ -420,6 +422,9 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 								variants[v] = true
 							}
 						}
+						if h, _ := nested(n, "limited", "allowedHosts").([]any); len(h) > 0 {
+							hosts = true
+						}
 					}
 					switch {
 					case forEnv == nil && initEnv == nil:
@@ -428,6 +433,8 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 					case len(variants) != 1:
 						t.Errorf("%s: auth.environmentVariable.networking sets %d of unrestricted and limited, not exactly one, which the provider refuses",
 							e, len(variants))
+					case variants["limited"] && !hosts:
+						t.Errorf("%s: auth.environmentVariable.networking.limited sets no allowedHosts, which the provider refuses", e)
 					}
 				}
 			}

@@ -263,18 +263,26 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   delete still runs, so a missing Secret never blocks removing a resource. Nothing watches Secrets for the provider: a
   refused resource is retried on Crossplane's error back-off and then at the poll interval, not when the Secret
   appears. A key that exists but is empty is sent as the empty string.
-- **An environment variable credential without `networking`.** A VaultCredential whose `auth.environmentVariable`
-  declares no `networking`, in `spec.forProvider` or `spec.initProvider`, is refused on every reconcile but a delete,
-  with a message naming the field (`... sets no networking`). In a run against the real API, the API required
-  `networking` for an environment variable credential: it refused a create without it (`400 auth.networking: Field
-  required`), and kept the credential's networking when an update left it out, so a provider without this check
-  updated the credential on every poll. Upstream's validator that requires it does not run here (below).
-  `networking` that sets neither or both of `unrestricted` and `limited`, counting `spec.forProvider` and
-  `spec.initProvider` together, is refused the same way (`... sets neither unrestricted nor limited`, `... sets both
-  unrestricted and limited`), as upstream's validator would refuse it; what the API itself does with either has not
-  been checked. An environment variable declared only in `spec.initProvider` is checked until the object exists (has
-  an external name); after that the provider takes it from the object. Declare exactly one of
-  `networking.unrestricted: {}` and `networking.limited.allowedHosts`.
+- **An environment variable credential's incomplete `networking`.** A VaultCredential whose `auth.environmentVariable`
+  has `networking` that upstream's validators would refuse is refused on every reconcile but a delete, with a message
+  naming the field. Those validators do not run here (below), and upstream would send something else in its place.
+  The provider checks three things:
+  - `networking` is declared (`... sets no networking`). In a run against the real API, the API refused a create
+    without it (`400 auth.networking: Field required`) and kept the credential's networking when an update sent null
+    for it, so a provider without this check updated the credential on every poll.
+  - Exactly one of `unrestricted` and `limited` is declared. With neither (`... sets neither unrestricted nor
+    limited`), upstream sends no networking: the same refused create, or an update on every poll. With both (`... sets
+    both unrestricted and limited`), upstream sends `unrestricted` alone and drops `limited.allowedHosts`, so the
+    secret could be sent to any host.
+  - `limited` names at least one host in `allowedHosts` (`... sets no allowedHosts`). Upstream would send `limited`
+    with no hosts; what the API does with that has not been checked.
+
+  Until the object exists (has an external name), `networking` in `spec.forProvider` and `spec.initProvider` counts
+  together. Once it exists, the provider takes the fields only `spec.initProvider` declares from the object, so
+  `spec.forProvider`'s `networking` is checked alone, and `networking` (or the whole environment variable) declared
+  only in `spec.initProvider` is not checked. The provider does not check that `secretName` and
+  `secretValueWoSecretRef` (upstream's `secret_name` and `secret_value_wo`) are declared, which upstream's validator
+  also requires and the CRD does not: a spec without them is sent, and only the API can refuse it.
 - **A change upstream can make only by replacing the object**, such as a VaultCredential's `vaultId` or an
   environment variable credential's `secretName`. The provider refuses it (`diff contains fields that require resource
   replacement`) and leaves the object as it is. To replace an object, delete the resource and create a new one.
@@ -283,8 +291,8 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   delete) come back in `Synced=False`. It never calls upstream's schema validation (`ValidateResourceConfig`), so
   upstream's attribute validators (such as one field requiring another, or exactly one of two being set) do not
   run. A spec they would refuse is sent, and only the API refuses it, after the call, with its message in
-  `Synced=False`; the provider makes one of those checks itself, an environment variable credential's `networking`
-  (above). Limits upstream states only in an attribute's description, such as an agent's at most 20 MCP
+  `Synced=False`; the provider makes some of those checks itself, the three on an environment variable credential's
+  `networking` (above). Limits upstream states only in an attribute's description, such as an agent's at most 20 MCP
   servers, are likewise enforced only by the API. See
   [upstream's resource docs](https://github.com/anthropics/terraform-provider-anthropic/tree/v0.1.0/docs/resources).
 

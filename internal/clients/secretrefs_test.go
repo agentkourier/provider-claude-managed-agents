@@ -290,19 +290,21 @@ func TestCheckSkillFiles(t *testing.T) {
 }
 
 // TestCheckCredentialNetworking: an environment variable credential whose
-// spec sets no networking, or networking with neither or both of unrestricted
-// and limited, is refused, naming the field, unless it is being deleted.
-// Networking from either of spec.forProvider and spec.initProvider counts, as
-// Upjet merges them. An environment variable only in
-// spec.initProvider is checked until the object is created: after that
-// Upjet takes it from the object, which has networking.
+// spec sets no networking, networking with neither or both of unrestricted
+// and limited, or limited with no allowed hosts, is refused, naming the field,
+// unless it is being deleted. Until the object is created, networking from
+// spec.forProvider and spec.initProvider counts together, as Upjet merges
+// them; once it is created, forProvider's networking is judged alone, as
+// Upjet takes the fields only initProvider declares from the object. An
+// environment variable only in spec.initProvider is not checked once the
+// object is created.
 func TestCheckCredentialNetworking(t *testing.T) {
 	limited := &v1alpha1.EnvironmentVariableNetworkingParameters{
 		Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{new("api.example.test")}},
 	}
 	const forField, initField = "spec.forProvider.auth.environmentVariable", "spec.initProvider.auth.environmentVariable"
-	const missing, neither, both = " sets no networking", ".networking sets neither unrestricted nor limited",
-		".networking sets both unrestricted and limited"
+	const missing, neither, both, noHosts = " sets no networking", ".networking sets neither unrestricted nor limited",
+		".networking sets both unrestricted and limited", ".networking.limited sets no allowedHosts"
 	unrestricted := &v1alpha1.EnvironmentVariableNetworkingParameters{Unrestricted: &v1alpha1.NetworkingUnrestrictedParameters{}}
 	for _, tc := range []struct {
 		name    string
@@ -331,6 +333,27 @@ func TestCheckCredentialNetworking(t *testing.T) {
 			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: limited},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
+		{name: "limited without allowedHosts", want: forField + noHosts, forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
+			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{}}}},
+		{name: "limited with empty allowedHosts", want: forField + noHosts, forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
+			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{}}}}},
+		{name: "limited, allowedHosts from initProvider, merged",
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
+				Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{}}},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Limited: &v1alpha1.NetworkingLimitedInitParameters{AllowedHosts: []*string{new("api.example.test")}}}}},
+		{name: "only in initProvider, limited without allowedHosts", want: initField + noHosts,
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Limited: &v1alpha1.NetworkingLimitedInitParameters{}}}},
+		// Once created, the fields only initProvider declares come from the
+		// object, so they do not count.
+		{name: "empty networking, the variant from initProvider, created", created: true, want: forField + neither,
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
+		{name: "no networking in forProvider, initProvider's empty one, created", created: true,
+			forEnv:  &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{}}},
 		{name: "empty networking, the variant from initProvider, merged",
 			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
@@ -383,10 +406,15 @@ func TestCheckCredentialNetworking(t *testing.T) {
 				t.Fatal("setup succeeded, want a refusal")
 			}
 			wants := []string{tc.want, "team-a/res"}
-			if strings.HasSuffix(tc.want, missing) {
+			switch {
+			case strings.HasSuffix(tc.want, missing):
 				wants = append(wants, "the API requires networking")
-			} else {
-				wants = append(wants, "set exactly one", "unverified")
+			case strings.HasSuffix(tc.want, both):
+				wants = append(wants, "sends unrestricted alone", "any host")
+			case strings.HasSuffix(tc.want, neither):
+				wants = append(wants, "sends no networking", "every poll")
+			case strings.HasSuffix(tc.want, noHosts):
+				wants = append(wants, "unverified")
 			}
 			for _, want := range wants {
 				if !strings.Contains(err.Error(), want) {
