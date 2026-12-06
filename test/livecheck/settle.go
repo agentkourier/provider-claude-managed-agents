@@ -17,8 +17,12 @@ import (
 type observation struct {
 	// exists is false once the resource is gone from the cluster.
 	exists bool
-	// ready and synced are the conditions' statuses ("True", "False" or "").
+	// ready and synced are the conditions' statuses ("True", "False", or
+	// "Unknown" when absent).
 	ready, synced string
+	// conditioned is whether the resource has either condition at all: the
+	// provider has reconciled it.
+	conditioned bool
 	// syncedMessage is the Synced condition's message.
 	syncedMessage string
 	externalName  string

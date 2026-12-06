@@ -220,6 +220,8 @@ func (l *livecheck) observer(mg xpresource.Managed, k kind, parent string) obser
 		o.exists = true
 		o.ready, _ = conditionOf(mg, xpv2.TypeReady)
 		o.synced, o.syncedMessage = conditionOf(mg, xpv2.TypeSynced)
+		// An absent condition has no reason; every condition Crossplane sets has one.
+		o.conditioned = mg.GetCondition(xpv2.TypeReady).Reason != "" || mg.GetCondition(xpv2.TypeSynced).Reason != ""
 		o.externalName = xpmeta.GetExternalName(mg)
 		counts, err := eventCounts(ctx, l.kube, l.ns, string(mg.GetUID()))
 		if err != nil {
@@ -245,23 +247,30 @@ func (l *livecheck) observer(mg xpresource.Managed, k kind, parent string) obser
 
 // ready waits up to three minutes for mg to be Ready and Synced with an
 // external name, and returns the name and the last Synced=False message it
-// saw on the way, if any.
+// saw on the way, if any. Its error asks whether the provider runs only when
+// the resource never had a condition: the provider's own message says more.
 func (l *livecheck) ready(ctx context.Context, mg xpresource.Managed, k kind, parent string) (string, string, error) {
 	obs := l.observer(mg, k, parent)
 	var unsynced string
+	conditions := false
 	err := waitFor(ctx, l.t, 3*time.Minute, mg.GetName()+" Ready and Synced", func(ctx context.Context) (bool, string, error) {
 		o, err := obs(ctx)
 		if err != nil {
 			return false, "", err
 		}
+		conditions = conditions || o.conditioned
 		if o.synced == "False" {
 			unsynced = o.syncedMessage
 		}
 		ok := o.ready == "True" && o.synced == "True" && o.externalName != ""
 		return ok, fmt.Sprintf("Ready=%q Synced=%q %s", o.ready, o.synced, o.syncedMessage), nil
 	})
-	if err != nil {
+	if err != nil && !conditions {
+		// No condition at all: nothing reconciled the resource.
 		return "", unsynced, fmt.Errorf("%w (is the provider running against this cluster?)", err)
+	}
+	if err != nil {
+		return "", unsynced, err
 	}
 	return xpmeta.GetExternalName(mg), unsynced, nil
 }

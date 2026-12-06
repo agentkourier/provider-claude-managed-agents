@@ -7,12 +7,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -357,5 +360,34 @@ func TestLogsAreScrubbed(t *testing.T) {
 	}
 	if strings.Contains(out.String(), secret) {
 		t.Errorf("the output shows the secret:\n%s", out.String())
+	}
+}
+
+// A resource that never got Ready asks whether the provider runs only when it
+// has no condition at all; with the provider's own condition, the error stands
+// on its message.
+func TestReadyHintsOnlyWithoutConditions(t *testing.T) {
+	const ns = "livecheck-12121212"
+	bare := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: ns}}
+	refused := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "refused", Namespace: ns}}
+	refused.SetConditions(xpv2.ReconcileError(errors.New("the provider's own refusal")))
+	kube := newFakeKube(t, bare, refused)
+	l := &livecheck{kube: kube, rep: newReport(io.Discard), t: fast, prefix: ns, ns: ns}
+	for _, tc := range []struct {
+		mg   *v1alpha1.Vault
+		hint bool
+	}{{bare, true}, {refused, false}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		_, _, err := l.ready(ctx, tc.mg, kVault, "")
+		cancel()
+		if err == nil {
+			t.Fatalf("%s: ready, want a timeout", tc.mg.Name)
+		}
+		if got := strings.Contains(err.Error(), "is the provider running"); got != tc.hint {
+			t.Errorf("%s: %v; hint %t, want %t", tc.mg.Name, err, got, tc.hint)
+		}
+		if !tc.hint && !strings.Contains(err.Error(), "the provider's own refusal") {
+			t.Errorf("%s: %v, want the provider's message", tc.mg.Name, err)
+		}
 	}
 }
