@@ -61,7 +61,8 @@ func configureDeletionProtection(r *ujconfig.Resource, o protectedObject) {
 func deletionProtectionDescription(o protectedObject) string {
 	return fmt.Sprintf("Whether the provider refuses to delete the %[1]s. Left unset, it is false in this provider, "+
 		"unlike upstream: deleting the resource %[2]s the %[1]s. Set it to true to have the provider refuse the delete. "+
-		"To delete a protected %[1]s, set this to false or remove it, wait for Synced=True, then delete the resource.",
+		"To delete a protected %[1]s, set this to false in spec.forProvider or remove it, wait until "+
+		"status.atProvider.deletionProtection is false, then delete the resource.",
 		o.noun, o.verb)
 }
 

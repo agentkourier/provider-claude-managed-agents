@@ -71,7 +71,8 @@ spec:
                       Left unset, it is false in this provider, unlike upstream: deleting
                       the resource deletes the vault. Set it to true to have the provider
                       refuse the delete. To delete a protected vault, set this to
-                      false or remove it, wait for Synced=True, then delete the resource.'
+                      false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-
@@ -112,7 +113,8 @@ spec:
                       Left unset, it is false in this provider, unlike upstream: deleting
                       the resource deletes the vault. Set it to true to have the provider
                       refuse the delete. To delete a protected vault, set this to
-                      false or remove it, wait for Synced=True, then delete the resource.'
+                      false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-
@@ -218,7 +220,8 @@ spec:
                       Left unset, it is false in this provider, unlike upstream: deleting
                       the resource deletes the vault. Set it to true to have the provider
                       refuse the delete. To delete a protected vault, set this to
-                      false or remove it, wait for Synced=True, then delete the resource.'
+                      false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-

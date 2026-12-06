@@ -212,8 +212,10 @@ in the Console for example. A VaultCredential names its Vault by `vaultId`, `vau
 - **A protected object refuses delete.** If a resource's recorded state has `deletionProtection: true`, deleting the
   resource is refused: the finalizer stays, the object stays, and `Synced=False` carries upstream's message. The
   decision is made on the recorded state, not the spec, and Crossplane makes no update while deleting, so changing the
-  spec to false after the delete does nothing. To delete it: set `deletionProtection: false` (or remove it), wait for
-  `Synced=True`, then delete. Already deleting: remove `Delete` from `managementPolicies` (below) to let the resource
+  spec to false after the delete does nothing. To delete it: set `deletionProtection: false` in `spec.forProvider` (or
+  remove it), wait until `status.atProvider.deletionProtection` is `false`, then delete. `Synced=True` alone is not
+  enough to wait for: it can still be the condition from before the change. In `spec.initProvider`, the field is taken
+  from the object once it exists, so setting it to false there changes nothing. Already deleting: remove `Delete` from `managementPolicies` (below) to let the resource
   go and keep the object.
 - **Orphaning.** Namespaced managed resources in Crossplane v2 have no `deletionPolicy`. To keep the object when the
   resource is deleted, leave `Delete` out of `managementPolicies`:
@@ -272,20 +274,24 @@ The provider cannot copy an Agent's MCP servers into the spec: their URLs are se
 `spec.initProvider` declares, under management policies that late-initialize and update (the default `*` does), every
 check of the Agent is refused with `Synced=False` (`refusing to late-initialize`) before any write. This happens when
 `mcpServers` is taken out of the spec to remove an Agent's last servers, and when a server is added in the Console to
-an Agent whose spec declares none. The refusal keeps late initialization from copying the servers without their URLs.
+an Agent whose spec declares none. Late initialization cannot copy the servers into the spec, so without the refusal
+the next update would remove them.
 
 To remove the servers:
 
 1. Take `mcpServers` out of the spec, together with the `mcpToolset` tools that name them (upstream warns that a
    toolset naming a server the agent does not declare is likely to fail the update), and drop `LateInitialize` from
    `spec.managementPolicies`: the default `["*"]` becomes `["Observe", "Create", "Update", "Delete"]`.
-2. Wait for `Synced=True`: the next update removes the servers.
+2. Wait until `status.atProvider.mcpServers` is empty: the next update removes the servers. `Synced=True` alone is not
+   enough to wait for: it can still be the condition from before the change.
 3. Set `spec.managementPolicies` back to what it was (the default is `["*"]`).
 
 Without `LateInitialize`, the update writes the spec as it stands, so a value the object holds and the spec leaves
 out (one set in the Console since the last check, say) may be removed along with the servers. Removing some of an
-Agent's servers while the spec still declares others needs none of this: the update sends the servers the spec
-declares, and the object keeps only those.
+Agent's servers while `spec.forProvider` still declares others needs no change to the management policies: the update
+sends the servers `spec.forProvider` declares, and the object keeps only those. The `mcpToolset` tools that name a
+removed server still go with it. Servers declared only in `spec.initProvider` are kept as the object holds them
+([above](#adopting-an-existing-object)), so removing one there changes nothing.
 
 ### What the provider refuses
 

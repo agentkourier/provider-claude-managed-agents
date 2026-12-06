@@ -73,7 +73,8 @@ spec:
                       store. Left unset, it is false in this provider, unlike upstream:
                       deleting the resource deletes the memory store. Set it to true
                       to have the provider refuse the delete. To delete a protected
-                      memory store, set this to false or remove it, wait for Synced=True,
+                      memory store, set this to false in spec.forProvider or remove
+                      it, wait until status.atProvider.deletionProtection is false,
                       then delete the resource.'
                     type: boolean
                   description:
@@ -126,7 +127,8 @@ spec:
                       store. Left unset, it is false in this provider, unlike upstream:
                       deleting the resource deletes the memory store. Set it to true
                       to have the provider refuse the delete. To delete a protected
-                      memory store, set this to false or remove it, wait for Synced=True,
+                      memory store, set this to false in spec.forProvider or remove
+                      it, wait until status.atProvider.deletionProtection is false,
                       then delete the resource.'
                     type: boolean
                   description:
@@ -248,7 +250,8 @@ spec:
                       store. Left unset, it is false in this provider, unlike upstream:
                       deleting the resource deletes the memory store. Set it to true
                       to have the provider refuse the delete. To delete a protected
-                      memory store, set this to false or remove it, wait for Synced=True,
+                      memory store, set this to false in spec.forProvider or remove
+                      it, wait until status.atProvider.deletionProtection is false,
                       then delete the resource.'
                     type: boolean
                   description:

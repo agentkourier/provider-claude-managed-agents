@@ -18,7 +18,7 @@ type MemoryStoreInitParameters struct {
 	// Values to send in the `anthropic-beta` header, in addition to `agent-memory-2026-07-22` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
 	Betas []*string `json:"betas,omitempty" tf:"betas,omitempty"`
 
-	// Whether the provider refuses to delete the memory store. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the memory store. Set it to true to have the provider refuse the delete. To delete a protected memory store, set this to false or remove it, wait for Synced=True, then delete the resource.
+	// Whether the provider refuses to delete the memory store. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the memory store. Set it to true to have the provider refuse the delete. To delete a protected memory store, set this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection is false, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// text description of what the store contains, up to 1,024 characters. Included in the agent's system prompt when the store is attached, so word it to be useful to the agent.
@@ -59,7 +59,7 @@ type MemoryStoreObservation struct {
 	// When the memory store was created, in RFC 3339.
 	CreatedAt *string `json:"createdAt,omitempty" tf:"created_at,omitempty"`
 
-	// Whether the provider refuses to delete the memory store. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the memory store. Set it to true to have the provider refuse the delete. To delete a protected memory store, set this to false or remove it, wait for Synced=True, then delete the resource.
+	// Whether the provider refuses to delete the memory store. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the memory store. Set it to true to have the provider refuse the delete. To delete a protected memory store, set this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection is false, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// text description of what the store contains, up to 1,024 characters. Included in the agent's system prompt when the store is attached, so word it to be useful to the agent.
@@ -98,7 +98,7 @@ type MemoryStoreParameters struct {
 	// +kubebuilder:validation:Optional
 	Betas []*string `json:"betas,omitempty" tf:"betas,omitempty"`
 
-	// Whether the provider refuses to delete the memory store. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the memory store. Set it to true to have the provider refuse the delete. To delete a protected memory store, set this to false or remove it, wait for Synced=True, then delete the resource.
+	// Whether the provider refuses to delete the memory store. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the memory store. Set it to true to have the provider refuse the delete. To delete a protected memory store, set this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection is false, then delete the resource.
 	// +kubebuilder:validation:Optional
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 

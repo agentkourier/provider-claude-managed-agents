@@ -70,8 +70,8 @@ spec:
                       Left unset, it is false in this provider, unlike upstream: deleting
                       the resource archives the agent. Set it to true to have the
                       provider refuse the delete. To delete a protected agent, set
-                      this to false or remove it, wait for Synced=True, then delete
-                      the resource.'
+                      this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   description:
                     description: |-
@@ -835,8 +835,8 @@ spec:
                       Left unset, it is false in this provider, unlike upstream: deleting
                       the resource archives the agent. Set it to true to have the
                       provider refuse the delete. To delete a protected agent, set
-                      this to false or remove it, wait for Synced=True, then delete
-                      the resource.'
+                      this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   description:
                     description: |-
@@ -1669,8 +1669,8 @@ spec:
                       Left unset, it is false in this provider, unlike upstream: deleting
                       the resource archives the agent. Set it to true to have the
                       provider refuse the delete. To delete a protected agent, set
-                      this to false or remove it, wait for Synced=True, then delete
-                      the resource.'
+                      this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   description:
                     description: |-
