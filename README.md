@@ -36,10 +36,11 @@ v2 is required. There are no cluster-scoped managed resources.
 
 ### Tested with
 
-Not yet run against the real API. The provider's end-to-end tests run in CI against a fake API, in a kind cluster
-that holds the CRDs, with the provider running outside the cluster. CI installs kind v0.33.0
-([hack/ci/install-kind-tools.sh](hack/ci/install-kind-tools.sh)), whose default node image is `kindest/node:v1.37.0`
-(Kubernetes v1.37.0, as the kind v0.33.0 binary names it).
+Not yet run in full against the real API. Two behaviours below come from a run against it: an environment variable
+credential's `networking`, and one credential per MCP server URL in a vault. The provider's end-to-end tests run in CI
+against a fake API, in a kind cluster that holds the CRDs, with the provider running outside the cluster. CI installs
+kind v0.33.0 ([hack/ci/install-kind-tools.sh](hack/ci/install-kind-tools.sh)), whose default node image is
+`kindest/node:v1.37.0` (Kubernetes v1.37.0, as the kind v0.33.0 binary names it).
 The demo below, the first run of the provider from its own package and image, has not run yet. This line will name
 the real-API check's results once it has run.
 
@@ -245,12 +246,10 @@ creating one.
 
   A resource refused from its first check never gets Crossplane's finalizer, so deleting it removes only the resource
   and leaves the agent as it was.
-- **VaultCredential `networking`.** The provider does not copy a credential's `auth` from the object into the spec.
-  A spec that declares `auth.environmentVariable` but leaves out its `networking` sends `networking: null` on the
-  first update, which clears it. Upstream's validator that requires `networking` alongside `secretName` and
-  `secretValueWo` does not run here (below), so nothing refuses that spec first. On an adoption that update always
-  happens (above), and it may widen the hosts the secret is sent to. What the API does with a null `networking` has
-  not been checked against the real API. Declare `networking`, or declare `auth` only in `spec.initProvider`.
+- **VaultCredential `networking`.** The provider does not copy a credential's `auth` from the object into the spec,
+  so an adopted environment variable credential must declare its `networking`: the provider refuses a spec without
+  it (below). Or declare `auth` only in `spec.initProvider`: once the object exists, the provider takes the fields only
+  `spec.initProvider` declares from the object, and does not refuse a missing `networking` there.
 
 ### What the provider refuses
 
@@ -264,6 +263,15 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   delete still runs, so a missing Secret never blocks removing a resource. Nothing watches Secrets for the provider: a
   refused resource is retried on Crossplane's error back-off and then at the poll interval, not when the Secret
   appears. A key that exists but is empty is sent as the empty string.
+- **An environment variable credential without `networking`.** A VaultCredential whose `auth.environmentVariable`
+  declares no `networking`, in `spec.forProvider` or `spec.initProvider`, is refused on every reconcile but a delete,
+  with a message naming the field (`... sets no networking`). In a run against the real API, the API required
+  `networking` for an environment variable credential: it refused a create without it (`400 auth.networking: Field
+  required`), and kept the credential's networking when an update left it out, so a provider without this check
+  updated the credential on every poll. Upstream's validator that requires it does not run here (below).
+  An environment variable declared only in `spec.initProvider` is checked until the object exists (has an external
+  name); after that the provider takes it from the object. Declare `networking.unrestricted: {}` or
+  `networking.limited.allowedHosts`.
 - **A change upstream can make only by replacing the object**, such as a VaultCredential's `vaultId` or an
   environment variable credential's `secretName`. The provider refuses it (`diff contains fields that require resource
   replacement`) and leaves the object as it is. To replace an object, delete the resource and create a new one.
@@ -272,7 +280,8 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   delete) come back in `Synced=False`. It never calls upstream's schema validation (`ValidateResourceConfig`), so
   upstream's attribute validators (such as one field requiring another, or exactly one of two being set) do not
   run. A spec they would refuse is sent, and only the API refuses it, after the call, with its message in
-  `Synced=False`. Limits upstream states only in an attribute's description, such as an agent's at most 20 MCP
+  `Synced=False`; the provider makes one of those checks itself, an environment variable credential's `networking`
+  (above). Limits upstream states only in an attribute's description, such as an agent's at most 20 MCP
   servers, are likewise enforced only by the API. See
   [upstream's resource docs](https://github.com/anthropics/terraform-provider-anthropic/tree/v0.1.0/docs/resources).
 
@@ -284,6 +293,7 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
 | Reconcile rate, across the provider | `10` a second | Reconciles wait in the queue | `--max-reconcile-rate` (also each controller's concurrent reconciles) |
 | Sync period: the controller cache's full resync | `1h` | | `--sync` |
 | API calls of one reconcile (connect, observe, create, update, delete) | `3m` | The calls are cancelled, the resource reports `Synced=False`, and the next reconcile retries; a cut-off create is retried as a new create (below) | Not configurable |
+| Credentials for one MCP server URL in one vault: the API's limit, seen in a run against the real API | `1` | A second credential's create is refused with `409 Conflict` (`A credential already exists for this MCP server URL.`); the resource stays `Synced=False` with that message, and the create is retried on Crossplane's error back-off | Not configurable |
 
 Every kind uses Upjet's synchronous connector: each create, update and delete runs inside the reconcile and its
 3-minute bound. A create cut off by that bound is recorded as failed (`crossplane.io/external-create-failed`), not
