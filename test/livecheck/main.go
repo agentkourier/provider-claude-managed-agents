@@ -23,9 +23,9 @@
 // namespace it made and archives or deletes every API object whose name starts
 // with the run's prefix. See README.md.
 //
-// With --fake it serves test/fakeapi itself and points the ProviderConfig at
-// it, so the flow runs with no API key; the provider must then run on the
-// host, where it can reach the fake.
+// With --fake it serves test/fakeapi itself and points the run's
+// ClusterProviderConfig at it, so the flow runs with no API key; the provider
+// must then run on the host, where it can reach the fake.
 package main
 
 import (
@@ -144,7 +144,7 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 		return 1
 	}
 	defer s.close()
-	if err := preflight(ctx, s.kube); err != nil {
+	if err := preflight(ctx, s.kube, cfg, prefix); err != nil {
 		_, _ = fmt.Fprintln(out, "livecheck:", err)
 		return 1
 	}

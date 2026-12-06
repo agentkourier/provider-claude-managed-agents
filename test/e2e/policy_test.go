@@ -103,9 +103,6 @@ func agentModelPolicy(t *testing.T) {
 		Annotations: map[string]string{allowedModelsKey: allowedModel + ", " + otherAllowedModel},
 	}}
 	create(t, ns)
-	if err := setupProviderConfig(context.Background(), e2e.kube, ns.Name, e2e.apiURL); err != nil {
-		t.Fatal(err)
-	}
 	agent := func(name, model string) *v1alpha1.Agent {
 		a := agentCase.newMR(name).(*v1alpha1.Agent)
 		a.Namespace = ns.Name

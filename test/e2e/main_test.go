@@ -70,8 +70,7 @@ const (
 	fakeEchoTokenTwo = "fake-echoed-2222-2222"
 	fakeEchoMCPURL   = "https://mcp.invalid/3333-3333-3333-3333-3333"
 
-	credsSecret  = "provider-creds"
-	providerConf = "fake"
+	credsSecret = "provider-creds"
 )
 
 // credentialMCPURL is the MCP server URL of the static bearer or OAuth

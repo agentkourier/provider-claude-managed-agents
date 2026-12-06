@@ -459,7 +459,7 @@ func environmentSourceRefused(t *testing.T) {
 	}
 	create(t, pc)
 	mg := agentCase.newMR("from-env").(*v1alpha1.Agent)
-	mg.Spec.ProviderConfigReference.Name = pc.Name
+	mg.Spec.ProviderConfigReference = &xpv2.ProviderConfigReference{Kind: v1beta1.ProviderConfigKind, Name: pc.Name}
 	create(t, mg)
 	eventually(t, 2*time.Minute, "Synced=False naming the source", func() (bool, string) {
 		get(t, mg)

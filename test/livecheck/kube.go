@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
@@ -27,19 +28,37 @@ import (
 )
 
 const (
-	// runLabel marks the namespace a run makes, with the run's prefix.
+	// runLabel marks the namespace and the ClusterProviderConfig a run makes,
+	// with the run's prefix.
 	runLabel = "livecheck.agentkourier.dev/run"
-	// credsSecret holds the ProviderConfig's credentials: the API key.
+	// credsSecret holds the provider config's credentials: the API key, and
+	// the base URL when the run has one.
 	credsSecret = "provider-creds"
 	// valuesSecret holds the run's made-up credential values and MCP URLs.
 	valuesSecret = "livecheck-values"
-	// providerConfig is the namespaced ProviderConfig every resource names.
+	// providerConfig is the namespaced ProviderConfig every resource names in
+	// a run against the real API.
 	providerConfig = "livecheck"
 	// kubeRequestTimeout bounds each request to the cluster.
 	kubeRequestTimeout = 30 * time.Second
-	// ownershipTimeout bounds the look at a namespace whose create failed.
+	// ownershipTimeout bounds the look at an object whose create failed.
 	ownershipTimeout = 10 * time.Second
 )
+
+// usesClusterProviderConfig reports whether the run's resources name a
+// ClusterProviderConfig: they do when the run has a base URL (the fake's, or
+// LIVECHECK_BASE_URL's), which the provider accepts only from one. A run
+// against the real API names a namespaced ProviderConfig.
+func usesClusterProviderConfig(cfg config) bool { return cfg.baseURL != "" }
+
+// made is what a run's setup made, and so what its cleanup may remove.
+type made struct {
+	// namespace is set once the run has made its namespace.
+	namespace bool
+	// clusterProviderConfig is set once the run has made its
+	// ClusterProviderConfig, named after its prefix.
+	clusterProviderConfig bool
+}
 
 // newScheme returns a scheme with Kubernetes' types and the provider's.
 func newScheme() (*runtime.Scheme, error) {
@@ -77,11 +96,30 @@ func newKube(cfg config) (client.Client, error) {
 }
 
 // preflight checks that the cluster has the provider's CRDs, before the run
-// makes anything.
-func preflight(ctx context.Context, kube client.Client) error {
-	for _, l := range append(managedLists(), &v1beta1.ProviderConfigList{}) {
+// makes anything. A run that will make a ClusterProviderConfig (one with a base
+// URL) also checks that it may list ClusterProviderConfigs, that none is
+// named prefix yet, and that it may create the one named prefix, by a
+// server-side dry run that makes nothing.
+func preflight(ctx context.Context, kube client.Client, cfg config, prefix string) error {
+	lists := append(managedLists(), &v1beta1.ProviderConfigList{})
+	if usesClusterProviderConfig(cfg) {
+		lists = append(lists, &v1beta1.ClusterProviderConfigList{})
+	}
+	for _, l := range lists {
 		if err := kube.List(ctx, l, client.Limit(1)); err != nil {
 			return fmt.Errorf("the cluster cannot list %T; are the provider's CRDs installed (package/crds)? %w", l, err)
+		}
+	}
+	if usesClusterProviderConfig(cfg) {
+		err := kube.Get(ctx, client.ObjectKey{Name: prefix}, &v1beta1.ClusterProviderConfig{})
+		switch {
+		case err == nil:
+			return fmt.Errorf("a ClusterProviderConfig named %s is already there; the run makes its own under that name", prefix)
+		case !kerrors.IsNotFound(err):
+			return fmt.Errorf("get ClusterProviderConfig %s: %w", prefix, err)
+		}
+		if err := kube.Create(ctx, newClusterProviderConfig(prefix, prefix), client.DryRunAll); err != nil {
+			return fmt.Errorf("the cluster refuses a dry run of the ClusterProviderConfig %s the run would make: %w", prefix, err)
 		}
 	}
 	return nil
@@ -135,17 +173,45 @@ func items(l client.ObjectList) []client.Object {
 	return out
 }
 
+// credentialsSpec is a provider config's spec that reads the credentials key
+// of the Secret credsSecret in ns.
+func credentialsSpec(ns string) v1beta1.ProviderConfigSpec {
+	return v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+		Source: xpv2.CredentialsSourceSecret,
+		CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
+			SecretReference: xpv2.SecretReference{Name: credsSecret, Namespace: ns}, Key: "credentials",
+		}},
+	}}
+}
+
+// newClusterProviderConfig is the ClusterProviderConfig a run with a base URL
+// makes: named after its prefix, labelled with it, and reading the
+// credentials Secret in the run's namespace ns.
+func newClusterProviderConfig(prefix, ns string) *v1beta1.ClusterProviderConfig {
+	return &v1beta1.ClusterProviderConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: prefix, Labels: map[string]string{runLabel: prefix}},
+		Spec:       credentialsSpec(ns),
+	}
+}
+
 // setupNamespace makes the run's namespace, labelled with the run's prefix;
 // the Secret holding the API key (and the base URL, when the run has one) as
 // the provider reads its credentials; the Secret of made-up values the
-// resources read; and the ProviderConfig. The key goes to the cluster in the
-// Secret's body and nowhere else. owned reports whether it made the namespace,
-// even when a later create failed: a namespace that was already there (its
+// resources read; and the provider config the resources name: a namespaced
+// ProviderConfig, or with a base URL a ClusterProviderConfig named after the
+// prefix and labelled with it. The key goes to the cluster in the Secret's
+// body and nowhere else. It records in m each object the run made as soon as
+// it knows, so the caller's cleanup sees it even when a later create fails or
+// panics: a namespace or ClusterProviderConfig that was already there (its
 // create refused) is not the run's, and the cleanup leaves it alone.
-func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, cfg config, values map[string]string) (owned bool, err error) {
+func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, cfg config, values map[string]string, m *made) error {
 	credsJSON, err := credentialsJSON(cfg)
 	if err != nil {
-		return false, err
+		return err
+	}
+	var pc client.Object = &v1beta1.ProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: providerConfig, Namespace: ns}, Spec: credentialsSpec(ns)}
+	if usesClusterProviderConfig(cfg) {
+		pc = newClusterProviderConfig(prefix, ns)
 	}
 	objs := []client.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: prefix}}},
@@ -154,44 +220,51 @@ func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, 
 			StringData: map[string]string{"credentials": string(credsJSON)},
 		},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: valuesSecret, Namespace: ns}, StringData: values},
-		&v1beta1.ProviderConfig{
-			ObjectMeta: metav1.ObjectMeta{Name: providerConfig, Namespace: ns},
-			Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
-				Source: xpv2.CredentialsSourceSecret,
-				CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
-					SecretReference: xpv2.SecretReference{Name: credsSecret, Namespace: ns}, Key: "credentials",
-				}},
-			}},
-		},
+		pc,
 	}
-	for i, o := range objs {
+	for _, o := range objs {
 		err := kube.Create(ctx, o)
-		if i == 0 {
-			// The namespace is first: once its create succeeds, it is the
-			// run's. A create that failed other than for an existing name (a
-			// timeout, say) may have made it anyway: then it is the run's if
-			// it carries the run's label.
-			owned = err == nil || (!kerrors.IsAlreadyExists(err) && labelledFor(ctx, kube, ns, prefix))
+		// Once its create succeeds, the namespace or ClusterProviderConfig
+		// is the run's. A create that failed other than for an existing name
+		// (a timeout, say) may have made it anyway: then it is the run's if
+		// it carries the run's label. Only these two are the run's to remove
+		// on their own; the rest go with the namespace.
+		owned := func() bool { return err == nil || (!kerrors.IsAlreadyExists(err) && labelledFor(ctx, kube, o, prefix)) }
+		switch o.(type) {
+		case *corev1.Namespace:
+			m.namespace = owned()
+		case *v1beta1.ClusterProviderConfig:
+			m.clusterProviderConfig = owned()
 		}
 		if err != nil {
 			// The error names the object, never its data.
-			return owned, fmt.Errorf("create %T %s: %w", o, o.GetName(), err)
+			return fmt.Errorf("create %T %s: %w", o, o.GetName(), err)
 		}
 	}
-	return owned, nil
+	return nil
 }
 
-// labelledFor reports whether the namespace ns is there with the run label
-// set to prefix. It asks on a context of its own, so that a run interrupted
-// during the namespace's create still recognises the namespace it made.
-func labelledFor(ctx context.Context, kube client.Client, ns, prefix string) bool {
+// labelledFor reports whether the object of o's kind and name is there with
+// the run label set to prefix. It reads into a new, empty object of o's type:
+// o itself carries the run's label, and a decode into it would keep that label
+// when the stored object has none. It asks on a context of its own, so that a
+// run interrupted during the object's create still recognises the object it
+// made.
+func labelledFor(ctx context.Context, kube client.Client, o client.Object, prefix string) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownershipTimeout)
 	defer cancel()
-	var got corev1.Namespace
-	if err := kube.Get(ctx, client.ObjectKey{Name: ns}, &got); err != nil {
+	t := reflect.TypeOf(o)
+	if t.Kind() != reflect.Pointer {
 		return false
 	}
-	return got.Labels[runLabel] == prefix
+	got, ok := reflect.New(t.Elem()).Interface().(client.Object)
+	if !ok {
+		return false
+	}
+	if err := kube.Get(ctx, client.ObjectKeyFromObject(o), got); err != nil {
+		return false
+	}
+	return got.GetLabels()[runLabel] == prefix
 }
 
 // credentialsJSON is the provider's credentials as the run's Secret holds
@@ -245,6 +318,23 @@ func cleanupCluster(ctx context.Context, kube client.Client, ns string, tick tim
 			return false, fmt.Sprint(err), nil
 		})
 	return errors.Join(append(errs, err)...)
+}
+
+// cleanupClusterProviderConfig deletes the run's ClusterProviderConfig, named
+// after its prefix, and strips the finalizers that hold it. It removes it only
+// while it still carries the run's label: one without it is not the run's.
+func cleanupClusterProviderConfig(ctx context.Context, kube client.Client, prefix string) error {
+	pc := &v1beta1.ClusterProviderConfig{}
+	if err := kube.Get(ctx, client.ObjectKey{Name: prefix}, pc); err != nil {
+		if kerrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("get ClusterProviderConfig %s: %w", prefix, err)
+	}
+	if pc.Labels[runLabel] != prefix {
+		return fmt.Errorf("ClusterProviderConfig %s does not carry the run's label: left as it is", prefix)
+	}
+	return deleteAndStrip(ctx, kube, pc)
 }
 
 // deleteAndStrip deletes o and then removes the finalizers of what is left

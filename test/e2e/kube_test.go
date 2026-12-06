@@ -68,37 +68,24 @@ func items(l client.ObjectList) []xpresource.Managed {
 	return out
 }
 
-// setupNamespace makes the run's namespace with the ProviderConfig, its
-// Secret pointing at the fake, and the Secret credentials read their token
-// and MCP URL from.
+// setupNamespace makes the run's namespace, the Secret in it that points at
+// the fake, and the ClusterProviderConfig named after the namespace that
+// reads it, which every managed resource names (spec). The fake's address is
+// base_url, which the provider accepts only from a ClusterProviderConfig.
 func setupNamespace(ctx context.Context, kube client.Client, ns, apiURL string) error {
-	nsObj := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: "true"}}}
-	if err := kube.Create(ctx, nsObj); err != nil {
-		return fmt.Errorf("creating namespace %s: %w", ns, err)
-	}
-	return setupProviderConfig(ctx, kube, ns, apiURL)
-}
-
-// setupProviderConfig makes, in the existing namespace ns, the ProviderConfig
-// named providerConf and its Secret pointing at the fake.
-func setupProviderConfig(ctx context.Context, kube client.Client, ns, apiURL string) error {
 	creds, err := json.Marshal(map[string]string{"api_key": fakeAPIKey, "base_url": apiURL})
 	if err != nil {
 		return err
 	}
 	objs := []client.Object{
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: "true"}}},
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: credsSecret, Namespace: ns},
 			StringData: map[string]string{"credentials": string(creds)},
 		},
-		&v1beta1.ProviderConfig{
-			ObjectMeta: metav1.ObjectMeta{Name: providerConf, Namespace: ns},
-			Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
-				Source: xpv2.CredentialsSourceSecret,
-				CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
-					SecretReference: xpv2.SecretReference{Name: credsSecret, Namespace: ns}, Key: "credentials",
-				}},
-			}},
+		&v1beta1.ClusterProviderConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: "true"}},
+			Spec:       secretCredentials(ns, credsSecret),
 		},
 	}
 	for _, o := range objs {
@@ -107,6 +94,17 @@ func setupProviderConfig(ctx context.Context, kube client.Client, ns, apiURL str
 		}
 	}
 	return nil
+}
+
+// secretCredentials is a provider config's spec that reads its credentials
+// from the credentials key of the Secret ns/name.
+func secretCredentials(ns, name string) v1beta1.ProviderConfigSpec {
+	return v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+		Source: xpv2.CredentialsSourceSecret,
+		CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
+			SecretReference: xpv2.SecretReference{Name: name, Namespace: ns}, Key: "credentials",
+		}},
+	}}
 }
 
 // tokenSecretObject returns the Secret name in ns that the credential named

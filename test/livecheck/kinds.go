@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/v1beta1"
 )
 
 // The keys of the values Secret. The values are made up per run, are not
@@ -78,9 +79,14 @@ func (l *livecheck) meta(name string) metav1.ObjectMeta {
 	return metav1.ObjectMeta{Name: name, Namespace: l.ns}
 }
 
-// spec names the run's ProviderConfig.
-func spec() xpv2.ManagedResourceSpec {
-	return xpv2.ManagedResourceSpec{ProviderConfigReference: &xpv2.ProviderConfigReference{Kind: "ProviderConfig", Name: providerConfig}}
+// spec names the run's provider config: its ClusterProviderConfig when the
+// run has a base URL, else the namespaced ProviderConfig.
+func (l *livecheck) spec() xpv2.ManagedResourceSpec {
+	ref := &xpv2.ProviderConfigReference{Kind: v1beta1.ProviderConfigKind, Name: providerConfig}
+	if usesClusterProviderConfig(l.cfg) {
+		ref = &xpv2.ProviderConfigReference{Kind: v1beta1.ClusterProviderConfigKind, Name: l.prefix}
+	}
+	return xpv2.ManagedResourceSpec{ProviderConfigReference: ref}
 }
 
 func fieldIs(name, want string) func(_, after map[string]any) bool {
@@ -96,7 +102,7 @@ func hasSuffix(name, suffix string) func(_, after map[string]any) bool {
 
 // newAgent returns an agent with the run's model and promptOne.
 func (l *livecheck) newAgent(mrName, apiName string) *v1alpha1.Agent {
-	return &v1alpha1.Agent{ObjectMeta: l.meta(mrName), Spec: v1alpha1.AgentSpec{ManagedResourceSpec: spec(),
+	return &v1alpha1.Agent{ObjectMeta: l.meta(mrName), Spec: v1alpha1.AgentSpec{ManagedResourceSpec: l.spec(),
 		ForProvider: v1alpha1.AgentParameters{
 			Name: str(apiName), Model: &v1alpha1.ModelParameters{ID: str(l.cfg.model)}, System: str(promptOne),
 		}}}
@@ -104,13 +110,13 @@ func (l *livecheck) newAgent(mrName, apiName string) *v1alpha1.Agent {
 
 // newVault returns a vault.
 func (l *livecheck) newVault(mrName, apiName string) *v1alpha1.Vault {
-	return &v1alpha1.Vault{ObjectMeta: l.meta(mrName), Spec: v1alpha1.VaultSpec{ManagedResourceSpec: spec(),
+	return &v1alpha1.Vault{ObjectMeta: l.meta(mrName), Spec: v1alpha1.VaultSpec{ManagedResourceSpec: l.spec(),
 		ForProvider: v1alpha1.VaultParameters{DisplayName: str(apiName)}}}
 }
 
 // newCredential returns a credential in the run's parent vault with auth.
 func (l *livecheck) newCredential(mrName, apiName string, auth *v1alpha1.AuthParameters) *v1alpha1.VaultCredential {
-	return &v1alpha1.VaultCredential{ObjectMeta: l.meta(mrName), Spec: v1alpha1.VaultCredentialSpec{ManagedResourceSpec: spec(),
+	return &v1alpha1.VaultCredential{ObjectMeta: l.meta(mrName), Spec: v1alpha1.VaultCredentialSpec{ManagedResourceSpec: l.spec(),
 		ForProvider: v1alpha1.VaultCredentialParameters{
 			VaultIDRef: &xpv2.NamespacedReference{Name: l.parentVaultMR}, DisplayName: str(apiName), Auth: auth,
 		}}}
@@ -143,7 +149,7 @@ var kindCases = []kindCase{
 	{
 		kind: kEnvironment,
 		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
-			return &v1alpha1.Environment{ObjectMeta: l.meta(mrName), Spec: v1alpha1.EnvironmentSpec{ManagedResourceSpec: spec(),
+			return &v1alpha1.Environment{ObjectMeta: l.meta(mrName), Spec: v1alpha1.EnvironmentSpec{ManagedResourceSpec: l.spec(),
 				ForProvider: v1alpha1.EnvironmentParameters{Name: str(apiName), Description: str(promptOne)}}}
 		},
 		edit:   func(mg xpresource.Managed) { mg.(*v1alpha1.Environment).Spec.ForProvider.Description = str(promptTwo) },
@@ -172,7 +178,7 @@ var kindCases = []kindCase{
 	{
 		kind: kSkill,
 		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
-			return &v1alpha1.Skill{ObjectMeta: l.meta(mrName), Spec: v1alpha1.SkillSpec{ManagedResourceSpec: spec(),
+			return &v1alpha1.Skill{ObjectMeta: l.meta(mrName), Spec: v1alpha1.SkillSpec{ManagedResourceSpec: l.spec(),
 				ForProvider: v1alpha1.SkillParameters{DisplayName: str(apiName), File: skillFiles(apiName, promptOne)}}}
 		},
 		edit: func(mg xpresource.Managed) {
@@ -192,7 +198,7 @@ var kindCases = []kindCase{
 	{
 		kind: kMemoryStore,
 		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
-			return &v1alpha1.MemoryStore{ObjectMeta: l.meta(mrName), Spec: v1alpha1.MemoryStoreSpec{ManagedResourceSpec: spec(),
+			return &v1alpha1.MemoryStore{ObjectMeta: l.meta(mrName), Spec: v1alpha1.MemoryStoreSpec{ManagedResourceSpec: l.spec(),
 				ForProvider: v1alpha1.MemoryStoreParameters{Name: str(apiName), Description: str(promptOne)}}}
 		},
 		edit:   func(mg xpresource.Managed) { mg.(*v1alpha1.MemoryStore).Spec.ForProvider.Description = str(promptTwo) },

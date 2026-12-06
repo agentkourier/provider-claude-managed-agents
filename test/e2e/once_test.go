@@ -8,8 +8,11 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +44,7 @@ var onceScenarios = []onceScenario{
 	{"credential-without-networking-refused", []fakeapi.Kind{fakeapi.Credentials}, credentialWithoutNetworkingRefused},
 	{"vault-id-selector", []fakeapi.Kind{fakeapi.Vaults, fakeapi.Credentials}, vaultIDSelector},
 	{"cluster-provider-config", []fakeapi.Kind{fakeapi.Vaults}, clusterProviderConfig},
+	{"namespaced-base-url-refused", []fakeapi.Kind{fakeapi.Vaults}, namespacedBaseURLRefused},
 	{"skill-adopt-different-files", []fakeapi.Kind{fakeapi.Skills}, skillAdoptDifferentFiles},
 	{"forced-replacement-refused", []fakeapi.Kind{fakeapi.Vaults, fakeapi.Credentials}, forcedReplacementRefused},
 	{"adopt-empty-variants", []fakeapi.Kind{fakeapi.Agents, fakeapi.Environments}, adoptEmptyVariants},
@@ -393,8 +397,9 @@ func vaultIDSelector(t *testing.T) {
 	gone(t, vault)
 }
 
-// clusterProviderConfig: a resource names a ClusterProviderConfig, whose
-// Secret is in the run's namespace, and is created through it.
+// clusterProviderConfig: a resource names a second ClusterProviderConfig,
+// with a key of its own, whose Secret is in the run's namespace, and is
+// created through it.
 func clusterProviderConfig(t *testing.T) {
 	ctx := context.Background()
 	creds, err := json.Marshal(map[string]string{"api_key": fakeClusterAPIKey, "base_url": e2e.apiURL})
@@ -403,13 +408,8 @@ func clusterProviderConfig(t *testing.T) {
 	}
 	secretObject(t, "cluster-creds", map[string]string{"credentials": string(creds)})
 	pc := &v1beta1.ClusterProviderConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: e2e.ns, Labels: map[string]string{runLabel: "true"}},
-		Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
-			Source: xpv2.CredentialsSourceSecret,
-			CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
-				SecretReference: xpv2.SecretReference{Name: "cluster-creds", Namespace: e2e.ns}, Key: "credentials",
-			}},
-		}},
+		ObjectMeta: metav1.ObjectMeta{Name: e2e.ns + "-second", Labels: map[string]string{runLabel: "true"}},
+		Spec:       secretCredentials(e2e.ns, "cluster-creds"),
 	}
 	create(t, pc)
 	t.Cleanup(func() {
@@ -428,6 +428,55 @@ func clusterProviderConfig(t *testing.T) {
 	remove(t, mg)
 	gone(t, mg)
 	assertRemoved(t, vaultCase, id)
+}
+
+// namespacedBaseURLRefused: a namespaced ProviderConfig whose credentials set
+// base_url is refused, with Synced=False naming base_url, and nothing is sent:
+// the address its base_url names, a server of the test's own, gets no request
+// across two more polls, and the fake gets no write for the resource. The
+// resource stays until the run's cleanup strips it: its delete would need the
+// same refused connect.
+func namespacedBaseURLRefused(t *testing.T) {
+	var trapped atomic.Int32
+	trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		trapped.Add(1)
+		http.Error(w, "trap", http.StatusTeapot)
+	}))
+	defer trap.Close()
+	creds, err := json.Marshal(map[string]string{"api_key": fakeAPIKey, "base_url": trap.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretObject(t, "base-url-creds", map[string]string{"credentials": string(creds)})
+	pc := create(t, &v1beta1.ProviderConfig{ObjectMeta: meta("base-url"), Spec: secretCredentials(e2e.ns, "base-url-creds")})
+	mg := vaultCase.newMR("base-url-vault").(*v1alpha1.Vault)
+	mg.Spec.ProviderConfigReference = &xpv2.ProviderConfigReference{Kind: v1beta1.ProviderConfigKind, Name: pc.Name}
+	create(t, mg)
+	var unsynced string
+	eventually(t, 2*time.Minute, "Synced=False naming base_url", func() (bool, string) {
+		get(t, mg)
+		c := mg.GetCondition(xpv2.TypeSynced)
+		unsynced = c.Message
+		return c.Status == corev1.ConditionFalse && strings.Contains(c.Message, "base_url") &&
+			strings.Contains(c.Message, "only from a ClusterProviderConfig"), conditions(mg)
+	})
+	if strings.Contains(unsynced, trap.URL) {
+		t.Errorf("Synced=False quotes the base_url: %s", unsynced)
+	}
+	// Two more poll intervals: the refused resource is retried meanwhile.
+	time.Sleep(2 * poll)
+	if n := trapped.Load(); n != 0 {
+		t.Errorf("%d requests went to the namespaced ProviderConfig's base_url, want 0", n)
+	}
+	var writes []string
+	for _, r := range e2e.api.Requests() {
+		if r.Name == mg.Name && r.Method != http.MethodGet {
+			writes = append(writes, r.String())
+		}
+	}
+	if len(writes) != 0 {
+		t.Errorf("writes for %s: %v, want none", mg.Name, writes)
+	}
 }
 
 // skillAdoptDifferentFiles: a skill whose live files differ from the spec's
