@@ -67,10 +67,11 @@ spec:
                       type: string
                     type: array
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the vault.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the vault. Set it to true to have the provider
+                      refuse the delete. To delete a protected vault, set this to
+                      false or remove it, wait for Synced=True, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-
@@ -107,10 +108,11 @@ spec:
                       type: string
                     type: array
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the vault.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the vault. Set it to true to have the provider
+                      refuse the delete. To delete a protected vault, set this to
+                      false or remove it, wait for Synced=True, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-
@@ -212,10 +214,11 @@ spec:
                       A timestamp in RFC 3339 format
                     type: string
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the vault.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the vault. Set it to true to have the provider
+                      refuse the delete. To delete a protected vault, set this to
+                      false or remove it, wait for Synced=True, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-

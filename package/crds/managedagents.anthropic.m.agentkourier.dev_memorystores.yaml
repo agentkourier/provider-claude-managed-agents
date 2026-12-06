@@ -69,10 +69,12 @@ spec:
                       type: string
                     type: array
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the memory
+                      store. Left unset, it is false in this provider, unlike upstream:
+                      deleting the resource deletes the memory store. Set it to true
+                      to have the provider refuse the delete. To delete a protected
+                      memory store, set this to false or remove it, wait for Synced=True,
+                      then delete the resource.'
                     type: boolean
                   description:
                     description: |-
@@ -120,10 +122,12 @@ spec:
                       type: string
                     type: array
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the memory
+                      store. Left unset, it is false in this provider, unlike upstream:
+                      deleting the resource deletes the memory store. Set it to true
+                      to have the provider refuse the delete. To delete a protected
+                      memory store, set this to false or remove it, wait for Synced=True,
+                      then delete the resource.'
                     type: boolean
                   description:
                     description: |-
@@ -240,10 +244,12 @@ spec:
                       When the memory store was created, in RFC 3339.
                     type: string
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the memory
+                      store. Left unset, it is false in this provider, unlike upstream:
+                      deleting the resource deletes the memory store. Set it to true
+                      to have the provider refuse the delete. To delete a protected
+                      memory store, set this to false or remove it, wait for Synced=True,
+                      then delete the resource.'
                     type: boolean
                   description:
                     description: |-

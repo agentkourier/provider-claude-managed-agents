@@ -50,7 +50,7 @@ type SkillInitParameters struct {
 	// Values to send in the `anthropic-beta` header, in addition to the provider's `betas`. Changing only this list updates the resource in place.
 	Betas []*string `json:"betas,omitempty" tf:"betas,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the skill. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the skill. Set it to true to have the provider refuse the delete. To delete a protected skill, set this to false or remove it, wait for Synced=True, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// line label for the skill, at most 255 characters. Defaults to the name in SKILL.md. Changing it replaces the skill, which deletes every published version.
@@ -72,7 +72,7 @@ type SkillObservation struct {
 	// When the skill was created.
 	CreatedAt *string `json:"createdAt,omitempty" tf:"created_at,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the skill. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the skill. Set it to true to have the provider refuse the delete. To delete a protected skill, set this to false or remove it, wait for Synced=True, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// line label for the skill, at most 255 characters. Defaults to the name in SKILL.md. Changing it replaces the skill, which deletes every published version.
@@ -108,7 +108,7 @@ type SkillParameters struct {
 	// +kubebuilder:validation:Optional
 	Betas []*string `json:"betas,omitempty" tf:"betas,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the skill. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the skill. Set it to true to have the provider refuse the delete. To delete a protected skill, set this to false or remove it, wait for Synced=True, then delete the resource.
 	// +kubebuilder:validation:Optional
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 

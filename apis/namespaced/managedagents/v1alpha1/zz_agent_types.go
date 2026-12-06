@@ -40,7 +40,7 @@ type AgentInitParameters struct {
 	// Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
 	Betas []*string `json:"betas,omitempty" tf:"betas,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the agent. Left unset, it is false in this provider, unlike upstream: deleting the resource archives the agent. Set it to true to have the provider refuse the delete. To delete a protected agent, set this to false or remove it, wait for Synced=True, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// (String) Description of what the agent does.
@@ -93,7 +93,7 @@ type AgentObservation struct {
 	// A timestamp in RFC 3339 format
 	CreatedAt *string `json:"createdAt,omitempty" tf:"created_at,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the agent. Left unset, it is false in this provider, unlike upstream: deleting the resource archives the agent. Set it to true to have the provider refuse the delete. To delete a protected agent, set this to false or remove it, wait for Synced=True, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// (String) Description of what the agent does.
@@ -150,7 +150,7 @@ type AgentParameters struct {
 	// +kubebuilder:validation:Optional
 	Betas []*string `json:"betas,omitempty" tf:"betas,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the agent. Left unset, it is false in this provider, unlike upstream: deleting the resource archives the agent. Set it to true to have the provider refuse the delete. To delete a protected agent, set this to false or remove it, wait for Synced=True, then delete the resource.
 	// +kubebuilder:validation:Optional
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
