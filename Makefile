@@ -32,14 +32,23 @@ generate-check: generate ## Regenerate and fail if anything generated differs fr
 		git --no-pager diff --stat -- $(GENERATED); exit 1; \
 	fi
 
-fmt: ## Format code (gofmt and goimports rules from .golangci.yml)
+# test/livecheck is a module of its own, which ./... leaves out: fmt, lint and test run in it too, with the
+# golangci-lint the provider's go.mod pins (-modfile builds it from there; the config is the root's .golangci.yml).
+# Its tests are offline: they never call the real API.
+LIVECHECK_DIR := test/livecheck
+LIVECHECK_LINT := go tool -modfile=$(CURDIR)/go.mod golangci-lint
+
+fmt: ## Format code (gofmt and goimports rules from .golangci.yml), the livecheck module's too
 	$(LINT) fmt ./...
+	cd $(LIVECHECK_DIR) && $(LIVECHECK_LINT) fmt ./...
 
-lint: ## Run golangci-lint
+lint: ## Run golangci-lint on the provider and the livecheck module
 	$(LINT) run ./...
+	cd $(LIVECHECK_DIR) && $(LIVECHECK_LINT) run ./...
 
-test: ## Run the unit tests with the race detector
+test: ## Run the unit tests with the race detector, the livecheck's offline tests too
 	go test -race ./...
+	cd $(LIVECHECK_DIR) && go test -race ./...
 
 build: ## Build the provider binary into bin/
 	go build -ldflags '$(LDFLAGS)' -o bin/provider ./cmd/provider
@@ -65,6 +74,22 @@ e2e: e2e-cluster ## Run the e2e tests against the fake API (E2E_KINDS=agent,vaul
 
 e2e-down: ## Delete the e2e kind cluster (provider-cma-e2e) only
 	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+
+# --- livecheck (test/livecheck/README.md) ------------------------------------------------------------------------
+# The real API, owner-run, never in CI: make test runs only the livecheck's offline tests. The livecheck reads .env at
+# the root of the checkout itself, when there is one (NAME=value lines; it runs and expands nothing), so a key kept
+# there is never typed or printed. .env fills only what the environment leaves unset: an exported variable, even an
+# empty one, wins, and the run's first line says which the key came from. The livecheck is built and then run from the
+# root, so its exit code is its own and relative paths resolve against the root. It refuses to start, exit code 2,
+# unless ANTHROPIC_API_KEY and LIVECHECK_CLUSTER_CONTEXT are set (the context alone with LIVECHECK_FLAGS=--fake), or
+# when .env has a line it cannot parse.
+LIVECHECK_BIN := $(CURDIR)/.cache/livecheck/livecheck
+LIVECHECK_FLAGS ?=
+.PHONY: livecheck
+
+livecheck: ## Run the livecheck against the real API (needs ANTHROPIC_API_KEY, LIVECHECK_CLUSTER_CONTEXT; reads .env)
+	@mkdir -p $(dir $(LIVECHECK_BIN)) && go build -C $(LIVECHECK_DIR) -o $(LIVECHECK_BIN) .
+	@$(LIVECHECK_BIN) $(LIVECHECK_FLAGS)
 
 # --- demo (kind, real workspace) ----------------------------------------------------------------------------------
 # hack/demo.sh says what it makes and needs. Its cluster, provider-cma-demo, is its own: never the e2e's.

@@ -1,0 +1,393 @@
+// Copyright 2026 The Agent Kourier Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	corev1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/klog/v2"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
+
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
+	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
+)
+
+func newFakeKube(t *testing.T, objs ...client.Object) client.Client {
+	t.Helper()
+	s, err := newScheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
+}
+
+// A run that fails still cleans up: in the cluster, the namespace it made and
+// the managed resources in it, finalizers and all; in the API, every object
+// named with the run's prefix. Here the setup fails after the namespace is
+// made, as the provider's credentials Secret is already in it, beside a
+// resource the provider holds by its finalizer.
+func TestRunCleansUpAfterAFailure(t *testing.T) {
+	const prefix = "livecheck-22222222"
+	held := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: prefix + "-vault", Namespace: prefix,
+		Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+	kube := newFakeKube(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: credsSecret, Namespace: prefix}}, held)
+	api, ws := newFakeWorkspace(t)
+	made := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": prefix + "-vault"})
+	kept := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": "not the run's"})
+
+	l := testRun(t, kube, ws, prefix)
+	// The caller's context is already cancelled: the cleanup runs anyway.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := l.run(ctx); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("run = %v, want the setup's failure", err)
+	}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(held), held); !kerrors.IsNotFound(err) {
+		t.Errorf("the held vault resource is still there: %v", err)
+	}
+	ns := &corev1.Namespace{}
+	if err := kube.Get(context.Background(), client.ObjectKey{Name: prefix}, ns); !kerrors.IsNotFound(err) {
+		t.Errorf("the namespace is still there: %v", err)
+	}
+	if !api.Deleted(made) {
+		t.Errorf("the run's vault %s was not deleted", made)
+	}
+	if api.Deleted(kept) {
+		t.Errorf("vault %s, not the run's, was deleted", kept)
+	}
+}
+
+// A namespace of the run's name that was already there is not the run's: the
+// setup fails on it, and the cleanup leaves it and what is in it alone, but
+// still sweeps the API.
+func TestRunLeavesANamespaceItDidNotMake(t *testing.T) {
+	const prefix = "livecheck-44444444"
+	theirs := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "theirs", Namespace: prefix,
+		Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+	kube := newFakeKube(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: prefix}}, theirs)
+	api, ws := newFakeWorkspace(t)
+	made := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": prefix + "-vault"})
+
+	l := testRun(t, kube, ws, prefix)
+	if err := l.run(testContext(t)); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("run = %v, want the setup's failure", err)
+	}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(theirs), theirs); err != nil ||
+		len(theirs.Finalizers) != 1 || theirs.DeletionTimestamp != nil {
+		t.Errorf("the namespace's vault resource was touched: %v, finalizers %v", err, theirs.Finalizers)
+	}
+	if err := kube.Get(context.Background(), client.ObjectKey{Name: prefix}, &corev1.Namespace{}); err != nil {
+		t.Errorf("the namespace is gone: %v", err)
+	}
+	if !api.Deleted(made) {
+		t.Errorf("the run's vault %s was not deleted", made)
+	}
+}
+
+// A check that panics fails, and the run still cleans up.
+func TestRunCleansUpAfterAPanic(t *testing.T) {
+	const prefix = "livecheck-66666666"
+	saved := onceChecks
+	t.Cleanup(func() { onceChecks = saved })
+	onceChecks = append(slices.Clone(saved), check{name: "panics", group: "panics",
+		run: func(context.Context, *livecheck) { panic("a bug in a check") }})
+	kube := newFakeKube(t)
+	api, ws := newFakeWorkspace(t)
+	made := seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": prefix + "-vault"})
+
+	l := testRun(t, kube, ws, prefix)
+	l.cfg.only = []string{"panics"}
+	if err := l.run(testContext(t)); err != nil {
+		t.Fatalf("run = %v", err)
+	}
+	l.rep.summary()
+	if !l.rep.failed() || !strings.Contains(l.rep.out.(*bytes.Buffer).String(), "fail panics: panic: a bug in a check") {
+		t.Errorf("the panic is not a failed check:\n%s", l.rep.out)
+	}
+	var nss corev1.NamespaceList
+	if err := kube.List(context.Background(), &nss); err != nil || len(nss.Items) != 0 {
+		t.Errorf("namespaces left: %v %v", nss.Items, err)
+	}
+	if !api.Deleted(made) {
+		t.Errorf("the run's vault %s was not deleted", made)
+	}
+}
+
+// testRun returns a run with the test's config, printing to a buffer.
+func testRun(t *testing.T, kube client.Client, ws *workspace, prefix string) *livecheck {
+	t.Helper()
+	cfg, err := loadConfig(getenv(testVars), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &livecheck{cfg: cfg, kube: kube, ws: ws, rep: newReport(&bytes.Buffer{}), t: fast, prefix: prefix, ns: prefix,
+		values: map[string]string{}}
+}
+
+// A run through run(): it connects, checks the CRDs, makes its namespace and
+// ProviderConfig, runs the checks LIVECHECK_ONLY names (none here), scans for
+// secrets, cleans up, and never prints the key.
+func TestRunWithNoChecks(t *testing.T) {
+	kube := newFakeKube(t)
+	_, ws := newFakeWorkspace(t)
+	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envOnly: "nothing"}
+	var out bytes.Buffer
+	code := run(testContext(t), env{lookup: lookup(vars), out: &out,
+		connect: func(context.Context, *config) (*session, error) {
+			return &session{kube: kube, ws: ws, close: func() {}}, nil
+		}}, false)
+	if code != 0 {
+		t.Fatalf("run = %d, want 0; output:\n%s", code, out.String())
+	}
+	for _, want := range []string{"pass no-secret-leaks", "credential scope: a workspace API key", "Summary"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output does not say %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), testAPIKey) {
+		t.Error("the output shows the API key")
+	}
+	var nss corev1.NamespaceList
+	if err := kube.List(context.Background(), &nss); err != nil || len(nss.Items) != 0 {
+		t.Errorf("namespaces left: %v %v", nss.Items, err)
+	}
+}
+
+// The scan for secrets finds a value in a resource and names the value's key,
+// never the value.
+func TestNoSecretLeaksNamesWhatItFound(t *testing.T) {
+	const ns = "livecheck-33333333"
+	leaky := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "leaky", Namespace: ns,
+		Annotations: map[string]string{"note": "fake-token-5555-5555"}}}
+	kube := newFakeKube(t, leaky)
+	cfg, err := loadConfig(getenv(testVars), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	l := &livecheck{cfg: cfg, kube: kube, rep: newReport(&out), t: fast, prefix: ns, ns: ns,
+		values: map[string]string{keyToken: "fake-token-5555-5555"}}
+	err = l.noSecretLeaks(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "the value "+keyToken) || strings.Contains(err.Error(), "fake-token-5555-5555") {
+		t.Errorf("noSecretLeaks = %v, want it to name the token's key and not show it", err)
+	}
+}
+
+// The report counts each status, fails the run on a fail or a loop, and lists
+// the facts.
+func TestReport(t *testing.T) {
+	var out bytes.Buffer
+	r := newReport(&out)
+	start := time.Now()
+	r.record("agent/create-settle", start, nil)
+	if r.failed() {
+		t.Error("a pass failed the run")
+	}
+	r.record("agent/change", start, &loopError{msg: "2 updates in three polls"})
+	r.skipped("agent/adopt", "after change failed")
+	r.note("a fact", "%s", "seen")
+	if !r.failed() {
+		t.Error("a loop did not fail the run")
+	}
+	r.summary()
+	for _, want := range []string{"loop agent/change: 2 updates", "skip agent/adopt: after change failed",
+		"1 pass, 0 fail, 1 loop, 1 skip", "a fact: seen"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("summary does not say %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// A held resource is deleted before its finalizers are stripped: stripped
+// first, a live resource's reconciler would put its finalizer back before the
+// delete.
+func TestDeleteAndStrip(t *testing.T) {
+	held := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "held", Namespace: "ns",
+		Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+	s, err := newScheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	kube := fake.NewClientBuilder().WithScheme(s).WithObjects(held).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.DeleteOption) error {
+			calls = append(calls, "delete")
+			return c.Delete(ctx, o, opts...)
+		},
+		Patch: func(ctx context.Context, c client.WithWatch, o client.Object, p client.Patch, opts ...client.PatchOption) error {
+			calls = append(calls, "patch")
+			return c.Patch(ctx, o, p, opts...)
+		},
+	}).Build()
+	if err := deleteAndStrip(context.Background(), kube, held.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(calls) != "[delete patch]" {
+		t.Errorf("calls = %v, want the delete, then the patch that strips the finalizers", calls)
+	}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(held), held); !kerrors.IsNotFound(err) {
+		t.Errorf("the held resource is still there: %v", err)
+	}
+}
+
+// The run's output hides the key, the values and the credentials JSON in
+// base64 too, as a Secret's data shows them.
+func TestRunSecretsCoverBase64(t *testing.T) {
+	cfg, err := loadConfig(getenv(testVars), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{keyToken: "fake-token-9999-9999"}
+	creds, err := credentialsJSON(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	s := newScrubber(&out, runSecrets(cfg, values)...)
+	b64 := base64.StdEncoding.EncodeToString
+	leaks := []string{testAPIKey, b64([]byte(testAPIKey)), values[keyToken], b64([]byte(values[keyToken])), b64(creds)}
+	_, _ = fmt.Fprintln(s, strings.Join(leaks, " "))
+	for _, leak := range leaks {
+		if strings.Contains(out.String(), leak) {
+			t.Errorf("the output shows %q: %s", leak, out.String())
+		}
+	}
+}
+
+// A panic in the run's own goroutine, after its namespace is made, still
+// unwinds through the cleanup, prints through the scrubber, and exits 1.
+func TestRunPanicIsScrubbedAndCleansUp(t *testing.T) {
+	s, err := newScheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, l client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := l.(*corev1.EventList); ok {
+				panic("a bug near " + testAPIKey)
+			}
+			return c.List(ctx, l, opts...)
+		},
+	}).Build()
+	_, ws := newFakeWorkspace(t)
+	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envOnly: "nothing"}
+	var out bytes.Buffer
+	code := run(testContext(t), env{lookup: lookup(vars), out: &out,
+		connect: func(context.Context, *config) (*session, error) {
+			return &session{kube: kube, ws: ws, close: func() {}}, nil
+		}}, false)
+	if code != 1 {
+		t.Errorf("run = %d, want 1", code)
+	}
+	if !strings.Contains(out.String(), "livecheck: panic: a bug near [redacted]") || strings.Contains(out.String(), testAPIKey) {
+		t.Errorf("the panic is not printed scrubbed:\n%s", out.String())
+	}
+	var nss corev1.NamespaceList
+	if err := kube.List(context.Background(), &nss); err != nil || len(nss.Items) != 0 {
+		t.Errorf("namespaces left: %v %v", nss.Items, err)
+	}
+	if !strings.Contains(out.String(), "removing the API objects named livecheck-") {
+		t.Errorf("the API was not swept:\n%s", out.String())
+	}
+}
+
+// A namespace create that fails other than for an existing name, after the
+// server made the namespace (a timeout, say), is the run's when the
+// namespace carries the run's label; one without it is not.
+func TestSetupOwnsANamespaceItsFailedCreateMade(t *testing.T) {
+	const prefix = "livecheck-77777777"
+	for _, tc := range []struct {
+		label string
+		owned bool
+	}{{prefix, true}, {"another-run", false}} {
+		s, err := newScheme()
+		if err != nil {
+			t.Fatal(err)
+		}
+		kube := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.CreateOption) error {
+				if ns, ok := o.(*corev1.Namespace); ok {
+					ns.Labels = map[string]string{runLabel: tc.label}
+					if err := c.Create(ctx, ns, opts...); err != nil {
+						return err
+					}
+					return kerrors.NewTimeoutError("the create's answer was lost", 1)
+				}
+				return c.Create(ctx, o, opts...)
+			},
+		}).Build()
+		cfg, err := loadConfig(getenv(testVars), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owned, err := setupNamespace(context.Background(), kube, prefix, prefix, cfg, map[string]string{})
+		if err == nil || owned != tc.owned {
+			t.Errorf("label %q: setup = owned %t, %v; want owned %t and the create's error", tc.label, owned, err, tc.owned)
+		}
+	}
+}
+
+// client-go's klog lines and controller-runtime's log lines go through the
+// run's scrubber, not straight to stderr.
+func TestLogsAreScrubbed(t *testing.T) {
+	t.Cleanup(klog.ClearLogger)
+	const secret = "fake-token-6666-6666"
+	var out bytes.Buffer
+	routeLogs(newScrubber(&out, secret))
+	klog.Infof("Waited before sending request near %s due to client-side throttling", secret)
+	ctrllog.Log.Info("a controller-runtime line", "value", secret)
+	for _, want := range []string{"Waited before sending request near [redacted]", "a controller-runtime line"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the scrubbed output does not hold %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), secret) {
+		t.Errorf("the output shows the secret:\n%s", out.String())
+	}
+}
+
+// A resource that never got Ready asks whether the provider runs only when it
+// has no condition at all; with the provider's own condition, the error stands
+// on its message.
+func TestReadyHintsOnlyWithoutConditions(t *testing.T) {
+	const ns = "livecheck-12121212"
+	bare := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: ns}}
+	refused := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "refused", Namespace: ns}}
+	refused.SetConditions(xpv2.ReconcileError(errors.New("the provider's own refusal")))
+	kube := newFakeKube(t, bare, refused)
+	l := &livecheck{kube: kube, rep: newReport(io.Discard), t: fast, prefix: ns, ns: ns}
+	for _, tc := range []struct {
+		mg   *v1alpha1.Vault
+		hint bool
+	}{{bare, true}, {refused, false}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		_, _, err := l.ready(ctx, tc.mg, kVault, "")
+		cancel()
+		if err == nil {
+			t.Fatalf("%s: ready, want a timeout", tc.mg.Name)
+		}
+		if got := strings.Contains(err.Error(), "is the provider running"); got != tc.hint {
+			t.Errorf("%s: %v; hint %t, want %t", tc.mg.Name, err, got, tc.hint)
+		}
+		if !tc.hint && !strings.Contains(err.Error(), "the provider's own refusal") {
+			t.Errorf("%s: %v, want the provider's message", tc.mg.Name, err)
+		}
+	}
+}

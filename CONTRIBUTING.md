@@ -22,6 +22,10 @@ Kubernetes version.
 make fmt lint test build
 ```
 
+`make fmt lint test` cover `test/livecheck` too, a module of its own; its tests are offline. The livecheck itself
+(`make livecheck`) runs the provider against the real API with the maintainer's key, before a release, and never in CI:
+see [test/livecheck/README.md](test/livecheck/README.md).
+
 `make` with no target lists every target. `make image xpkg` needs Docker. `make generate` needs Terraform at the
 version the `Makefile` sets in `SCHEMA_TERRAFORM_VERSION`, and no other. `make lint-workflows` downloads the pinned
 zizmor into `.cache/security-tools` (once; a later run reuses it).

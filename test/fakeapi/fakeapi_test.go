@@ -616,6 +616,87 @@ func TestMultiagentDefaults(t *testing.T) {
 	}
 }
 
+// TestList: a collection GET lists the kind's live objects, in their vault for
+// credentials, oldest first; archived ones only with include_archived, and
+// deleted ones never.
+func TestList(t *testing.T) {
+	s, c := newClient(t)
+	first := c.okJSON("POST", "/v1/agents", map[string]any{"name": "first", "model": "m"})["id"].(string)
+	second := c.okJSON("POST", "/v1/agents", map[string]any{"name": "second", "model": "m"})["id"].(string)
+	if err := s.Archive(second); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(out map[string]any) []string {
+		var got []string
+		for _, o := range out["data"].([]any) {
+			got = append(got, o.(map[string]any)["id"].(string))
+		}
+		return got
+	}
+	if got := ids(c.okJSON("GET", "/v1/agents", nil)); fmt.Sprint(got) != fmt.Sprint([]string{first}) {
+		t.Errorf("agents = %v, want only the live %s", got, first)
+	}
+	if got := ids(c.okJSON("GET", "/v1/agents?include_archived=true", nil)); fmt.Sprint(got) != fmt.Sprint([]string{first, second}) {
+		t.Errorf("agents with include_archived = %v, want %s then %s", got, first, second)
+	}
+
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
+	other := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "other"})["id"].(string)
+	cred := c.okJSON("POST", "/v1/vaults/"+v+"/credentials", map[string]any{"auth": map[string]any{
+		"type": "static_bearer", "token": "fake-token-0000-0000", "mcp_server_url": "https://mcp.invalid/list",
+	}})["id"].(string)
+	if got := ids(c.okJSON("GET", "/v1/vaults/"+v+"/credentials", nil)); fmt.Sprint(got) != fmt.Sprint([]string{cred}) {
+		t.Errorf("credentials of %s = %v, want [%s]", v, got, cred)
+	}
+	if got := ids(c.okJSON("GET", "/v1/vaults/"+other+"/credentials", nil)); len(got) != 0 {
+		t.Errorf("credentials of %s = %v, want none", other, got)
+	}
+	c.okJSON("DELETE", "/v1/vaults/"+other, nil)
+	if got := ids(c.okJSON("GET", "/v1/vaults", nil)); fmt.Sprint(got) != fmt.Sprint([]string{v}) {
+		t.Errorf("vaults = %v, want only %s", got, v)
+	}
+	if code, _ := c.json("GET", "/v1/vaults/"+other+"/credentials", nil); code != http.StatusNotFound {
+		t.Errorf("credentials of a deleted vault: status %d, want 404", code)
+	}
+}
+
+// TestListPages: a list takes limit, or the WithPageSize size, a page, and
+// next_page leads through the rest; the last page's is null.
+func TestListPages(t *testing.T) {
+	_, c := newClient(t, WithPageSize(2))
+	var want []string
+	for i := range 5 {
+		want = append(want, c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": fmt.Sprint(i)})["id"].(string))
+	}
+	walk := func(path string) (got []string, pages int) {
+		next := ""
+		for {
+			p := path
+			if next != "" {
+				p += map[bool]string{true: "&", false: "?"}[strings.Contains(path, "?")] + "page=" + next
+			}
+			out := c.okJSON("GET", p, nil)
+			pages++
+			for _, o := range out["data"].([]any) {
+				got = append(got, o.(map[string]any)["id"].(string))
+			}
+			if out["next_page"] == nil {
+				return got, pages
+			}
+			next = out["next_page"].(string)
+		}
+	}
+	if got, pages := walk("/v1/vaults"); fmt.Sprint(got) != fmt.Sprint(want) || pages != 3 {
+		t.Errorf("by the default size: %v in %d pages, want %v in 3", got, pages, want)
+	}
+	if got, pages := walk("/v1/vaults?limit=4"); fmt.Sprint(got) != fmt.Sprint(want) || pages != 2 {
+		t.Errorf("by limit=4: %v in %d pages, want %v in 2", got, pages, want)
+	}
+	if code, _ := c.json("GET", "/v1/vaults?page=vlt_none", nil); code != http.StatusBadRequest {
+		t.Errorf("an unknown cursor: status %d, want 400", code)
+	}
+}
+
 // TestCredentialMCPServerURLUniqueInVault: a second create in a vault for an
 // MCP server URL another credential of the vault has is refused with 409 and
 // the API's message, as a run against the real API showed. Seed is refused the

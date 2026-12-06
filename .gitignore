@@ -3,6 +3,10 @@
 /bin
 /_output
 cover.out
+
+# Local secrets: the owner's ANTHROPIC_API_KEY for the livecheck lives in .env. Never commit one.
+.env
+.env.*
 /vendor
 .DS_Store
 
