@@ -110,9 +110,14 @@ func sameVariant(old, nv map[string]any) bool { return nv["type"] == nil || nv["
 // merged into dst's object of the same variant, and anything else replaces
 // what dst holds. An update that sends auth.refresh.refresh_token alone keeps
 // refresh's client_id and token_endpoint. networking is the exception: the API
-// replaces it whole.
+// replaces it whole, and keeps it when an update sends null for it, as a run
+// against the real API showed (a credential whose spec had no networking was
+// updated on every poll and kept its networking).
 func mergeVariant(dst, src map[string]any) {
 	for k, v := range src {
+		if k == "networking" && v == nil {
+			continue
+		}
 		nv, ok := v.(map[string]any)
 		old, _ := dst[k].(map[string]any)
 		if ok && old != nil && k != "networking" && sameVariant(old, nv) {

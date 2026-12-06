@@ -531,6 +531,29 @@ func TestCredentialNetworkingReplacedWhole(t *testing.T) {
 	}
 }
 
+// TestCredentialNetworkingKeptOnNullOrOmitted: an update that sends null
+// networking, or none, keeps the stored networking, as a run against the real
+// API showed.
+func TestCredentialNetworkingKeptOnNullOrOmitted(t *testing.T) {
+	_, c := newClient(t)
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})
+	path := "/v1/vaults/" + v["id"].(string) + "/credentials"
+	id := c.okJSON("POST", path, map[string]any{"auth": map[string]any{
+		"type": "environment_variable", "secret_name": "E2E_SECRET", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "limited", "allowed_hosts": []any{"a.example.test"}},
+	}})["id"].(string)
+	for name, auth := range map[string]map[string]any{
+		"null":    {"type": "environment_variable", "networking": nil},
+		"omitted": {"type": "environment_variable", "secret_value": "sv-two"},
+	} {
+		u := c.okJSON("POST", path+"/"+id, map[string]any{"auth": auth})
+		net, _ := u["auth"].(map[string]any)["networking"].(map[string]any)
+		if net["type"] != "limited" || fmt.Sprint(net["allowed_hosts"]) != "[a.example.test]" {
+			t.Errorf("networking after an update with networking %s = %v, want the stored one kept", name, net)
+		}
+	}
+}
+
 // TestUnexpectedRequestLogged: a request no route serves is logged, and goes
 // to both hooks.
 func TestUnexpectedRequestLogged(t *testing.T) {
