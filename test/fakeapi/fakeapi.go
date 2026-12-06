@@ -426,6 +426,9 @@ func (s *Server) mcpServerURLTaken(vault string, in map[string]any) *apiError {
 		return nil
 	}
 	for _, o := range s.objs {
+		// Assumed: a deleted credential frees its URL and an archived one
+		// keeps it. Whether archiving frees the URL on the real API is
+		// unknown.
 		if o.kind != Credentials || o.parent != vault || o.deleted {
 			continue
 		}

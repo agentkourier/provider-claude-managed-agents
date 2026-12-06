@@ -641,7 +641,8 @@ func TestCredentialMCPServerURLUniqueInVault(t *testing.T) {
 // TestCredentialMCPServerURLUniqueAssumptions covers what the fake assumes of
 // the rule and the run against the real API did not establish: it holds
 // across auth types; it is per vault and per exact URL; a credential with no
-// URL is not affected; and a deleted credential frees its URL.
+// URL is not affected; and a deleted credential frees its URL. It does not
+// archive one: whether an archived credential frees its URL is unknown.
 func TestCredentialMCPServerURLUniqueAssumptions(t *testing.T) {
 	_, c := newClient(t)
 	vault := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
@@ -658,6 +659,8 @@ func TestCredentialMCPServerURLUniqueAssumptions(t *testing.T) {
 	c.okJSON("POST", path(vault), bearerFor(url2))
 	env := map[string]any{"auth": map[string]any{"type": "environment_variable", "secret_name": "E", "secret_value": "sv-one",
 		"networking": map[string]any{"type": "unrestricted"}}}
+	// Unverified against the real API: two environment variable
+	// credentials with the same secret_name in one vault are both created.
 	c.okJSON("POST", path(vault), env)
 	c.okJSON("POST", path(vault), env)
 
