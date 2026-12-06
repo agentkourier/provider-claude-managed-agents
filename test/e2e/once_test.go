@@ -638,8 +638,9 @@ func adoptEmptyVariants(t *testing.T) {
 
 // adoptMCPServers: an agent made outside the provider with a URL MCP server,
 // adopted with a spec that declares mcpServers in neither forProvider nor
-// initProvider. The API never returns the server's URL, so late-init does not
-// copy the servers, and the next update would remove them: the provider
+// initProvider. The server's URL is sensitive: it never reaches
+// status.atProvider and the spec takes it only from urlSecretRef, so late-init
+// does not copy the servers, and the next update would remove them: the provider
 // refuses, with Synced=False naming mcpServers and urlSecretRef, and writes
 // nothing. A refused agent can still be deleted. Once the spec declares the
 // server with its URL from a Secret, the agent is adopted within the write

@@ -519,6 +519,111 @@ func TestAdoptionKeepsDeclaredMCPServers(t *testing.T) {
 	}
 }
 
+// TestRemoveMCPServersWithoutLateInit: a managed agent whose object holds MCP
+// servers that the spec no longer declares, because they were taken out of
+// spec.forProvider or added in the console, is refused on every observe
+// under the default policies, not only on adoption. With LateInitialize left
+// out of spec.managementPolicies the next update removes the servers and the
+// agent settles; with the default policies back, it stays settled.
+func TestRemoveMCPServersWithoutLateInit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// undeclare leaves the object holding servers the spec does not
+		// declare, once the agent has been created and has settled.
+		undeclare func(t *testing.T, api *fakeapi.Server, a *v1alpha1.Agent)
+		declared  bool
+	}{
+		{name: "taken out of the spec", declared: true, undeclare: func(_ *testing.T, _ *fakeapi.Server, a *v1alpha1.Agent) {
+			a.Spec.ForProvider.McpServers = nil
+		}},
+		{name: "added in the console", undeclare: func(t *testing.T, api *fakeapi.Server, a *v1alpha1.Agent) {
+			if err := api.Edit(meta.GetExternalName(a), map[string]any{"mcp_servers": twoServers}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, url := newFakeAPI(t)
+			a := newAgent("docs-agent")
+			if tc.declared {
+				a = newMCPAgent("docs-agent")
+			}
+			h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url,
+				secretObj("mcp", map[string]string{"url": fakeMCPURL}))
+			if got := h.poll(); got != "create" {
+				t.Fatalf("first poll: %s, want create", got)
+			}
+			h.settle(apiWrites{api})
+			id := meta.GetExternalName(a)
+
+			tc.undeclare(t, api, a)
+			held := serverURLs(api, id)
+			if len(held) == 0 {
+				t.Fatal("the agent holds no MCP servers: nothing to remove")
+			}
+			writes := apiWrites{api}.writeCount()
+			for i := range 2 {
+				_, err := h.connect().Observe(context.Background(), a)
+				if err == nil || !strings.Contains(err.Error(), "refusing to late-initialize") {
+					t.Fatalf("Observe %d error = %v, want the refusal of undeclared servers", i, err)
+				}
+			}
+			if got := (apiWrites{api}).writeCount() - writes; got != 0 {
+				t.Errorf("%d API writes while refused, want 0", got)
+			}
+			if got := serverURLs(api, id); !reflect.DeepEqual(got, held) {
+				t.Errorf("servers while refused = %v, want %v", got, held)
+			}
+
+			a.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve,
+				xpv2.ManagementActionCreate, xpv2.ManagementActionUpdate, xpv2.ManagementActionDelete})
+			if got := h.poll(); got != "update" {
+				t.Fatalf("poll without LateInitialize: %s, want update", got)
+			}
+			if got := serverURLs(api, id); len(got) != 0 {
+				t.Errorf("servers after the update = %v, want none", got)
+			}
+			h.settle(apiWrites{api})
+
+			a.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionAll})
+			h.settle(apiWrites{api})
+			if got := serverURLs(api, id); len(got) != 0 {
+				t.Errorf("servers with the policies restored = %v, want none", got)
+			}
+		})
+	}
+}
+
+// TestRemoveSomeMCPServers: taking one of two MCP servers out of
+// spec.forProvider, under the default policies, is not refused: the update
+// sends the server the spec still declares, the object keeps only that one,
+// with its URL, and the agent settles.
+func TestRemoveSomeMCPServers(t *testing.T) {
+	api, url := newFakeAPI(t)
+	a := newAgent("docs-agent")
+	for _, n := range []string{"a", "b"} {
+		a.Spec.ForProvider.McpServers = append(a.Spec.ForProvider.McpServers, v1alpha1.McpServersParameters{
+			URL: &v1alpha1.URLParameters{Name: new(n), URLSecretRef: ref("mcp", n)}})
+	}
+	h := newHarness(t, a, config.GetProviderNamespaced().Resources["anthropic_beta_agent"], url,
+		secretObj("mcp", map[string]string{"a": "https://a.example.invalid/fake", "b": "https://b.example.invalid/fake"}))
+	if got := h.poll(); got != "create" {
+		t.Fatalf("first poll: %s, want create", got)
+	}
+	h.settle(apiWrites{api})
+	id := meta.GetExternalName(a)
+
+	a.Spec.ForProvider.McpServers = a.Spec.ForProvider.McpServers[:1]
+	if got := h.poll(); got != "update" {
+		t.Fatalf("poll after taking b out: %s, want update", got)
+	}
+	h.settle(apiWrites{api})
+	want := map[string]any{"a": "https://a.example.invalid/fake"}
+	if got := serverURLs(api, id); !reflect.DeepEqual(got, want) {
+		t.Errorf("servers = %v, want %v", got, want)
+	}
+}
+
 // TestCredentialAuthOnlyInInitProvider creates a credential whose auth is
 // only in initProvider: one create, then it settles, every Connect passing
 // the preflight check, and a later change of another field sends no auth.

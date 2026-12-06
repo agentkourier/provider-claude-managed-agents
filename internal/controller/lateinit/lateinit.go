@@ -355,12 +355,14 @@ func (c client) refuseUndeclared(mapping map[string]string, u map[string]any) er
 	for _, at := range slices.Sorted(maps.Keys(found)) {
 		f := found[at]
 		attrs := strings.Join(slices.Compact(slices.Sorted(slices.Values(f.attrs))), ", ")
-		msgs = append(msgs, fmt.Sprintf("the external object has %s, holding %s, which the API never returns, so late-init "+
-			"cannot copy it; with %s in neither spec.forProvider nor spec.initProvider, an update would remove it. "+
+		msgs = append(msgs, fmt.Sprintf("the external object has %s, holding %s, which upstream marks sensitive: such a "+
+			"value never reaches status.atProvider, and the spec takes it only from a Secret reference, which late-init "+
+			"cannot fill, so late-init cannot copy %s; with %s in neither spec.forProvider nor spec.initProvider, an "+
+			"update would remove it. "+
 			"Declare %s, setting %s, in one of spec.forProvider (to manage it) and spec.initProvider (to keep what "+
 			"the object holds), not both; or leave LateInitialize out of spec.managementPolicies and let the update "+
 			"remove it; or delete the resource",
-			at, attrs, at, at, strings.Join(f.refs, ", ")))
+			at, attrs, at, at, at, strings.Join(f.refs, ", ")))
 	}
 	return errors.New("refusing to late-initialize: " + strings.Join(msgs, "; "))
 }

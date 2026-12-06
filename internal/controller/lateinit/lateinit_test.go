@@ -216,11 +216,17 @@ func TestObserveRefusesUndeclaredServers(t *testing.T) {
 				t.Fatal("Observe() took an agent whose MCP servers an update would remove")
 			}
 			for _, want := range []string{"refusing to late-initialize", "has mcpServers, holding url",
+				"which upstream marks sensitive", "never reaches status.atProvider", "late-init cannot copy mcpServers",
 				"an update would remove it", "Declare mcpServers, setting mcpServers[*].url.urlSecretRef, in one of spec.forProvider",
 				"not both", "leave LateInitialize out of spec.managementPolicies", "delete the resource"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("Observe() error = %q, want it to hold %q", err, want)
 				}
+			}
+			// A GET of the agent returns each server's URL; it is the
+			// sensitive flag, not the API, that keeps it from late-init.
+			if strings.Contains(err.Error(), "never returns") {
+				t.Errorf("Observe() error = %q says the API never returns the value", err)
 			}
 			if !reflect.DeepEqual(&mg.Spec, before) {
 				t.Errorf("spec = %+v after the refusal, want it put back to %+v", mg.Spec, *before)

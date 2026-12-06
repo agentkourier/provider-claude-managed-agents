@@ -5,6 +5,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -92,6 +93,57 @@ func TestLateInitDoesNotRestoreDeletionProtection(t *testing.T) {
 				t.Errorf("spec.forProvider %s = %v after late-init, want it late-initialized to adopted", tc.nameTF, params[tc.nameTF])
 			}
 		})
+	}
+}
+
+// TestCRDsStateDeletionProtectionDefault: every CRD with a deletionProtection
+// field describes it, in spec.forProvider, spec.initProvider and
+// status.atProvider, with the default this provider applies (false), once, and
+// never with upstream's (true): a reader of kubectl explain could otherwise
+// delete a resource believing it protected.
+func TestCRDsStateDeletionProtectionDefault(t *testing.T) {
+	want := map[string]string{
+		"Agent": "archives the agent", "Environment": "deletes the environment", "MemoryStore": "deletes the memory store",
+		"Skill": "deletes the skill", "Vault": "deletes the vault",
+	}
+	var protected []string
+	for kind, crd := range loadCRDs(t) {
+		root := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties
+		if _, ok := root["spec"].Properties["forProvider"].Properties["deletionProtection"]; !ok {
+			continue
+		}
+		protected = append(protected, kind)
+		for _, section := range []struct {
+			name  string
+			props apiextensionsv1.JSONSchemaProps
+		}{
+			{"spec.forProvider", root["spec"].Properties["forProvider"]},
+			{"spec.initProvider", root["spec"].Properties["initProvider"]},
+			{"status.atProvider", root["status"].Properties["atProvider"]},
+		} {
+			field, ok := section.props.Properties["deletionProtection"]
+			if !ok {
+				t.Errorf("%s: %s has no deletionProtection", kind, section.name)
+				continue
+			}
+			d := strings.Join(strings.Fields(field.Description), " ")
+			for _, phrase := range []string{"Left unset, it is false in this provider", "deleting the resource " + want[kind],
+				"Set it to true to have the provider refuse the delete"} {
+				if !strings.Contains(d, phrase) {
+					t.Errorf("%s %s.deletionProtection description %q lacks %q", kind, section.name, d, phrase)
+				}
+			}
+			if n := strings.Count(d, "Whether the provider refuses"); n != 1 {
+				t.Errorf("%s %s.deletionProtection description holds its text %d times, want once: %q", kind, section.name, n, d)
+			}
+			if l := strings.ToLower(d); strings.Contains(l, "defaults to true") || strings.Contains(l, "defaults to `true`") {
+				t.Errorf("%s %s.deletionProtection description %q says it defaults to true", kind, section.name, d)
+			}
+		}
+	}
+	slices.Sort(protected)
+	if !slices.Equal(protected, slices.Sorted(maps.Keys(want))) {
+		t.Errorf("kinds with deletionProtection = %v, want %v", protected, slices.Sorted(maps.Keys(want)))
 	}
 }
 

@@ -70,10 +70,12 @@ spec:
                       type: string
                     type: array
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the skill.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the skill. Set it to true to have the provider
+                      refuse the delete. To delete a protected skill, set this to
+                      false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-
@@ -118,10 +120,12 @@ spec:
                       type: string
                     type: array
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the skill.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the skill. Set it to true to have the provider
+                      refuse the delete. To delete a protected skill, set this to
+                      false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-
@@ -221,10 +225,12 @@ spec:
                       When the skill was created.
                     type: string
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the skill.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the skill. Set it to true to have the provider
+                      refuse the delete. To delete a protected skill, set this to
+                      false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
                     type: boolean
                   displayName:
                     description: |-
