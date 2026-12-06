@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,16 @@ func withEveryRef(t *testing.T, newKind func() ujresource.Terraformed) (ujresour
 			t.Fatalf("SetValue(%s) error = %v", f, err)
 		}
 		fields = append(fields, f)
+	}
+	// An environment variable credential gets networking, so that a test that
+	// sets management policies allowing writes is not refused by the
+	// networking check before the Secret references are read. With no
+	// policies, as built here, the networking check does not run.
+	const envVar = "spec.forProvider.auth.environmentVariable"
+	if _, err := paved.GetValue(envVar); err == nil {
+		if err := paved.SetValue(envVar+".networking.unrestricted", map[string]any{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b, err := json.Marshal(obj)
 	if err != nil {
@@ -278,6 +289,206 @@ func TestCheckSkillFiles(t *testing.T) {
 				t.Errorf("error names source, which the Skill does not have: %q", err)
 			}
 		})
+	}
+}
+
+// TestCheckCredentialNetworking: an environment variable credential whose
+// networking sets neither or both of unrestricted and limited, or limited
+// with no allowed hosts, is refused naming the field that holds it, before
+// and after the object is created. Networking declared in both
+// spec.forProvider and spec.initProvider is refused, before and after, as
+// Upjet takes what only initProvider declares (a variant, or allowed hosts
+// past forProvider's list) from the object once it exists, so a change to
+// forProvider's networking could go unsent. No networking at all is refused,
+// except after the create when only spec.initProvider declares the
+// environment variable: then its networking is the object's. A resource being
+// deleted, or whose management policies allow neither Create nor Update, is
+// not checked.
+func TestCheckCredentialNetworking(t *testing.T) {
+	type forNet = v1alpha1.EnvironmentVariableNetworkingParameters
+	type initNet = v1alpha1.EnvironmentVariableNetworkingInitParameters
+	hosts := func(hs ...string) []*string {
+		out := []*string{}
+		for _, h := range hs {
+			out = append(out, new(h))
+		}
+		return out
+	}
+	fLimited := func(hs ...string) *forNet {
+		return &forNet{Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: hosts(hs...)}}
+	}
+	fUnrestricted := &forNet{Unrestricted: &v1alpha1.NetworkingUnrestrictedParameters{}}
+	fBoth := &forNet{Unrestricted: &v1alpha1.NetworkingUnrestrictedParameters{}, Limited: fLimited("a.example.test").Limited}
+	iLimited := func(hs ...string) *initNet {
+		return &initNet{Limited: &v1alpha1.NetworkingLimitedInitParameters{AllowedHosts: hosts(hs...)}}
+	}
+	iUnrestricted := &initNet{Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}
+	iBoth := &initNet{Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}, Limited: iLimited("a.example.test").Limited}
+	// f and i return an environment variable with networking n in
+	// spec.forProvider and spec.initProvider.
+	f := func(n *forNet) *v1alpha1.EnvironmentVariableParameters {
+		return &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: n}
+	}
+	i := func(n *initNet) *v1alpha1.EnvironmentVariableInitParameters {
+		return &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"), Networking: n}
+	}
+	const forField, initField = "spec.forProvider.auth.environmentVariable", "spec.initProvider.auth.environmentVariable"
+	const missing, neither, both, noHosts = " sets no networking", ".networking sets neither unrestricted nor limited",
+		".networking sets both unrestricted and limited", ".networking.limited sets no allowedHosts"
+	const twice = forField + ".networking and " + initField + ".networking are both set"
+	for _, tc := range []struct {
+		name    string
+		forEnv  *v1alpha1.EnvironmentVariableParameters
+		initEnv *v1alpha1.EnvironmentVariableInitParameters
+		bearer  bool // spec.forProvider.auth is a static bearer token instead
+		// policies are the management policies; nil means the default, *.
+		policies xpv2.ManagementPolicies
+		deleted  bool
+		// before and after are what the refusal says before the object is
+		// created and after (it has an external name); empty wants none.
+		before, after string
+	}{
+		{name: "limited", forEnv: f(fLimited("a.example.test"))},
+		{name: "unrestricted", forEnv: f(fUnrestricted)},
+		{name: "no networking", forEnv: f(nil), before: forField + missing, after: forField + missing},
+		{name: "empty networking", forEnv: f(&forNet{}), before: forField + neither, after: forField + neither},
+		{name: "both", forEnv: f(fBoth), before: forField + both, after: forField + both},
+		{name: "limited without allowedHosts", forEnv: f(&forNet{Limited: &v1alpha1.NetworkingLimitedParameters{}}),
+			before: forField + noHosts, after: forField + noHosts},
+		{name: "limited with empty allowedHosts", forEnv: f(fLimited()), before: forField + noHosts, after: forField + noHosts},
+		{name: "static bearer", bearer: true},
+
+		// Declared in both: refused whatever the two hold, as once the
+		// object exists the parts only initProvider declares are the
+		// object's.
+		{name: "in both, limited and unrestricted", forEnv: f(fLimited("a.example.test")), initEnv: i(iUnrestricted),
+			before: twice, after: twice},
+		{name: "in both, the allowedHosts only in initProvider", forEnv: f(&forNet{Limited: &v1alpha1.NetworkingLimitedParameters{}}),
+			initEnv: i(iLimited("a.example.test")), before: twice, after: twice},
+		{name: "in both, the variant only in initProvider", forEnv: f(&forNet{}), initEnv: i(iUnrestricted),
+			before: twice, after: twice},
+		// Narrowing: initProvider's second host is past forProvider's list,
+		// so it would be taken from the object and kept.
+		{name: "in both, initProvider's hosts a superset", forEnv: f(fLimited("a.example.test")),
+			initEnv: i(iLimited("a.example.test", "b.example.test")), before: twice, after: twice},
+		{name: "in both, the same", forEnv: f(fLimited("a.example.test")), initEnv: i(iLimited("a.example.test")),
+			before: twice, after: twice},
+
+		// Networking only in initProvider, the environment variable in
+		// forProvider: initProvider's is judged on its own, before and
+		// after, as a create after the object vanished sends it.
+		{name: "networking only in initProvider", forEnv: f(nil), initEnv: i(iUnrestricted)},
+		{name: "networking only in initProvider, limited", forEnv: f(nil), initEnv: i(iLimited("a.example.test"))},
+		{name: "networking only in initProvider, empty", forEnv: f(nil), initEnv: i(&initNet{}),
+			before: initField + neither, after: initField + neither},
+		{name: "networking only in initProvider, both", forEnv: f(nil), initEnv: i(iBoth),
+			before: initField + both, after: initField + both},
+		{name: "networking only in initProvider, limited without allowedHosts", forEnv: f(nil),
+			initEnv: i(&initNet{Limited: &v1alpha1.NetworkingLimitedInitParameters{}}),
+			before:  initField + noHosts, after: initField + noHosts},
+
+		// The environment variable only in initProvider: the same, but no
+		// networking at all is the object's once it exists.
+		{name: "only in initProvider", initEnv: i(iUnrestricted)},
+		{name: "only in initProvider, no networking", initEnv: i(nil), before: initField + missing},
+		{name: "only in initProvider, empty networking", initEnv: i(&initNet{}),
+			before: initField + neither, after: initField + neither},
+		{name: "only in initProvider, both", initEnv: i(iBoth), before: initField + both, after: initField + both},
+		{name: "only in initProvider, limited without allowedHosts", initEnv: i(iLimited()),
+			before: initField + noHosts, after: initField + noHosts},
+
+		{name: "no networking, being deleted", forEnv: f(nil), deleted: true},
+		{name: "both, being deleted", forEnv: f(fBoth), deleted: true},
+
+		// Networking is sent only by a create or an update.
+		{name: "no networking, Observe only", forEnv: f(nil), policies: xpv2.ManagementPolicies{xpv2.ManagementActionObserve}},
+		{name: "both, Observe and LateInitialize", forEnv: f(fBoth),
+			policies: xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionLateInitialize}},
+		{name: "empty networking, Observe and Delete", forEnv: f(&forNet{}),
+			policies: xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionDelete}},
+		{name: "in both, paused", forEnv: f(fUnrestricted), initEnv: i(iUnrestricted), policies: xpv2.ManagementPolicies{}},
+		{name: "no networking, Observe and Update", forEnv: f(nil),
+			policies: xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionUpdate},
+			before:   forField + missing, after: forField + missing},
+		{name: "only in initProvider, both, Observe and Create", initEnv: i(iBoth),
+			policies: xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionCreate},
+			before:   initField + both, after: initField + both},
+		{name: "no networking, every action listed", forEnv: f(nil), policies: xpv2.ManagementPolicies{
+			xpv2.ManagementActionObserve, xpv2.ManagementActionCreate, xpv2.ManagementActionUpdate,
+			xpv2.ManagementActionLateInitialize, xpv2.ManagementActionDelete,
+		}, before: forField + missing, after: forField + missing},
+	} {
+		for _, created := range []bool{false, true} {
+			want := tc.before
+			if created {
+				want = tc.after
+			}
+			t.Run(fmt.Sprintf("%s/created=%t", tc.name, created), func(t *testing.T) {
+				c := &v1alpha1.VaultCredential{}
+				c.SetName("res")
+				c.SetNamespace("team-a")
+				policies := tc.policies
+				if policies == nil {
+					policies = xpv2.ManagementPolicies{xpv2.ManagementActionAll}
+				}
+				c.SetManagementPolicies(policies)
+				if tc.forEnv != nil {
+					c.Spec.ForProvider.Auth = &v1alpha1.AuthParameters{EnvironmentVariable: tc.forEnv}
+				}
+				if tc.bearer {
+					c.Spec.ForProvider.Auth = &v1alpha1.AuthParameters{StaticBearer: &v1alpha1.StaticBearerParameters{}}
+				}
+				if tc.initEnv != nil {
+					c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{EnvironmentVariable: tc.initEnv}
+				}
+				if created {
+					meta.SetExternalName(c, "vcrd_1")
+				}
+				if tc.deleted {
+					now := metav1.Now()
+					c.SetDeletionTimestamp(&now)
+				}
+				_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t), c)
+				if want == "" {
+					if err != nil {
+						t.Fatalf("setup error = %v, want none", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("setup succeeded, want a refusal")
+				}
+				wants := []string{"VaultCredential team-a/res: " + want}
+				switch {
+				case want == twice:
+					wants = append(wants, "taken from the object", "declare networking in only one of them")
+				case strings.HasSuffix(want, missing):
+					wants = append(wants, "in spec.forProvider or spec.initProvider", "the API requires networking")
+				case strings.HasSuffix(want, both):
+					wants = append(wants, "sends unrestricted alone", "any host")
+				case strings.HasSuffix(want, neither):
+					wants = append(wants, "sends no networking", "every poll")
+				case strings.HasSuffix(want, noHosts):
+					wants = append(wants, "unverified")
+				}
+				for _, w := range wants {
+					if !strings.Contains(err.Error(), w) {
+						t.Errorf("error = %q, want it to contain %q", err, w)
+					}
+				}
+				// A refusal of one field's networking names that field
+				// alone.
+				if want != twice {
+					other := initField
+					if strings.HasPrefix(want, initField) {
+						other = forField
+					}
+					if strings.Contains(err.Error(), other) {
+						t.Errorf("error = %q, want it not to name %s", err, other)
+					}
+				}
+			})
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"strings"
+	"testing"
 
 	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
@@ -23,6 +24,9 @@ type kindCase struct {
 	// newMR returns a managed resource named name whose object the provider
 	// creates.
 	newMR func(name string) xpresource.Managed
+	// secrets makes the Secrets newMR(name) reads; nil for a kind that reads
+	// none. Use mr, which calls it.
+	secrets func(t *testing.T, name string)
 	// seed makes, outside the provider, an object that matches newMR(name)'s
 	// spec, and returns its ID.
 	seed func(name string) (string, error)
@@ -43,6 +47,15 @@ type kindCase struct {
 	// is one: the provider cannot know the adopted credential's write-only
 	// token, so it sends the Secret's once.
 	adoptWrites int
+}
+
+// mr makes the Secrets newMR(name) reads and returns newMR(name).
+func (kc kindCase) mr(t *testing.T, name string) xpresource.Managed {
+	t.Helper()
+	if kc.secrets != nil {
+		kc.secrets(t, name)
+	}
+	return kc.newMR(name)
 }
 
 func meta(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: e2e.ns} }
@@ -112,7 +125,9 @@ const credentialParent = "credential-parent"
 var parentVaultID string
 
 // newCredential returns a static bearer credential in credentialParent that
-// reads its token and MCP URL from secret.
+// reads its token and MCP URL from secret. The API holds one credential per
+// MCP server URL in a vault, so each credential's Secret holds a URL of its
+// own (tokenSecretObject).
 func newCredential(name, secret string) *v1alpha1.VaultCredential {
 	return &v1alpha1.VaultCredential{ObjectMeta: meta(name), Spec: v1alpha1.VaultCredentialSpec{ManagedResourceSpec: spec(),
 		ForProvider: v1alpha1.VaultCredentialParameters{
@@ -128,10 +143,14 @@ func newCredential(name, secret string) *v1alpha1.VaultCredential {
 
 var credentialCase = kindCase{
 	name: "vaultcredential", kind: fakeapi.Credentials, adoptWrites: 1,
-	newMR: func(name string) xpresource.Managed { return newCredential(name, tokenSecret) },
+	newMR: func(name string) xpresource.Managed { return newCredential(name, name) },
+	secrets: func(t *testing.T, name string) {
+		t.Helper()
+		create(t, tokenSecretObject(e2e.ns, name, fakeTokenV1))
+	},
 	seed: func(name string) (string, error) {
 		return e2e.api.Seed(fakeapi.Credentials, parentVaultID, map[string]any{"display_name": name, "auth": map[string]any{
-			"type": "static_bearer", "token": fakeTokenV1, "mcp_server_url": fakeMCPURL,
+			"type": "static_bearer", "token": fakeTokenV1, "mcp_server_url": credentialMCPURL(name),
 		}})
 	},
 	edit: func(mg xpresource.Managed) {

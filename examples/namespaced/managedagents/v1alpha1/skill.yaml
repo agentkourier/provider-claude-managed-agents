@@ -1,0 +1,27 @@
+# A custom skill of two files. Each file's text is given in content: the provider refuses a file without content,
+# and has no `source` field (upstream's, which reads a path from the provider's own disk).
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Skill
+metadata:
+  name: example-skill
+  namespace: default
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    displayName: House SQL style
+    file:
+      - path: sql-style/SKILL.md
+        content: |
+          ---
+          name: sql-style
+          description: Write SQL that follows the team's house style.
+          ---
+
+          Lowercase keywords, one clause per line, CTEs over nested subqueries.
+      - path: sql-style/conventions.md
+        content: |
+          - lowercase keywords
+          - one clause per line
+          - prefer CTEs

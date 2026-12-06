@@ -1,0 +1,9 @@
+# A namespace that agent-models.yaml bounds: its Agents may use only the models listed in the annotation.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-agents
+  labels:
+    managedagents.agentkourier.dev/bound-models: "true"
+  annotations:
+    managedagents.agentkourier.dev/allowed-models: claude-opus-5-5, claude-sonnet-4-5

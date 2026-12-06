@@ -531,6 +531,29 @@ func TestCredentialNetworkingReplacedWhole(t *testing.T) {
 	}
 }
 
+// TestCredentialNetworkingKeptOnNullOrOmitted: an update that sends null
+// networking, or none, keeps the stored networking, as a run against the real
+// API showed.
+func TestCredentialNetworkingKeptOnNullOrOmitted(t *testing.T) {
+	_, c := newClient(t)
+	v := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})
+	path := "/v1/vaults/" + v["id"].(string) + "/credentials"
+	id := c.okJSON("POST", path, map[string]any{"auth": map[string]any{
+		"type": "environment_variable", "secret_name": "E2E_SECRET", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "limited", "allowed_hosts": []any{"a.example.test"}},
+	}})["id"].(string)
+	for name, auth := range map[string]map[string]any{
+		"null":    {"type": "environment_variable", "networking": nil},
+		"omitted": {"type": "environment_variable", "secret_value": "sv-two"},
+	} {
+		u := c.okJSON("POST", path+"/"+id, map[string]any{"auth": auth})
+		net, _ := u["auth"].(map[string]any)["networking"].(map[string]any)
+		if net["type"] != "limited" || fmt.Sprint(net["allowed_hosts"]) != "[a.example.test]" {
+			t.Errorf("networking after an update with networking %s = %v, want the stored one kept", name, net)
+		}
+	}
+}
+
 // TestUnexpectedRequestLogged: a request no route serves is logged, and goes
 // to both hooks.
 func TestUnexpectedRequestLogged(t *testing.T) {
@@ -672,4 +695,88 @@ func TestListPages(t *testing.T) {
 	if code, _ := c.json("GET", "/v1/vaults?page=vlt_none", nil); code != http.StatusBadRequest {
 		t.Errorf("an unknown cursor: status %d, want 400", code)
 	}
+}
+
+// TestCredentialMCPServerURLUniqueInVault: a second create in a vault for an
+// MCP server URL another credential of the vault has is refused with 409 and
+// the API's message, as a run against the real API showed. Seed is refused the
+// same way.
+func TestCredentialMCPServerURLUniqueInVault(t *testing.T) {
+	s, c := newClient(t)
+	vault := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
+	path := "/v1/vaults/" + vault + "/credentials"
+	c.okJSON("POST", path, bearerFor("https://mcp.example.test/one"))
+	code, out := c.json("POST", path, bearerFor("https://mcp.example.test/one"))
+	if msg := fmt.Sprint(out["error"]); code != http.StatusConflict ||
+		!strings.Contains(msg, "A credential already exists for this MCP server URL.") {
+		t.Errorf("second credential for the URL: %d %s, want 409 with the API's message", code, msg)
+	}
+	if _, err := s.Seed(Credentials, vault, bearerFor("https://mcp.example.test/one")); err == nil {
+		t.Error("Seed() of a second credential for the URL succeeded, want it refused")
+	}
+	if got := len(s.Objects(Credentials)); got != 1 {
+		t.Errorf("%d credentials after the refused creates, want 1", got)
+	}
+}
+
+// TestCredentialMCPServerURLUniqueAssumptions covers what the fake assumes of
+// the rule and the run against the real API did not establish: it holds
+// across auth types; it is per vault and per exact URL; a credential with no
+// URL is not affected; and a deleted credential frees its URL. It does not
+// archive one: whether an archived credential frees its URL is unknown.
+func TestCredentialMCPServerURLUniqueAssumptions(t *testing.T) {
+	_, c := newClient(t)
+	vault := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
+	other := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "w"})["id"].(string)
+	const url, url2 = "https://mcp.example.test/one", "https://mcp.example.test/two"
+	path := func(v string) string { return "/v1/vaults/" + v + "/credentials" }
+	first := c.okJSON("POST", path(vault), bearerFor(url))["id"].(string)
+
+	oauth := map[string]any{"auth": map[string]any{"type": "mcp_oauth", "mcp_server_url": url, "access_token": "at-one"}}
+	if code, out := c.json("POST", path(vault), oauth); code != http.StatusConflict {
+		t.Errorf("an OAuth credential for a static bearer credential's URL: %d %v, want 409", code, out)
+	}
+	c.okJSON("POST", path(other), bearerFor(url))
+	c.okJSON("POST", path(vault), bearerFor(url2))
+	env := map[string]any{"auth": map[string]any{"type": "environment_variable", "secret_name": "E", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "unrestricted"}}}
+	// Unverified against the real API: two environment variable
+	// credentials with the same secret_name in one vault are both created.
+	c.okJSON("POST", path(vault), env)
+	c.okJSON("POST", path(vault), env)
+
+	c.okJSON("DELETE", path(vault)+"/"+first, nil)
+	c.okJSON("POST", path(vault), bearerFor(url))
+}
+
+// bearerFor is a static bearer credential's create body for MCP server url.
+func bearerFor(url string) map[string]any {
+	return map[string]any{"auth": map[string]any{"type": "static_bearer", "token": "tok-one", "mcp_server_url": url}}
+}
+
+// TestCredentialEnvironmentVariableNeedsNetworking: the API refuses to create
+// an environment variable credential without networking, with a 400 naming
+// auth.networking, and so does Seed; with networking it goes through.
+func TestCredentialEnvironmentVariableNeedsNetworking(t *testing.T) {
+	s, c := newClient(t)
+	vault := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
+	path := "/v1/vaults/" + vault + "/credentials"
+	for name, auth := range map[string]map[string]any{
+		"left out": {"type": "environment_variable", "secret_name": "E", "secret_value": "sv-one"},
+		"null":     {"type": "environment_variable", "secret_name": "E", "secret_value": "sv-one", "networking": nil},
+	} {
+		code, out := c.json("POST", path, map[string]any{"auth": auth})
+		e, _ := out["error"].(map[string]any)
+		if code != http.StatusBadRequest || e["type"] != "invalid_request_error" || e["message"] != "auth.networking: Field required" {
+			t.Errorf("networking %s: %d %v, want 400 invalid_request_error auth.networking: Field required", name, code, out)
+		}
+		if _, err := s.Seed(Credentials, vault, map[string]any{"auth": auth}); err == nil {
+			t.Errorf("Seed() with networking %s succeeded, want it refused", name)
+		}
+	}
+	if got := len(s.Objects(Credentials)); got != 0 {
+		t.Errorf("%d credentials after the refused creates, want 0", got)
+	}
+	c.okJSON("POST", path, map[string]any{"auth": map[string]any{"type": "environment_variable", "secret_name": "E",
+		"secret_value": "sv-one", "networking": map[string]any{"type": "unrestricted"}}})
 }

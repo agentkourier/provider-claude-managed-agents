@@ -1,0 +1,115 @@
+# Bounds the models an Agent may use, per namespace, at admission.
+#
+# The binding applies the policy to namespaces labelled managedagents.agentkourier.dev/bound-models: "true". In such
+# a namespace an Agent may name only the models listed, comma-separated, in the namespace's annotation
+# managedagents.agentkourier.dev/allowed-models; with the annotation missing or empty it may name none. Namespaces
+# without the label are not checked. Namespaces are cluster-scoped, so whoever may label and annotate them sets the
+# bound, not the team that writes Agents in them (unless it may also edit its Namespace). The bound is per namespace,
+# not per workspace: an Agent in an unlabelled namespace that names the same ClusterProviderConfig reaches the same
+# workspace unchecked.
+#
+# The models it reads, each in spec.forProvider and in spec.initProvider (the provider merges initProvider into what
+# it sends on create, so a bound that read only forProvider could be passed through initProvider):
+#   model.id                                              the agent's model
+#   multiagent.coordinator.agents[].advisor.model         each coordinated agent's advisor
+#   multiagent.multiagent20261001.advisor.enabled.model   the agent's advisor
+# A model matches an entry only as the same string: an alias and a dated model ID are different entries.
+#
+# On create every model is checked. On update only the models the request adds are checked: a model the stored
+# Agent already names, in either place, is admitted even when the namespace no longer allows it. So the provider's
+# own writes to an existing Agent (its finalizer, the external name, late initialization copying an initProvider
+# model into forProvider) are not refused, while changing a model to one not allowed is. A model added where there
+# was none, as late initialization does for an adopted agent whose spec left it out, is checked. Deletes are not
+# checked.
+#
+# What it cannot see:
+# - Agents referenced by ID (multiagent.coordinator.agents[].agent.id, and the predefinedAgents of
+#   multiagent.multiagent20261001's subagents and workflows): their models are set on those agents, which this
+#   policy checks only if they are Agent resources in a bound namespace.
+# - Inline agents (subagents and workflows with inlineAgents enabled, upstream's documented default): the agent
+#   defines them when it runs, with models no resource holds.
+# - MCP server hosts: an Agent's server URLs are read from Secrets and are not in the resource.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: managedagents-agent-models
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    # A named version, not "*": the API server type-checks the expressions against that version's schema only when
+    # the rule names it. matchPolicy Equivalent (the default) still matches a request made through another version.
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["managedagents.anthropic.m.agentkourier.dev"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["agents"]
+  variables:
+    - name: allowed
+      expression: >-
+        has(namespaceObject.metadata.annotations) &&
+        'managedagents.agentkourier.dev/allowed-models' in namespaceObject.metadata.annotations
+        ? namespaceObject.metadata.annotations['managedagents.agentkourier.dev/allowed-models']
+            .split(',').map(m, m.trim()).filter(m, m != '')
+        : []
+    # Each holds the models of one place: model.id, multiagent.multiagent20261001.advisor.enabled.model and each
+    # multiagent.coordinator.agents[].advisor.model, in spec.forProvider or spec.initProvider, of the request's
+    # object or of the stored one (none on create).
+    - name: forModels
+      expression: |-
+        [
+          ?object.spec.forProvider.?model.?id,
+          ?object.spec.forProvider.?multiagent.?multiagent20261001.?advisor.?enabled.?model,
+        ] +
+        object.spec.forProvider.?multiagent.?coordinator.?agents.orValue([])
+          .filter(a, has(a.advisor) && has(a.advisor.model)).map(a, a.advisor.model)
+    - name: initModels
+      expression: |-
+        [
+          ?object.spec.?initProvider.?model.?id,
+          ?object.spec.?initProvider.?multiagent.?multiagent20261001.?advisor.?enabled.?model,
+        ] +
+        object.spec.?initProvider.?multiagent.?coordinator.?agents.orValue([])
+          .filter(a, has(a.advisor) && has(a.advisor.model)).map(a, a.advisor.model)
+    - name: oldForModels
+      expression: |-
+        oldObject == null ? [] :
+        [
+          ?oldObject.spec.forProvider.?model.?id,
+          ?oldObject.spec.forProvider.?multiagent.?multiagent20261001.?advisor.?enabled.?model,
+        ] +
+        oldObject.spec.forProvider.?multiagent.?coordinator.?agents.orValue([])
+          .filter(a, has(a.advisor) && has(a.advisor.model)).map(a, a.advisor.model)
+    - name: oldInitModels
+      expression: |-
+        oldObject == null ? [] :
+        [
+          ?oldObject.spec.?initProvider.?model.?id,
+          ?oldObject.spec.?initProvider.?multiagent.?multiagent20261001.?advisor.?enabled.?model,
+        ] +
+        oldObject.spec.?initProvider.?multiagent.?coordinator.?agents.orValue([])
+          .filter(a, has(a.advisor) && has(a.advisor.model)).map(a, a.advisor.model)
+    - name: denied
+      # The models this request adds that the namespace does not allow; on create, every model it does not allow.
+      expression: >-
+        (variables.forModels + variables.initModels).filter(m,
+          !(m in variables.allowed) && !(m in variables.oldForModels + variables.oldInitModels))
+  validations:
+    - expression: size(variables.denied) == 0
+      messageExpression: >-
+        'Agent model ' + variables.denied.join(', ') + ' is not allowed in namespace ' +
+        namespaceObject.metadata.name + '; its annotation managedagents.agentkourier.dev/allowed-models allows ' +
+        (size(variables.allowed) == 0 ? 'none' : variables.allowed.join(', '))
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: managedagents-agent-models
+spec:
+  policyName: managedagents-agent-models
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        managedagents.agentkourier.dev/bound-models: "true"

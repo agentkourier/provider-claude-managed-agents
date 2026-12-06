@@ -57,8 +57,8 @@ build: ## Build the provider binary into bin/
 # The e2e runs the provider and a fake API on the host against a kind cluster that holds only the CRDs; it needs kind,
 # kubectl and a container runtime for kind, and no image of the provider. It touches no cluster but this one.
 # kind writes the cluster's context to a kubeconfig under the artifacts directory, never to ~/.kube/config, and leaves
-# the current context alone. -parallel fits every subtest of the parallel group at once (67 today); the timeout stays
-# under CI's 45 minutes.
+# the current context alone. -parallel fits every leaf subtest of the parallel group at once (68 today; a parent gives
+# up its slot while its subtests run); the timeout stays under CI's 45 minutes.
 E2E_CLUSTER := provider-cma-e2e
 E2E_ARTIFACTS ?= $(CURDIR)/.cache/e2e
 E2E_KUBECONFIG := $(E2E_ARTIFACTS)/kubeconfig
@@ -90,6 +90,16 @@ LIVECHECK_FLAGS ?=
 livecheck: ## Run the livecheck against the real API (needs ANTHROPIC_API_KEY, LIVECHECK_CLUSTER_CONTEXT; reads .env)
 	@mkdir -p $(dir $(LIVECHECK_BIN)) && go build -C $(LIVECHECK_DIR) -o $(LIVECHECK_BIN) .
 	@$(LIVECHECK_BIN) $(LIVECHECK_FLAGS)
+
+# --- demo (kind, real workspace) ----------------------------------------------------------------------------------
+# hack/demo.sh says what it makes and needs. Its cluster, provider-cma-demo, is its own: never the e2e's.
+.PHONY: demo demo-down
+
+demo: ## Run the provider from its package in a kind cluster (provider-cma-demo) against a real workspace (ANTHROPIC_API_KEY; Docker)
+	hack/demo.sh
+
+demo-down: ## Delete the demo's objects from the workspace, then its kind cluster (provider-cma-demo)
+	hack/demo.sh --down
 
 # --- packaging, workflow lint and release (hack/release, hack/security; RELEASING.md) ---------------------------------
 # The crossplane CLI is a tool of its own module, tools/go.mod: in the provider's go.mod its dependencies (Helm v3,

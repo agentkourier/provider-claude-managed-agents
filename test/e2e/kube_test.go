@@ -72,17 +72,25 @@ func items(l client.ObjectList) []xpresource.Managed {
 // Secret pointing at the fake, and the Secret credentials read their token
 // and MCP URL from.
 func setupNamespace(ctx context.Context, kube client.Client, ns, apiURL string) error {
+	nsObj := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: "true"}}}
+	if err := kube.Create(ctx, nsObj); err != nil {
+		return fmt.Errorf("creating namespace %s: %w", ns, err)
+	}
+	return setupProviderConfig(ctx, kube, ns, apiURL)
+}
+
+// setupProviderConfig makes, in the existing namespace ns, the ProviderConfig
+// named providerConf and its Secret pointing at the fake.
+func setupProviderConfig(ctx context.Context, kube client.Client, ns, apiURL string) error {
 	creds, err := json.Marshal(map[string]string{"api_key": fakeAPIKey, "base_url": apiURL})
 	if err != nil {
 		return err
 	}
 	objs := []client.Object{
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: "true"}}},
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: credsSecret, Namespace: ns},
 			StringData: map[string]string{"credentials": string(creds)},
 		},
-		tokenSecretObject(ns, tokenSecret, fakeTokenV1),
 		&v1beta1.ProviderConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: providerConf, Namespace: ns},
 			Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
@@ -101,10 +109,12 @@ func setupNamespace(ctx context.Context, kube client.Client, ns, apiURL string) 
 	return nil
 }
 
+// tokenSecretObject returns the Secret name in ns that the credential named
+// name reads its token and MCP URL from.
 func tokenSecretObject(ns, name, token string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
-		StringData: map[string]string{"token": token, "url": fakeMCPURL},
+		StringData: map[string]string{"token": token, "url": credentialMCPURL(name)},
 	}
 }
 

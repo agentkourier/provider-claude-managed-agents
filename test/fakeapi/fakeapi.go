@@ -394,6 +394,9 @@ func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) 
 		if v := s.objs[rt.parent]; v == nil || v.deleted || v.kind != Vaults {
 			return nil, notFound("vault")
 		}
+		if err := s.mcpServerURLTaken(rt.parent, in); err != nil {
+			return nil, err
+		}
 	}
 	id := s.newID(rt.kind)
 	o := &object{kind: rt.kind, parent: rt.parent, data: map[string]any{}, writeOnly: map[string]string{}}
@@ -414,6 +417,41 @@ func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) 
 	fillDefaults(o)
 	s.objs[id] = o
 	return deepCopy(o.data), nil
+}
+
+// mcpServerURLTaken refuses a credential whose MCP server URL another live
+// credential of the vault has, on create: 409, "A credential already exists
+// for this MCP server URL." A run against the real API established only that
+// status and message, for a second credential with the same URL in a vault.
+// An update cannot change a credential's URL (immutableOnUpdate), so only a
+// create is checked.
+//
+// Assumed, not established by that run: the error type (conflict_error); that
+// the rule holds across auth types (a static bearer and an OAuth credential);
+// that URLs are compared exactly as sent; that a deleted credential frees its
+// URL; and that an archived one still holds it (the fake frees the URL only on
+// a delete; the provider deletes credentials and never archives them).
+// Callers hold s.mu.
+func (s *Server) mcpServerURLTaken(vault string, in map[string]any) *apiError {
+	auth, _ := in["auth"].(map[string]any)
+	url, _ := auth["mcp_server_url"].(string)
+	if url == "" {
+		return nil
+	}
+	for _, o := range s.objs {
+		// Assumed: a deleted credential frees its URL and an archived one
+		// keeps it. Whether archiving frees the URL on the real API is
+		// unknown.
+		if o.kind != Credentials || o.parent != vault || o.deleted {
+			continue
+		}
+		if held, _ := o.data["auth"].(map[string]any); held["mcp_server_url"] == url {
+			// The status and message are the real API's; the type
+			// conflict_error is a guess, as the live run did not record it.
+			return &apiError{http.StatusConflict, "conflict_error", "A credential already exists for this MCP server URL."}
+		}
+	}
+	return nil
 }
 
 func (s *Server) read(rt route) (map[string]any, error) {

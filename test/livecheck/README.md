@@ -48,10 +48,11 @@ What the fake only guessed:
 What a run against the real API on 2026-12-05 established, with the `anthropic-beta: managed-agents-2026-04-01` header
 that the Go SDK this module pins (v2.17.0) sends for agents, vaults and credentials:
 
-- An `environment_variable` credential needs `networking`: the API refuses one without it. A change to the
-  provider, landing separately, makes it refuse such a credential itself, before any call.
+- An `environment_variable` credential needs `networking`: the API refuses a create without it, and keeps the
+  credential's networking when an update sends none. The provider now refuses such a credential itself, before any
+  call, and the fake API refuses the create too.
 - A vault holds one credential per MCP server URL: the API refuses a second credential in the same vault for a URL one
-  already holds (409 Conflict). The fake API does not enforce this yet; that change lands separately.
+  already holds (409 Conflict). The fake API refuses it the same way.
 - An agent's MCP server URL is returned by a GET of the agent.
 
 It also records the key's credential scope: its kind by prefix (a workspace API key, `sk-ant-api`; an Admin API key,
