@@ -407,12 +407,17 @@ func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) 
 }
 
 // mcpServerURLTaken refuses a credential whose MCP server URL another live
-// credential of the vault has, as the real API does on create: 409, "A
-// credential already exists for this MCP server URL." (the error type is a
-// guess; the API's was not recorded). The URLs are compared as sent. An update
-// cannot change a credential's URL (immutableOnUpdate), so only a create is
-// checked. A deleted credential frees its URL; an archived one is not
-// distinguished, as the provider deletes credentials and never archives them.
+// credential of the vault has, on create: 409, "A credential already exists
+// for this MCP server URL." A run against the real API established only that
+// status and message, for a second credential with the same URL in a vault.
+// An update cannot change a credential's URL (immutableOnUpdate), so only a
+// create is checked.
+//
+// Assumed, not established by that run: the error type (conflict_error); that
+// the rule holds across auth types (a static bearer and an OAuth credential);
+// that URLs are compared exactly as sent; that a deleted credential frees its
+// URL; and that an archived one still holds it (the fake does not tell them
+// apart; the provider deletes credentials and never archives them).
 // Callers hold s.mu.
 func (s *Server) mcpServerURLTaken(vault string, in map[string]any) *apiError {
 	auth, _ := in["auth"].(map[string]any)
