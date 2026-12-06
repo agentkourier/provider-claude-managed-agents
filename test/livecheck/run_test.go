@@ -13,12 +13,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
 	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
@@ -336,5 +339,27 @@ func TestSetupOwnsANamespaceItsFailedCreateMade(t *testing.T) {
 		if err == nil || owned != tc.owned {
 			t.Errorf("label %q: setup = owned %t, %v; want owned %t and the create's error", tc.label, owned, err, tc.owned)
 		}
+	}
+}
+
+// client-go's klog lines and controller-runtime's log lines go through the
+// run's scrubber, not straight to stderr.
+func TestLogsAreScrubbed(t *testing.T) {
+	t.Cleanup(func() {
+		klog.ClearLogger()
+		ctrllog.SetLogger(logr.Discard())
+	})
+	const secret = "fake-token-6666-6666"
+	var out bytes.Buffer
+	routeLogs(newScrubber(&out, secret))
+	klog.Infof("Waited before sending request near %s due to client-side throttling", secret)
+	ctrllog.Log.Info("a controller-runtime line", "value", secret)
+	for _, want := range []string{"Waited before sending request near [redacted]", "a controller-runtime line"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the scrubbed output does not hold %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), secret) {
+		t.Errorf("the output shows the secret:\n%s", out.String())
 	}
 }

@@ -46,7 +46,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
+	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
 )
@@ -97,6 +100,10 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 	// Secret's data shows them in base64. It learns the secrets as the run
 	// makes or reads them.
 	out := newScrubber(e.out)
+	// client-go logs through klog (client-side throttling, say), and
+	// controller-runtime through its own logger, to stderr by default: both
+	// go through out instead, before any client is made.
+	routeLogs(out)
 	// A panic outside the checks (which record their own) still unwinds
 	// through the run's cleanup; it is then printed through out, not by the
 	// runtime, and the run exits 1.
@@ -170,6 +177,20 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 		return 1
 	}
 	return 0
+}
+
+// routeLogs sends klog's lines, and controller-runtime's, to w, one line a
+// write, in place of stderr.
+func routeLogs(w io.Writer) {
+	logger := funcr.New(func(prefix, args string) {
+		if prefix != "" {
+			_, _ = fmt.Fprintf(w, "log: %s: %s\n", prefix, args)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "log: %s\n", args)
+	}, funcr.Options{})
+	klog.SetLogger(logger)
+	ctrllog.SetLogger(logger)
 }
 
 // runSecrets is what the run's output must never show: the key, the made-up
