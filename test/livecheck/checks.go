@@ -199,38 +199,48 @@ func (l *livecheck) agentMCPUndeclared(ctx context.Context) {
 	})
 }
 
-// credentialAuthTypes: a credential of each auth type is created and settles;
-// what the API returns for each is recorded. For environment_variable it also
-// records injection_location as returned when the spec leaves it out, what a
-// create without networking does, and what dropping networking from a spec does.
-func (l *livecheck) credentialAuthTypes(ctx context.Context) {
-	group := "credential-auth-types"
-	limited := func() *v1alpha1.EnvironmentVariableNetworkingParameters {
-		return &v1alpha1.EnvironmentVariableNetworkingParameters{
-			Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{str("api.example.com")}},
-		}
-	}
-	envVar := func(networking *v1alpha1.EnvironmentVariableNetworkingParameters) *v1alpha1.AuthParameters {
-		return &v1alpha1.AuthParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableParameters{
-			SecretName: str("LIVECHECK_VALUE"), SecretValueWoSecretRef: selector(keyValue), SecretValueWoVersion: new(1.0),
-			Networking: networking,
-		}}
-	}
-	cases := []struct {
-		name string
-		auth *v1alpha1.AuthParameters
-	}{
-		{"static-bearer", staticBearer()},
+// authCase is one auth type's credential for credentialAuthTypes.
+type authCase struct {
+	name string
+	auth *v1alpha1.AuthParameters
+}
+
+// authTypeCases are the credentials of each auth type that
+// credentialAuthTypes makes, each with an MCP server URL of its own where its
+// type has one.
+func authTypeCases() []authCase {
+	return []authCase{
+		{"static-bearer", staticBearer(keyBearerURL)},
 		{"mcp-oauth", &v1alpha1.AuthParameters{McpOauth: &v1alpha1.McpOauthParameters{
-			AccessTokenWoSecretRef: selector(keyAccess), AccessTokenWoVersion: new(1.0), McpServerURLSecretRef: selector(keyMCPURL),
+			AccessTokenWoSecretRef: selector(keyAccess), AccessTokenWoVersion: new(1.0), McpServerURLSecretRef: selector(keyOAuthURL),
 			Refresh: &v1alpha1.RefreshParameters{
 				ClientID: str("livecheck-client"), RefreshTokenWoSecretRef: *selector(keyRefresh), RefreshTokenWoVersion: new(1.0),
 				TokenEndpointSecretRef: *selector(keyEndpoint),
 				TokenEndpointAuth:      &v1alpha1.TokenEndpointAuthParameters{None: &v1alpha1.TokenEndpointAuthNoneParameters{}},
 			},
 		}}},
-		{"environment-variable", envVar(limited())},
+		{"environment-variable", envVarAuth(&v1alpha1.EnvironmentVariableNetworkingParameters{
+			Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{str("api.example.com")}},
+		})},
 	}
+}
+
+// envVarAuth is an environment_variable credential's auth, its value from the
+// values Secret, with networking (nil for none).
+func envVarAuth(networking *v1alpha1.EnvironmentVariableNetworkingParameters) *v1alpha1.AuthParameters {
+	return &v1alpha1.AuthParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableParameters{
+		SecretName: str("LIVECHECK_VALUE"), SecretValueWoSecretRef: selector(keyValue), SecretValueWoVersion: new(1.0),
+		Networking: networking,
+	}}
+}
+
+// credentialAuthTypes: a credential of each auth type is created and settles;
+// what the API returns for each is recorded. For environment_variable it also
+// records injection_location as returned when the spec leaves it out, what a
+// create without networking does, and what dropping networking from a spec does.
+func (l *livecheck) credentialAuthTypes(ctx context.Context) {
+	group := "credential-auth-types"
+	cases := authTypeCases()
 	var wg sync.WaitGroup
 	for _, c := range cases {
 		wg.Go(func() { l.guard(group+"/"+c.name, func() { l.credentialAuthType(ctx, group, c.name, c.auth) }) })
@@ -238,7 +248,7 @@ func (l *livecheck) credentialAuthTypes(ctx context.Context) {
 	wg.Go(func() {
 		l.guard(group+"/environment-variable-without-networking", func() {
 			name := l.prefix + "-no-networking"
-			mg := l.newCredential(name, name, envVar(nil))
+			mg := l.newCredential(name, name, envVarAuth(nil))
 			start := time.Now()
 			l.rep.record(group+"/environment-variable-without-networking", start, l.withoutNetworking(ctx, mg))
 		})
@@ -428,6 +438,12 @@ func (l *livecheck) deletionProtection(ctx context.Context) {
 	})
 }
 
+// replacementCredential is the credential forcedReplacement makes in the
+// parent vault and then tries to move.
+func (l *livecheck) replacementCredential(name string) *v1alpha1.VaultCredential {
+	return l.newCredential(name, name, staticBearer(keyReplaceURL))
+}
+
 // forcedReplacement: moving a credential to another vault, which upstream can
 // only do by replacing it, is refused with Synced=False; across a poll the
 // credential is not written, stays in its vault, and no second one is made in
@@ -435,7 +451,7 @@ func (l *livecheck) deletionProtection(ctx context.Context) {
 func (l *livecheck) forcedReplacement(ctx context.Context) {
 	name := l.prefix + "-replace"
 	target := l.newVault(name+"-target", name+"-target")
-	mg := l.newCredential(name, name, staticBearer())
+	mg := l.replacementCredential(name)
 	var id, targetID string
 	l.steps(ctx, "forced-replacement", []step{
 		{"refused", func(ctx context.Context) error {

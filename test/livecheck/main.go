@@ -231,14 +231,17 @@ func newRun() (string, map[string]string, error) {
 	prefix := "livecheck-" + id[:8]
 	values := map[string]string{}
 	for key, format := range map[string]string{
-		keyToken:     "livecheck-token-%s",
-		keyMCPURL:    "https://mcp.example.com/" + prefix + "/credential-%s",
-		keyAgentURL:  "https://mcp.example.com/" + prefix + "/agent-%s",
-		keySeededURL: "https://mcp.example.com/" + prefix + "/seeded-%s",
-		keyAccess:    "livecheck-access-%s",
-		keyRefresh:   "livecheck-refresh-%s",
-		keyEndpoint:  "https://auth.example.com/" + prefix + "/token-%s",
-		keyValue:     "livecheck-value-%s",
+		keyToken:      "livecheck-token-%s",
+		keyKindURL:    "https://mcp.example.com/" + prefix + "/vaultcredential-%s",
+		keyBearerURL:  "https://mcp.example.com/" + prefix + "/static-bearer-%s",
+		keyOAuthURL:   "https://mcp.example.com/" + prefix + "/mcp-oauth-%s",
+		keyReplaceURL: "https://mcp.example.com/" + prefix + "/replace-%s",
+		keyAgentURL:   "https://mcp.example.com/" + prefix + "/agent-%s",
+		keySeededURL:  "https://mcp.example.com/" + prefix + "/seeded-%s",
+		keyAccess:     "livecheck-access-%s",
+		keyRefresh:    "livecheck-refresh-%s",
+		keyEndpoint:   "https://auth.example.com/" + prefix + "/token-%s",
+		keyValue:      "livecheck-value-%s",
 	} {
 		r, err := random()
 		if err != nil {

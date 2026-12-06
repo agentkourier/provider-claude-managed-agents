@@ -17,14 +17,21 @@ import (
 // credentials for anything, and are never printed; the scan for secrets looks
 // for each.
 const (
-	keyToken      = "token"
-	keyMCPURL     = "mcp-url"
-	keyAgentURL   = "agent-mcp-url"
-	keySeededURL  = "seeded-mcp-url"
-	keyAccess     = "access-token"
-	keyRefresh    = "refresh-token"
-	keyEndpoint   = "token-endpoint"
-	keyValue      = "secret-value"
+	keyToken     = "token"
+	keyAgentURL  = "agent-mcp-url"
+	keySeededURL = "seeded-mcp-url"
+	keyAccess    = "access-token"
+	keyRefresh   = "refresh-token"
+	keyEndpoint  = "token-endpoint"
+	keyValue     = "secret-value"
+	// Each credential the run makes in its parent vault has an MCP server URL
+	// of its own: the API refuses a second credential in a vault for a URL
+	// one already holds (409 Conflict).
+	keyKindURL    = "vaultcredential-mcp-url"
+	keyBearerURL  = "static-bearer-mcp-url"
+	keyOAuthURL   = "mcp-oauth-mcp-url"
+	keyReplaceURL = "replace-mcp-url"
+
 	mcpServerName = "tools"
 )
 
@@ -109,11 +116,11 @@ func (l *livecheck) newCredential(mrName, apiName string, auth *v1alpha1.AuthPar
 		}}}
 }
 
-// staticBearer is a static bearer credential's auth, with its token and MCP
-// URL from the values Secret.
-func staticBearer() *v1alpha1.AuthParameters {
+// staticBearer is a static bearer credential's auth, with its token and its
+// MCP server URL (under urlKey) from the values Secret.
+func staticBearer(urlKey string) *v1alpha1.AuthParameters {
 	return &v1alpha1.AuthParameters{StaticBearer: &v1alpha1.StaticBearerParameters{
-		TokenWoSecretRef: selector(keyToken), TokenWoVersion: new(1.0), McpServerURLSecretRef: selector(keyMCPURL),
+		TokenWoSecretRef: selector(keyToken), TokenWoVersion: new(1.0), McpServerURLSecretRef: selector(urlKey),
 	}}
 }
 
@@ -154,7 +161,7 @@ var kindCases = []kindCase{
 	{
 		kind: kCredential, adoptWrites: 1,
 		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
-			return l.newCredential(mrName, apiName, staticBearer())
+			return l.newCredential(mrName, apiName, staticBearer(keyKindURL))
 		},
 		edit: func(mg xpresource.Managed) {
 			c := mg.(*v1alpha1.VaultCredential)
