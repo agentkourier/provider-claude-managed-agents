@@ -23,9 +23,9 @@
 // namespace it made and archives or deletes every API object whose name starts
 // with the run's prefix. See README.md.
 //
-// With --fake it serves test/fakeapi itself and points the ProviderConfig at
-// it, so the flow runs with no API key; the provider must then run on the
-// host, where it can reach the fake.
+// With --fake it serves test/fakeapi itself and points the run's
+// ClusterProviderConfig at it, so the flow runs with no API key; the provider
+// must then run on the host, where it can reach the fake.
 package main
 
 import (
