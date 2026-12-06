@@ -36,13 +36,18 @@ v2 is required. There are no cluster-scoped managed resources.
 
 ### Tested with
 
-Not yet run in full against the real API. Two behaviours below come from a run against it: an environment variable
-credential's `networking`, and one credential per MCP server URL in a vault. The provider's end-to-end tests run in CI
+On 2026-12-06 the livecheck ([test/livecheck](test/livecheck/README.md)) passed all 49 of its checks against the real
+API, with the `anthropic-beta: managed-agents-2026-04-01` header that Go SDK v2.17.0 sends. The provider ran on the host,
+polling every 15 seconds, against a kind v0.33.0 cluster (Kubernetes v1.37.0) that held the CRDs. For each of the six
+kinds the run created an object and saw no write across three polls, changed one field and saw exactly one update,
+adopted the object by its external name, orphaned it and deleted it. It also covered MCP server URLs from a Secret,
+the refusal of undeclared MCP servers, the three credential auth types and their networking, deletion protection, a
+refused forced replacement, and a scan of the resources, events and provider log for the run's secrets. The beta API
+can change after that date. The provider's end-to-end tests run in CI
 against a fake API, in a kind cluster that holds the CRDs, with the provider running outside the cluster. CI installs
 kind v0.33.0 ([hack/ci/install-kind-tools.sh](hack/ci/install-kind-tools.sh)), whose default node image is
 `kindest/node:v1.37.0` (Kubernetes v1.37.0, as the kind v0.33.0 binary names it).
-The demo below, the first run of the provider from its own package and image, has not run yet. This line will name
-the real-API check's results once it has run.
+The demo below, the first run of the provider from its own package and image, has not run yet.
 
 ## Install
 
@@ -394,8 +399,9 @@ What admission cannot see:
 - **No event when an agent is archived outside the provider.** The provider treats an archived agent as gone, creates
   a new one and records its ID as the external name and in `status.atProvider.id`. It emits no event naming the old
   and new IDs.
-- **Real-API behaviour is unproven** (see Tested with). The fake API follows upstream's schema; responses from the real
-  API may still differ.
+- **Real-API behaviour is checked by one run** (see Tested with). The API is in beta; a later change to it can make
+  the provider loop or fail where that run passed. The fake API the CI tests use follows upstream's schema and what
+  that run found.
 
 ## Demo
 
