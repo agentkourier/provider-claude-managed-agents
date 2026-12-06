@@ -634,3 +634,30 @@ func TestCredentialMCPServerURLUniqueInVault(t *testing.T) {
 	c.okJSON("DELETE", path(vault)+"/"+first, nil)
 	c.okJSON("POST", path(vault), bearer(url))
 }
+
+// TestCredentialEnvironmentVariableNeedsNetworking: the API refuses to create
+// an environment variable credential without networking, with a 400 naming
+// auth.networking, and so does Seed; with networking it goes through.
+func TestCredentialEnvironmentVariableNeedsNetworking(t *testing.T) {
+	s, c := newClient(t)
+	vault := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
+	path := "/v1/vaults/" + vault + "/credentials"
+	for name, auth := range map[string]map[string]any{
+		"left out": {"type": "environment_variable", "secret_name": "E", "secret_value": "sv-one"},
+		"null":     {"type": "environment_variable", "secret_name": "E", "secret_value": "sv-one", "networking": nil},
+	} {
+		code, out := c.json("POST", path, map[string]any{"auth": auth})
+		e, _ := out["error"].(map[string]any)
+		if code != http.StatusBadRequest || e["type"] != "invalid_request_error" || e["message"] != "auth.networking: Field required" {
+			t.Errorf("networking %s: %d %v, want 400 invalid_request_error auth.networking: Field required", name, code, out)
+		}
+		if _, err := s.Seed(Credentials, vault, map[string]any{"auth": auth}); err == nil {
+			t.Errorf("Seed() with networking %s succeeded, want it refused", name)
+		}
+	}
+	if got := len(s.Objects(Credentials)); got != 0 {
+		t.Errorf("%d credentials after the refused creates, want 0", got)
+	}
+	c.okJSON("POST", path, map[string]any{"auth": map[string]any{"type": "environment_variable", "secret_name": "E",
+		"secret_value": "sv-one", "networking": map[string]any{"type": "unrestricted"}}})
+}

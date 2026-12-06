@@ -70,8 +70,14 @@ func applyBody(o *object, in map[string]any, create bool) error {
 				return invalid("display_name: field required")
 			}
 		case Credentials:
-			if _, ok := in["auth"].(map[string]any); !ok {
+			auth, ok := in["auth"].(map[string]any)
+			if !ok {
 				return invalid("auth: field required")
+			}
+			// The real API's answer, status, type and message, to an
+			// environment variable credential created without networking.
+			if auth["type"] == "environment_variable" && auth["networking"] == nil {
+				return invalid("auth.networking: Field required")
 			}
 		}
 	}

@@ -425,6 +425,8 @@ func (s *Server) mcpServerURLTaken(vault string, in map[string]any) *apiError {
 			continue
 		}
 		if held, _ := o.data["auth"].(map[string]any); held["mcp_server_url"] == url {
+			// The status and message are the real API's; the type
+			// conflict_error is a guess, as the live run did not record it.
 			return &apiError{http.StatusConflict, "conflict_error", "A credential already exists for this MCP server URL."}
 		}
 	}
