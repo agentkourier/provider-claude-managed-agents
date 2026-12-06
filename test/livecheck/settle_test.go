@@ -183,7 +183,7 @@ func TestNoSecretLeaksScansTheLog(t *testing.T) {
 func TestRefusedWithoutWrite(t *testing.T) {
 	refuse := func(i int, o *observation) {
 		if i >= 1 {
-			o.synced, o.syncedMessage = "False", "networking is required"
+			o.synced, o.syncedMessage = "False", "Networking is required"
 		}
 	}
 	for _, tc := range []struct {
@@ -193,6 +193,11 @@ func TestRefusedWithoutWrite(t *testing.T) {
 		want   string
 	}{
 		{name: "refused, no write", change: refuse},
+		{name: "refused for another cause", want: `does not name "networking"`, change: func(i int, o *observation) {
+			if i >= 1 {
+				o.synced, o.syncedMessage = "False", "cannot connect to the provider"
+			}
+		}},
 		{name: "refused, then written", want: "want no write", change: func(i int, o *observation) {
 			refuse(i, o)
 			if i >= 3 {
@@ -212,7 +217,7 @@ func TestRefusedWithoutWrite(t *testing.T) {
 			l := &livecheck{rep: newReport(io.Discard), t: fast}
 			obs := scripted(tc.change)
 			o0, _ := obs(context.Background())
-			err := l.refusedWithoutWrite(context.Background(), "what", obs, o0,
+			err := l.refusedWithoutWrite(context.Background(), "what", "networking", obs, o0,
 				func(context.Context) (string, error) { return "<held>", nil })
 			var le *loopError
 			switch {

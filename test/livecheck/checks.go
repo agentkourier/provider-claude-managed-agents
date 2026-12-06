@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -219,17 +220,18 @@ func authTypeCases() []authCase {
 				TokenEndpointAuth:      &v1alpha1.TokenEndpointAuthParameters{None: &v1alpha1.TokenEndpointAuthNoneParameters{}},
 			},
 		}}},
-		{"environment-variable", envVarAuth(&v1alpha1.EnvironmentVariableNetworkingParameters{
+		{"environment-variable", envVarAuth("LIVECHECK_VALUE_LIMITED", &v1alpha1.EnvironmentVariableNetworkingParameters{
 			Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{str("api.example.com")}},
 		})},
 	}
 }
 
-// envVarAuth is an environment_variable credential's auth, its value from the
-// values Secret, with networking (nil for none).
-func envVarAuth(networking *v1alpha1.EnvironmentVariableNetworkingParameters) *v1alpha1.AuthParameters {
+// envVarAuth is an environment_variable credential's auth for the variable
+// secretName, its value from the values Secret, with networking (nil for
+// none). Each credential in a vault names a variable of its own.
+func envVarAuth(secretName string, networking *v1alpha1.EnvironmentVariableNetworkingParameters) *v1alpha1.AuthParameters {
 	return &v1alpha1.AuthParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableParameters{
-		SecretName: str("LIVECHECK_VALUE"), SecretValueWoSecretRef: selector(keyValue), SecretValueWoVersion: new(1.0),
+		SecretName: str(secretName), SecretValueWoSecretRef: selector(keyValue), SecretValueWoVersion: new(1.0),
 		Networking: networking,
 	}}
 }
@@ -247,8 +249,7 @@ func (l *livecheck) credentialAuthTypes(ctx context.Context) {
 	}
 	wg.Go(func() {
 		l.guard(group+"/environment-variable-without-networking", func() {
-			name := l.prefix + "-no-networking"
-			mg := l.newCredential(name, name, envVarAuth(nil))
+			mg := l.noNetworkingCredential()
 			start := time.Now()
 			l.rep.record(group+"/environment-variable-without-networking", start, l.withoutNetworking(ctx, mg))
 		})
@@ -315,7 +316,7 @@ func (l *livecheck) networkingDropped(ctx context.Context, mg *v1alpha1.VaultCre
 	if err := change(ctx, l.kube, mg, func() { mg.Spec.ForProvider.Auth.EnvironmentVariable.Networking = nil }); err != nil {
 		return err
 	}
-	return l.refusedWithoutWrite(ctx, "networking dropped from an environment_variable spec", obs, o0,
+	return l.refusedWithoutWrite(ctx, "networking dropped from an environment_variable spec", "networking", obs, o0,
 		func(ctx context.Context) (string, error) {
 			obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, id)
 			if err != nil {
@@ -328,11 +329,12 @@ func (l *livecheck) networkingDropped(ctx context.Context, mg *v1alpha1.VaultCre
 
 // refusedWithoutWrite passes when a change the API cannot take (the API
 // refuses an environment_variable credential without networking) is refused:
-// Synced=False, and across a poll no update and the object unchanged. Anything
+// Synced=False with a message that names want (in any case), and across a
+// poll no update and the object unchanged. Anything
 // else fails, and is recorded under what: an update that settles (with the
 // networking the API then holds, from held), no update and no refusal, or a
 // loop when the provider keeps writing.
-func (l *livecheck) refusedWithoutWrite(ctx context.Context, what string, obs observer, o0 observation,
+func (l *livecheck) refusedWithoutWrite(ctx context.Context, what, want string, obs observer, o0 observation,
 	held func(context.Context) (string, error)) error {
 	var last observation
 	quiet := time.Now().Add(3 * l.t.poll)
@@ -349,6 +351,9 @@ func (l *livecheck) refusedWithoutWrite(ctx context.Context, what string, obs ob
 	}
 	if last.synced == "False" && last.updates == o0.updates {
 		l.rep.note(what, "refused: %s", last.syncedMessage)
+		if !strings.Contains(strings.ToLower(last.syncedMessage), strings.ToLower(want)) {
+			return fmt.Errorf("the resource was Synced=False, but its message does not name %q: %s", want, last.syncedMessage)
+		}
 		if err := onePoll(ctx, l.t, obs); err != nil {
 			return err
 		}
@@ -458,6 +463,13 @@ func (l *livecheck) deletionProtection(ctx context.Context) {
 			return l.kept(ctx, kVault, "", id)
 		}},
 	})
+}
+
+// noNetworkingCredential is the environment_variable credential, without
+// networking, that credentialAuthTypes makes in the parent vault.
+func (l *livecheck) noNetworkingCredential() *v1alpha1.VaultCredential {
+	name := l.prefix + "-no-networking"
+	return l.newCredential(name, name, envVarAuth("LIVECHECK_VALUE_NO_NETWORKING", nil))
 }
 
 // replacementCredential is the credential forcedReplacement makes in the

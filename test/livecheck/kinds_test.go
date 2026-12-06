@@ -10,8 +10,8 @@ import (
 )
 
 // No two of the credentials the run makes in its parent vault share an MCP
-// server URL: the API refuses a second credential in a vault for a URL one
-// already holds. An adoption's second resource shares its first's object, so
+// server URL, as the API refuses a second credential in a vault for a URL one
+// already holds; nor do two environment_variable ones name one variable. An adoption's second resource shares its first's object, so
 // it is not a credential of its own.
 func TestCredentialsHaveTheirOwnMCPURLs(t *testing.T) {
 	_, values, err := newRun()
@@ -28,9 +28,9 @@ func TestCredentialsHaveTheirOwnMCPURLs(t *testing.T) {
 	for _, c := range authTypeCases() {
 		creds = append(creds, l.newCredential(c.name, c.name, c.auth))
 	}
-	creds = append(creds, l.replacementCredential("replace"))
+	creds = append(creds, l.replacementCredential("replace"), l.noNetworkingCredential())
 
-	urls := map[string]string{}
+	urls, envNames := map[string]string{}, map[string]string{}
 	for _, c := range creds {
 		if ref := c.Spec.ForProvider.VaultIDRef; ref == nil || ref.Name != l.parentVaultMR {
 			t.Errorf("%s is not in the parent vault", c.Name)
@@ -42,6 +42,13 @@ func TestCredentialsHaveTheirOwnMCPURLs(t *testing.T) {
 			key = a.StaticBearer.McpServerURLSecretRef.Key
 		case a.McpOauth != nil:
 			key = a.McpOauth.McpServerURLSecretRef.Key
+		case a.EnvironmentVariable != nil:
+			name := *a.EnvironmentVariable.SecretName
+			if other, ok := envNames[name]; ok {
+				t.Errorf("%s and %s name the same environment variable, %s, in the parent vault", other, c.Name, name)
+			}
+			envNames[name] = c.Name
+			continue
 		default:
 			continue
 		}
@@ -57,5 +64,8 @@ func TestCredentialsHaveTheirOwnMCPURLs(t *testing.T) {
 	}
 	if len(urls) != 4 {
 		t.Errorf("%d credentials with an MCP server URL, want 4 (the kind's, static bearer, MCP OAuth, replacement)", len(urls))
+	}
+	if len(envNames) != 2 {
+		t.Errorf("%d environment_variable credentials, want 2 (with and without networking)", len(envNames))
 	}
 }
