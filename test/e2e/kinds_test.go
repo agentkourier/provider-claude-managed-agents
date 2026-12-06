@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
+	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/v1beta1"
 	"github.com/agentkourier/provider-claude-managed-agents/test/fakeapi"
 )
 
@@ -60,8 +61,11 @@ func (kc kindCase) mr(t *testing.T, name string) xpresource.Managed {
 
 func meta(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: e2e.ns} }
 
+// spec names the run's ClusterProviderConfig, which setupNamespace makes.
 func spec() xpv2.ManagedResourceSpec {
-	return xpv2.ManagedResourceSpec{ProviderConfigReference: &xpv2.ProviderConfigReference{Kind: "ProviderConfig", Name: providerConf}}
+	return xpv2.ManagedResourceSpec{ProviderConfigReference: &xpv2.ProviderConfigReference{
+		Kind: v1beta1.ClusterProviderConfigKind, Name: e2e.ns,
+	}}
 }
 
 // field returns a top-level field of an object in the fake.
