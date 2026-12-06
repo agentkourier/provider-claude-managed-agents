@@ -161,7 +161,11 @@ spec:
       key: credentials
 ```
 
-A ClusterProviderConfig reads its Secret from the namespace `secretRef` names, and may use any `source`. Any managed
+A ClusterProviderConfig reads its Secret from the namespace `secretRef` names. Its `source` may be `Secret`,
+`Environment` (the provider pod's environment variable `env.name`) or `Filesystem` (the file at `fs.path` in the
+provider pod), each holding the credentials JSON above. `None` reads no credentials and is refused as empty
+(`cannot parse credentials: empty`), and `InjectedIdentity` as a source with no handler (`no extraction handler
+registered for source: InjectedIdentity`). Both refusals show in `Synced=False`, and no API call is made. Any managed
 resource in any namespace can name it, and one named `default` is what a resource without `providerConfigRef` uses: a
 team that may create these resources in its namespace can then act on that ClusterProviderConfig's workspace.
 
