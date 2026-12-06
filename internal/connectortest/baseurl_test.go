@@ -35,16 +35,16 @@ type seenRequest struct {
 }
 
 // guardTransport stands in for http.DefaultTransport, which upstream wraps
-// for its client. A request to the API's default address goes to the fake
-// API at fake, when set, and is refused otherwise; a request to a loopback
-// address (the fake API, the trap) goes through; anything else is refused. No
-// request leaves the machine.
+// for its client. A request to the API's default address (its scheme and
+// host) goes to the fake API at fake, when set, and is refused otherwise; a
+// plain http request to a loopback address (the fake API, the trap) goes
+// through; anything else is refused. No request leaves the machine.
 type guardTransport struct {
-	t           *testing.T
-	defaultHost string
-	next        http.RoundTripper
-	mu          sync.Mutex
-	fake        *url.URL
+	t    *testing.T
+	def  *url.URL
+	next http.RoundTripper
+	mu   sync.Mutex
+	fake *url.URL
 }
 
 func (g *guardTransport) routeDefaultTo(fake *url.URL) {
@@ -57,7 +57,7 @@ func (g *guardTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	g.mu.Lock()
 	fake := g.fake
 	g.mu.Unlock()
-	if r.URL.Host == g.defaultHost {
+	if r.URL.Scheme == g.def.Scheme && r.URL.Host == g.def.Host {
 		if fake == nil {
 			g.t.Errorf("a request went to the default address, %s %s", r.Method, r.URL)
 			return nil, errors.New("guardTransport: refused a request to the default address")
@@ -71,10 +71,10 @@ func (g *guardTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		out.URL.Scheme, out.URL.Host = fake.Scheme, fake.Host
 		return g.next.RoundTrip(out)
 	}
-	if host, _, err := net.SplitHostPort(r.URL.Host); err == nil && net.ParseIP(host).IsLoopback() {
+	if host, _, err := net.SplitHostPort(r.URL.Host); err == nil && r.URL.Scheme == "http" && net.ParseIP(host).IsLoopback() {
 		return g.next.RoundTrip(r)
 	}
-	g.t.Errorf("a request went to %s, neither the default address nor a loopback one", r.URL.Host)
+	g.t.Errorf("a request went to %s://%s, neither the default address nor plain http to a loopback one", r.URL.Scheme, r.URL.Host)
 	return nil, errors.New("guardTransport: refused a request off the machine")
 }
 
@@ -103,7 +103,7 @@ func TestTheEnvironmentNeverMovesRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	guard := &guardTransport{t: t, defaultHost: def.Host, next: http.DefaultTransport}
+	guard := &guardTransport{t: t, def: def, next: http.DefaultTransport}
 	saved := http.DefaultTransport
 	http.DefaultTransport = guard
 	t.Cleanup(func() { http.DefaultTransport = saved })
