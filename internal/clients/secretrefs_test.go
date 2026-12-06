@@ -292,12 +292,12 @@ func TestCheckSkillFiles(t *testing.T) {
 // TestCheckCredentialNetworking: an environment variable credential whose
 // spec sets no networking, networking with neither or both of unrestricted
 // and limited, or limited with no allowed hosts, is refused, naming the field,
-// unless it is being deleted. Until the object is created, networking from
-// spec.forProvider and spec.initProvider counts together, as Upjet merges
-// them; once it is created, forProvider's networking is judged alone, as
-// Upjet takes the fields only initProvider declares from the object. An
-// environment variable only in spec.initProvider is not checked once the
-// object is created.
+// unless it is being deleted. Networking that spec.forProvider declares is
+// judged on its own, before and after the object is created, as Upjet takes
+// the fields only initProvider declares from the object once it exists;
+// before then, networking from both is also judged merged, as Upjet merges
+// them for the create. Networking only spec.initProvider declares counts
+// until the object is created, and is not checked after.
 func TestCheckCredentialNetworking(t *testing.T) {
 	limited := &v1alpha1.EnvironmentVariableNetworkingParameters{
 		Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{new("api.example.test")}},
@@ -315,6 +315,9 @@ func TestCheckCredentialNetworking(t *testing.T) {
 		deleted bool
 		// want is what the refusal says; empty wants no error.
 		want string
+		// own: the refusal says forProvider's networking must be complete
+		// on its own.
+		own bool
 	}{
 		{name: "limited", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: limited}},
 		{name: "unrestricted", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: unrestricted}},
@@ -337,24 +340,34 @@ func TestCheckCredentialNetworking(t *testing.T) {
 			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{}}}},
 		{name: "limited with empty allowedHosts", want: forField + noHosts, forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
 			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{}}}}},
-		{name: "limited, allowedHosts from initProvider, merged",
+		{name: "limited, allowedHosts only in initProvider", want: forField + noHosts, own: true,
 			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
 				Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{}}},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Limited: &v1alpha1.NetworkingLimitedInitParameters{AllowedHosts: []*string{new("api.example.test")}}}}},
+		{name: "limited, allowedHosts only in initProvider, created", created: true, want: forField + noHosts, own: true,
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
+				Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{}}},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Limited: &v1alpha1.NetworkingLimitedInitParameters{AllowedHosts: []*string{new("api.example.test")}}}}},
+		// Judged merged too before the create: Upjet would send
+		// unrestricted alone. Once created, initProvider's unrestricted
+		// comes from the object, so forProvider's networking stands.
+		{name: "both, one from initProvider, created", created: true,
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: limited},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
 		{name: "only in initProvider, limited without allowedHosts", want: initField + noHosts,
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Limited: &v1alpha1.NetworkingLimitedInitParameters{}}}},
-		// Once created, the fields only initProvider declares come from the
-		// object, so they do not count.
-		{name: "empty networking, the variant from initProvider, created", created: true, want: forField + neither,
+		{name: "empty networking, the variant from initProvider, created", created: true, want: forField + neither, own: true,
 			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
 		{name: "no networking in forProvider, initProvider's empty one, created", created: true,
 			forEnv:  &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{}}},
-		{name: "empty networking, the variant from initProvider, merged",
+		{name: "empty networking, the variant from initProvider", want: forField + neither, own: true,
 			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
@@ -415,6 +428,9 @@ func TestCheckCredentialNetworking(t *testing.T) {
 				wants = append(wants, "sends no networking", "every poll")
 			case strings.HasSuffix(tc.want, noHosts):
 				wants = append(wants, "unverified")
+			}
+			if tc.own {
+				wants = append(wants, "must be complete on its own")
 			}
 			for _, want := range wants {
 				if !strings.Contains(err.Error(), want) {

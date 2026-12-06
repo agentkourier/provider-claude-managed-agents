@@ -113,13 +113,17 @@ func checkSkillFiles(mg resource.Managed) error {
 //   - limited with no allowed hosts, or an empty list. Upstream sends limited
 //     with no hosts; what the API does with that is unverified.
 //
-// Until the object is created, networking from spec.forProvider and
-// spec.initProvider counts together, as Upjet merges them. Once it is created
-// (has an external name, as checkSecretRefs counts it), Upjet takes the
-// fields only spec.initProvider declares from the object: forProvider's
-// networking is judged alone, and when forProvider declares none but
-// initProvider does, or the environment variable is only in initProvider,
-// the networking is the object's and is not checked.
+// Networking that spec.forProvider declares is judged on its own, before and
+// after the object is created: once it exists (has an external name, as
+// checkSecretRefs counts it), Upjet takes the fields only spec.initProvider
+// declares from the object, so initProvider cannot complete forProvider's
+// networking, and judging it alone before the create too keeps a spec from
+// passing until the create and failing after. Before the create, Upjet merges
+// the two, so the merged networking is judged as well: forProvider's limited
+// with initProvider's unrestricted would be sent as unrestricted alone. When
+// spec.forProvider declares no networking, spec.initProvider's counts until
+// the object is created; after that it is the object's and is not checked,
+// nor is an environment variable only spec.initProvider declares.
 func checkCredentialNetworking(mg resource.Managed) error {
 	c, ok := mg.(*v1alpha1.VaultCredential)
 	if !ok {
@@ -143,64 +147,86 @@ func checkCredentialNetworking(mg resource.Managed) error {
 	default:
 		return nil
 	}
-	var n networkingView
-	if forEnv != nil {
-		n.addFor(forEnv.Networking)
-	}
-	if initEnv != nil && initEnv.Networking != nil {
-		if exists {
-			if forEnv.Networking == nil {
-				return nil
-			}
-		} else {
-			n.addInit(initEnv.Networking)
+	var forNet networkingView
+	if forEnv != nil && forEnv.Networking != nil {
+		n := forEnv.Networking
+		var hosts []*string
+		if n.Limited != nil {
+			hosts = n.Limited.AllowedHosts
 		}
+		forNet = viewOf(n.Unrestricted != nil, n.Limited != nil, hosts)
 	}
-	ns, name := c.GetNamespace(), c.GetName()
+	var initNet networkingView
+	if initEnv != nil && initEnv.Networking != nil {
+		n := initEnv.Networking
+		var hosts []*string
+		if n.Limited != nil {
+			hosts = n.Limited.AllowedHosts
+		}
+		initNet = viewOf(n.Unrestricted != nil, n.Limited != nil, hosts)
+	}
+	what := fmt.Sprintf("VaultCredential %s/%s: %s", c.GetNamespace(), c.GetName(), field)
 	switch {
-	case !n.set:
-		return fmt.Errorf("VaultCredential %s/%s: %s sets no networking, in spec.forProvider or spec.initProvider; "+
-			"the API requires networking for an environment variable credential, so nothing is sent until it is set "+
-			"(networking.unrestricted, or networking.limited.allowedHosts)", ns, name, field)
-	case !n.unrestricted && !n.limited:
-		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets neither unrestricted nor limited; upstream then "+
-			"sends no networking, which the API refuses on a create and leaves as it was on an update, so the credential "+
-			"would be updated on every poll; nothing is sent until exactly one is set", ns, name, field)
-	case n.unrestricted && n.limited:
-		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets both unrestricted and limited; upstream then "+
-			"sends unrestricted alone and drops limited.allowedHosts, so the secret could be sent to any host; nothing "+
-			"is sent until exactly one is set", ns, name, field)
-	case n.limited && !n.hosts:
-		return fmt.Errorf("VaultCredential %s/%s: %s.networking.limited sets no allowedHosts; upstream then sends "+
-			"limited with no hosts, and what the API does with that is unverified; nothing is sent until allowedHosts "+
-			"names at least one host", ns, name, field)
+	case forNet.set:
+		own := ""
+		if initNet.set {
+			own = "; spec.forProvider's networking must be complete on its own, as spec.initProvider can only supply " +
+				"networking that spec.forProvider leaves out entirely"
+		}
+		if err := forNet.check(what, own); err != nil {
+			return err
+		}
+		if !exists {
+			return forNet.merge(initNet).check(what, "")
+		}
+		return nil
+	case exists && initNet.set:
+		return nil
+	default:
+		return initNet.check(what, "")
 	}
-	return nil
 }
 
-// networkingView is what a credential's networking declares, across
-// spec.forProvider and spec.initProvider as Upjet merges them.
+// networkingView is what a credential's networking declares.
 type networkingView struct {
 	set, unrestricted, limited, hosts bool
 }
 
-func (v *networkingView) addFor(n *v1alpha1.EnvironmentVariableNetworkingParameters) {
-	if n == nil {
-		return
-	}
-	v.set = true
-	v.unrestricted = v.unrestricted || n.Unrestricted != nil
-	if n.Limited != nil {
-		v.limited = true
-		v.hosts = v.hosts || len(n.Limited.AllowedHosts) > 0
+// viewOf returns the view of a declared networking: whether it declares
+// unrestricted and limited, and limited's allowed hosts.
+func viewOf(unrestricted, limited bool, hosts []*string) networkingView {
+	return networkingView{set: true, unrestricted: unrestricted, limited: limited, hosts: limited && len(hosts) > 0}
+}
+
+// merge returns the networking v and o declare together, as Upjet merges
+// spec.forProvider and spec.initProvider.
+func (v networkingView) merge(o networkingView) networkingView {
+	return networkingView{
+		set: v.set || o.set, unrestricted: v.unrestricted || o.unrestricted,
+		limited: v.limited || o.limited, hosts: v.hosts || o.hosts,
 	}
 }
 
-func (v *networkingView) addInit(n *v1alpha1.EnvironmentVariableNetworkingInitParameters) {
-	v.set = true
-	v.unrestricted = v.unrestricted || n.Unrestricted != nil
-	if n.Limited != nil {
-		v.limited = true
-		v.hosts = v.hosts || len(n.Limited.AllowedHosts) > 0
+// check returns the refusal of v's networking, if it is refused, starting
+// with what and ending with suffix.
+func (v networkingView) check(what, suffix string) error {
+	switch {
+	case !v.set:
+		return fmt.Errorf("%s sets no networking, in spec.forProvider or spec.initProvider; the API requires networking "+
+			"for an environment variable credential, so nothing is sent until it is set (networking.unrestricted, or "+
+			"networking.limited.allowedHosts)", what)
+	case !v.unrestricted && !v.limited:
+		return fmt.Errorf("%s.networking sets neither unrestricted nor limited; upstream then sends no networking, which "+
+			"the API refuses on a create and leaves as it was on an update, so the credential would be updated on every "+
+			"poll; nothing is sent until exactly one is set%s", what, suffix)
+	case v.unrestricted && v.limited:
+		return fmt.Errorf("%s.networking sets both unrestricted and limited; upstream then sends unrestricted alone and "+
+			"drops limited.allowedHosts, so the secret could be sent to any host; nothing is sent until exactly one is "+
+			"set%s", what, suffix)
+	case v.limited && !v.hosts:
+		return fmt.Errorf("%s.networking.limited sets no allowedHosts; upstream then sends limited with no hosts, and "+
+			"what the API does with that is unverified; nothing is sent until allowedHosts names at least one host%s",
+			what, suffix)
 	}
+	return nil
 }

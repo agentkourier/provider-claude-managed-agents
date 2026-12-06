@@ -277,12 +277,14 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   - `limited` names at least one host in `allowedHosts` (`... sets no allowedHosts`). Upstream would send `limited`
     with no hosts; what the API does with that has not been checked.
 
-  Until the object exists (has an external name), `networking` in `spec.forProvider` and `spec.initProvider` counts
-  together. Once it exists, the provider takes the fields only `spec.initProvider` declares from the object, so
-  `spec.forProvider`'s `networking` is checked alone, and `networking` (or the whole environment variable) declared
-  only in `spec.initProvider` is not checked. The provider does not check that `secretName` and
-  `secretValueWoSecretRef` (upstream's `secret_name` and `secret_value_wo`) are declared, which upstream's validator
-  also requires and the CRD does not: a spec without them is sent, and only the API can refuse it.
+  When `spec.forProvider` declares `networking`, it must be complete on its own, before and after the object is
+  created: once the object exists (has an external name), the provider takes the fields only `spec.initProvider`
+  declares from the object, so `spec.initProvider` can only supply `networking` that `spec.forProvider` leaves out
+  entirely. Before the create, the two together are checked as well, as the create sends them merged. `networking`
+  (or the whole environment variable) declared only in `spec.initProvider` is checked until the object exists, and
+  not after. The provider does not check that `secretName` and `secretValueWoSecretRef` (upstream's `secret_name` and
+  `secret_value_wo`) are declared, which upstream's validator also requires and the CRD does not: a spec without them
+  is sent, and only the API can refuse it.
 - **A change upstream can make only by replacing the object**, such as a VaultCredential's `vaultId` or an
   environment variable credential's `secretName`. The provider refuses it (`diff contains fields that require resource
   replacement`) and leaves the object as it is. To replace an object, delete the resource and create a new one.

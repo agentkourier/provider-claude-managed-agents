@@ -117,21 +117,55 @@ func TestNetworkingNeitherVariantSendsNone(t *testing.T) {
 }
 
 // TestNetworkingTakenOutUpdatesEveryPoll: a credential whose spec drops its
-// networking is updated on every poll, as the API keeps the networking an
-// update sends null for. The pre-flight check refuses that spec.
+// networking, or empties it of both variants, is updated on every poll, as
+// the API keeps the networking an update sends null for, or none. The
+// pre-flight check refuses those specs.
 func TestNetworkingTakenOutUpdatesEveryPoll(t *testing.T) {
-	h, api, c := variableHarness(t, &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: limitedTo("api.example.test")}, false)
-	if got := h.poll(); got != "create" {
-		t.Fatalf("first poll: %s, want create", got)
+	for _, tc := range []struct {
+		name string
+		net  *v1alpha1.EnvironmentVariableNetworkingParameters
+	}{
+		{name: "networking taken out"},
+		{name: "networking emptied", net: &v1alpha1.EnvironmentVariableNetworkingParameters{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, api, c := variableHarness(t, &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: limitedTo("api.example.test")}, false)
+			if got := h.poll(); got != "create" {
+				t.Fatalf("first poll: %s, want create", got)
+			}
+			h.settle(apiWrites{api})
+			c.Spec.ForProvider.Auth.EnvironmentVariable.Networking = tc.net
+			for i := range 3 {
+				if got := h.poll(); got != "update" {
+					t.Fatalf("poll %d after the change: %s, want update", i, got)
+				}
+			}
+			if net := storedNetworking(api, meta.GetExternalName(c)); net["type"] != "limited" {
+				t.Errorf("networking after the updates = %v, want the limited one kept", net)
+			}
+		})
 	}
-	h.settle(apiWrites{api})
-	c.Spec.ForProvider.Auth.EnvironmentVariable.Networking = nil
-	for i := range 3 {
-		if got := h.poll(); got != "update" {
-			t.Fatalf("poll %d after networking was taken out: %s, want update", i, got)
-		}
+}
+
+// TestNetworkingSplitAcrossSpecsRefusedBeforeCreate: limited networking in
+// spec.forProvider whose allowed hosts are only in spec.initProvider is
+// refused at the first Connect, before anything is created. Upjet would
+// create it with the merged hosts, but once the object exists it takes the
+// hosts only initProvider declares from the object, so the check judges
+// forProvider's networking alone from the start rather than strand a created
+// credential at Synced=False.
+func TestNetworkingSplitAcrossSpecsRefusedBeforeCreate(t *testing.T) {
+	h, api, c := variableHarness(t, &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: limitedTo()}, true)
+	c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableInitParameters{
+		Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+			Limited: &v1alpha1.NetworkingLimitedInitParameters{AllowedHosts: []*string{new("api.example.test")}},
+		},
+	}}
+	if _, err := h.conn.Connect(context.Background(), h.mg); err == nil ||
+		!strings.Contains(err.Error(), "must be complete on its own") {
+		t.Fatalf("Connect() error = %v, want the refusal", err)
 	}
-	if net := storedNetworking(api, meta.GetExternalName(c)); net["type"] != "limited" {
-		t.Errorf("networking after the updates = %v, want the limited one kept", net)
+	if got, objs := api.Writes(fakeapi.Credentials), api.Objects(fakeapi.Credentials); got != 0 || len(objs) != 0 {
+		t.Errorf("%d credential writes and %d credentials, want none", got, len(objs))
 	}
 }

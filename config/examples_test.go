@@ -340,8 +340,9 @@ func walkSchema(s apiextensionsv1.JSONSchemaProps, path string, fn func(string, 
 // content; every environment variable VaultCredential sets networking, with
 // exactly one of unrestricted and limited, and allowed hosts for limited; and
 // every ProviderConfig and Vault a resource refers to is in the set. It also
-// checks each set holds the kinds it is for. The examples create their
-// objects, so networking from forProvider and initProvider counts together.
+// checks each set holds the kinds it is for. Networking forProvider declares
+// must be complete on its own, and merged with initProvider's, as the
+// examples create their objects.
 func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 	for _, set := range exampleSets {
 		t.Run(set.dir, func(t *testing.T) {
@@ -412,29 +413,24 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 				if e.kind() == "VaultCredential" {
 					forEnv := nested(specObj, "forProvider", "auth", "environmentVariable")
 					initEnv := nested(specObj, "initProvider", "auth", "environmentVariable")
-					var set, hosts bool
-					variants := map[string]bool{}
-					for _, at := range []string{"forProvider", "initProvider"} {
-						n, ok := nested(specObj, at, "auth", "environmentVariable", "networking").(map[string]any)
-						set = set || ok
-						for _, v := range []string{"unrestricted", "limited"} {
-							if n[v] != nil {
-								variants[v] = true
-							}
-						}
-						if h, _ := nested(n, "limited", "allowedHosts").([]any); len(h) > 0 {
-							hosts = true
-						}
-					}
+					forNet, forSet := nested(specObj, "forProvider", "auth", "environmentVariable", "networking").(map[string]any)
+					initNet, initSet := nested(specObj, "initProvider", "auth", "environmentVariable", "networking").(map[string]any)
+					var problems []string
 					switch {
 					case forEnv == nil && initEnv == nil:
-					case !set:
-						t.Errorf("%s: auth.environmentVariable sets no networking, which the provider refuses", e)
-					case len(variants) != 1:
-						t.Errorf("%s: auth.environmentVariable.networking sets %d of unrestricted and limited, not exactly one, which the provider refuses",
-							e, len(variants))
-					case variants["limited"] && !hosts:
-						t.Errorf("%s: auth.environmentVariable.networking.limited sets no allowedHosts, which the provider refuses", e)
+					case !forSet && !initSet:
+						problems = append(problems, "sets no networking")
+					case forSet:
+						// forProvider's networking must be complete on its
+						// own, and the two merged too.
+						problems = append(problems, networkingProblem(forNet), networkingProblem(forNet, initNet))
+					default:
+						problems = append(problems, networkingProblem(initNet))
+					}
+					for _, p := range problems {
+						if p != "" {
+							t.Errorf("%s: auth.environmentVariable %s, which the provider refuses", e, p)
+						}
 					}
 				}
 			}
@@ -444,6 +440,30 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// networkingProblem says what the provider refuses in the networking nets
+// declare together, or "" if nothing.
+func networkingProblem(nets ...map[string]any) string {
+	var hosts bool
+	variants := map[string]bool{}
+	for _, n := range nets {
+		for _, v := range []string{"unrestricted", "limited"} {
+			if n[v] != nil {
+				variants[v] = true
+			}
+		}
+		if h, _ := nested(n, "limited", "allowedHosts").([]any); len(h) > 0 {
+			hosts = true
+		}
+	}
+	switch {
+	case len(variants) != 1:
+		return fmt.Sprintf("networking sets %d of unrestricted and limited, not exactly one", len(variants))
+	case variants["limited"] && !hosts:
+		return "networking.limited sets no allowedHosts"
+	}
+	return ""
 }
 
 type ref struct{ field, name, key string }
