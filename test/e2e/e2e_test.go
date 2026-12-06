@@ -105,7 +105,7 @@ func TestE2E(t *testing.T) {
 		if kindSelected(fakeapi.Credentials) {
 			// A credential with a write-only token alive across the
 			// restarts: the restarted provider must not send it again.
-			settle(t, ready(t, create(t, newCredential("restart-survivor", tokenSecret))))
+			settle(t, ready(t, create(t, credentialCase.mr(t, "restart-survivor"))))
 		}
 		quiet := settledWrites(t)
 		t.Run("restart-mid-create", restartMidCreate)
@@ -177,7 +177,7 @@ func kindSelected(k fakeapi.Kind) bool {
 
 // createSettle: one create, then no write across three polls.
 func createSettle(t *testing.T, kc kindCase, name string) {
-	mg := create(t, kc.newMR(name))
+	mg := create(t, kc.mr(t, name))
 	id := ready(t, mg)
 	if got := e2e.api.ObjectWrites(id); got != 1 {
 		t.Errorf("%d writes for the create, want 1: %v", got, requestsFor(id))
@@ -196,7 +196,7 @@ func afterFirstPoll(t *testing.T, id string) {
 
 // specEdit: a spec change makes exactly one update, then it settles.
 func specEdit(t *testing.T, kc kindCase, name string) {
-	mg := create(t, kc.newMR(name))
+	mg := create(t, kc.mr(t, name))
 	id := ready(t, mg)
 	afterFirstPoll(t, id)
 	writes := e2e.api.ObjectWrites(id)
@@ -210,7 +210,7 @@ func specEdit(t *testing.T, kc kindCase, name string) {
 
 // drift: a change made in the console is put back with one update.
 func drift(t *testing.T, kc kindCase, name string) {
-	mg := create(t, kc.newMR(name))
+	mg := create(t, kc.mr(t, name))
 	id := ready(t, mg)
 	afterFirstPoll(t, id)
 	writes := e2e.api.ObjectWrites(id)
@@ -290,7 +290,7 @@ func assertKept(t *testing.T, id string) {
 
 // deleteDefault: delete archives or deletes the object; the resource goes.
 func deleteDefault(t *testing.T, kc kindCase, name string) {
-	mg := create(t, kc.newMR(name))
+	mg := create(t, kc.mr(t, name))
 	id := ready(t, mg)
 	writes := e2e.api.ObjectWrites(id)
 	remove(t, mg)
@@ -311,7 +311,7 @@ var orphanPolicies = xpv2.ManagementPolicies{
 // Delete from managementPolicies then lets the resource go, keeping the
 // object.
 func protected(t *testing.T, kc kindCase, name string) {
-	mg := kc.newMR(name)
+	mg := kc.mr(t, name)
 	kc.protect(mg, new(true))
 	create(t, mg)
 	id := ready(t, mg)
@@ -352,7 +352,7 @@ func atProviderDeletionProtection(t *testing.T, mg xpresource.Managed) any {
 // unprotect: deletionProtection true, then dropped from spec; once the
 // state says false, a delete removes the object.
 func unprotect(t *testing.T, kc kindCase, name string) {
-	mg := kc.newMR(name)
+	mg := kc.mr(t, name)
 	kc.protect(mg, new(true))
 	create(t, mg)
 	id := ready(t, mg)
@@ -373,7 +373,7 @@ func unprotect(t *testing.T, kc kindCase, name string) {
 // orphan: without Delete in managementPolicies, deleting the resource
 // leaves the object.
 func orphan(t *testing.T, kc kindCase, name string) {
-	mg := kc.newMR(name)
+	mg := kc.mr(t, name)
 	mg.SetManagementPolicies(orphanPolicies)
 	create(t, mg)
 	id := ready(t, mg)
@@ -393,7 +393,7 @@ func adopt(t *testing.T, kc kindCase, name string) {
 	if err != nil {
 		t.Fatalf("seeding: %v", err)
 	}
-	mg := kc.newMR(name)
+	mg := kc.mr(t, name)
 	mg.SetAnnotations(map[string]string{"crossplane.io/external-name": id})
 	create(t, mg)
 	if got := ready(t, mg); got != id {
@@ -418,7 +418,7 @@ func adopt(t *testing.T, kc kindCase, name string) {
 // outOfBandArchive: an agent archived in the console is created again, and
 // its new ID becomes the external name.
 func outOfBandArchive(t *testing.T, kc kindCase, name string) {
-	mg := create(t, kc.newMR(name))
+	mg := create(t, kc.mr(t, name))
 	old := ready(t, mg)
 	if err := e2e.api.Archive(old); err != nil {
 		t.Fatal(err)

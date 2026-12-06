@@ -98,9 +98,10 @@ func refusalEchoingASecret(t *testing.T) {
 		sent func(id string) bool
 	}{
 		{
-			name: "echo-credential", data: map[string]string{"token": fakeEchoToken, "url": fakeMCPURL}, value: fakeEchoToken,
-			mr:   func(name string) xpresource.Managed { return newCredential(name, name) },
-			sent: func(id string) bool { return e2e.api.WriteOnlyEquals(id, "auth.token", fakeEchoToken) },
+			name: "echo-credential", data: map[string]string{"token": fakeEchoToken, "url": credentialMCPURL("echo-credential")},
+			value: fakeEchoToken,
+			mr:    func(name string) xpresource.Managed { return newCredential(name, name) },
+			sent:  func(id string) bool { return e2e.api.WriteOnlyEquals(id, "auth.token", fakeEchoToken) },
 		},
 		{
 			name: "echo-agent", data: map[string]string{"url": fakeEchoMCPURL}, value: fakeEchoMCPURL,
@@ -141,7 +142,7 @@ func refusalEchoingASecret(t *testing.T) {
 		t.Parallel()
 		const name = "echo-credential-update"
 		ctx := context.Background()
-		secret := secretObject(t, name, map[string]string{"token": fakeTokenV1, "url": fakeMCPURL})
+		secret := secretObject(t, name, map[string]string{"token": fakeTokenV1, "url": credentialMCPURL(name)})
 		mg := create(t, newCredential(name, name))
 		id := ready(t, mg)
 		undo := e2e.api.Refuse(name)
@@ -215,7 +216,7 @@ func credentialAuthTypes(t *testing.T) {
 		const name = "oauth-credential"
 		ctx := context.Background()
 		secret := secretObject(t, name, map[string]string{
-			"access": fakeAccessToken, "refresh": fakeRefreshToken, "endpoint": fakeTokenEndpoint, "url": fakeMCPURL,
+			"access": fakeAccessToken, "refresh": fakeRefreshToken, "endpoint": fakeTokenEndpoint, "url": credentialMCPURL(name),
 		})
 		mg := &v1alpha1.VaultCredential{ObjectMeta: meta(name), Spec: v1alpha1.VaultCredentialSpec{ManagedResourceSpec: spec(),
 			ForProvider: v1alpha1.VaultCredentialParameters{
@@ -311,7 +312,7 @@ func vaultIDSelector(t *testing.T) {
 	create(t, vault)
 	vid := ready(t, vault)
 
-	cred := newCredential("selector-credential", tokenSecret)
+	cred := credentialCase.mr(t, "selector-credential").(*v1alpha1.VaultCredential)
 	cred.Spec.ForProvider.VaultIDRef = nil
 	cred.Spec.ForProvider.VaultIDSelector = &xpv2.NamespacedSelector{MatchLabels: labels}
 	create(t, cred)
@@ -409,7 +410,7 @@ func skillAdoptDifferentFiles(t *testing.T) {
 // second one made.
 func forcedReplacementRefused(t *testing.T) {
 	const name = "replace-credential"
-	mg := newCredential(name, tokenSecret)
+	mg := credentialCase.mr(t, name).(*v1alpha1.VaultCredential)
 	create(t, mg)
 	id := ready(t, mg)
 	target := vaultCase.newMR("replace-target")

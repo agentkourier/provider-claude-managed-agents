@@ -381,6 +381,9 @@ func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) 
 		if v := s.objs[rt.parent]; v == nil || v.deleted || v.kind != Vaults {
 			return nil, notFound("vault")
 		}
+		if err := s.mcpServerURLTaken(rt.parent, in); err != nil {
+			return nil, err
+		}
 	}
 	id := s.newID(rt.kind)
 	o := &object{kind: rt.kind, parent: rt.parent, data: map[string]any{}, writeOnly: map[string]string{}}
@@ -401,6 +404,31 @@ func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) 
 	fillDefaults(o)
 	s.objs[id] = o
 	return deepCopy(o.data), nil
+}
+
+// mcpServerURLTaken refuses a credential whose MCP server URL another live
+// credential of the vault has, as the real API does on create: 409, "A
+// credential already exists for this MCP server URL." (the error type is a
+// guess; the API's was not recorded). The URLs are compared as sent. An update
+// cannot change a credential's URL (immutableOnUpdate), so only a create is
+// checked. A deleted credential frees its URL; an archived one is not
+// distinguished, as the provider deletes credentials and never archives them.
+// Callers hold s.mu.
+func (s *Server) mcpServerURLTaken(vault string, in map[string]any) *apiError {
+	auth, _ := in["auth"].(map[string]any)
+	url, _ := auth["mcp_server_url"].(string)
+	if url == "" {
+		return nil
+	}
+	for _, o := range s.objs {
+		if o.kind != Credentials || o.parent != vault || o.deleted {
+			continue
+		}
+		if held, _ := o.data["auth"].(map[string]any); held["mcp_server_url"] == url {
+			return &apiError{http.StatusConflict, "conflict_error", "A credential already exists for this MCP server URL."}
+		}
+	}
+	return nil
 }
 
 func (s *Server) read(rt route) (map[string]any, error) {

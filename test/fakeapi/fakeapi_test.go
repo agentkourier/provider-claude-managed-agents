@@ -592,3 +592,45 @@ func TestMultiagentDefaults(t *testing.T) {
 		}
 	}
 }
+
+// TestCredentialMCPServerURLUniqueInVault: a vault holds one live credential
+// per MCP server URL. A second create for a URL another credential of the
+// vault has is refused with 409, whichever auth type either is; another
+// vault, another URL, a credential with no URL, and a URL whose credential
+// was deleted go through. Seed is refused the same way.
+func TestCredentialMCPServerURLUniqueInVault(t *testing.T) {
+	s, c := newClient(t)
+	vault := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "v"})["id"].(string)
+	other := c.okJSON("POST", "/v1/vaults", map[string]any{"display_name": "w"})["id"].(string)
+	const url, url2 = "https://mcp.example.test/one", "https://mcp.example.test/two"
+	bearer := func(u string) map[string]any {
+		return map[string]any{"auth": map[string]any{"type": "static_bearer", "token": "tok-one", "mcp_server_url": u}}
+	}
+	path := func(v string) string { return "/v1/vaults/" + v + "/credentials" }
+	first := c.okJSON("POST", path(vault), bearer(url))["id"].(string)
+
+	oauth := map[string]any{"auth": map[string]any{"type": "mcp_oauth", "mcp_server_url": url, "access_token": "at-one"}}
+	for name, body := range map[string]map[string]any{"static_bearer": bearer(url), "mcp_oauth": oauth} {
+		code, out := c.json("POST", path(vault), body)
+		if msg := fmt.Sprint(out["error"]); code != http.StatusConflict ||
+			!strings.Contains(msg, "A credential already exists for this MCP server URL.") {
+			t.Errorf("second %s credential for the URL: %d %s, want 409 with the API's message", name, code, msg)
+		}
+	}
+	if _, err := s.Seed(Credentials, vault, bearer(url)); err == nil {
+		t.Error("Seed() of a second credential for the URL succeeded, want it refused")
+	}
+	if got := len(s.Objects(Credentials)); got != 1 {
+		t.Errorf("%d credentials after the refused creates, want 1", got)
+	}
+
+	c.okJSON("POST", path(other), bearer(url))
+	c.okJSON("POST", path(vault), bearer(url2))
+	env := map[string]any{"auth": map[string]any{"type": "environment_variable", "secret_name": "E", "secret_value": "sv-one",
+		"networking": map[string]any{"type": "unrestricted"}}}
+	c.okJSON("POST", path(vault), env)
+	c.okJSON("POST", path(vault), env)
+
+	c.okJSON("DELETE", path(vault)+"/"+first, nil)
+	c.okJSON("POST", path(vault), bearer(url))
+}
