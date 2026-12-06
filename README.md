@@ -250,7 +250,8 @@ creating one.
   cannot copy the servers into the spec. An agent whose object has MCP servers must declare them, each with
   `urlSecretRef`, in exactly one of `spec.forProvider` and `spec.initProvider`:
   - declared in neither, under management policies that late-initialize and update (the default `*` does), the
-    resource is refused with `Synced=False` (`refusing to late-initialize`) before any write;
+    resource is refused with `Synced=False` (`refusing to late-initialize`) before any write, on every check and not
+    only on adoption ([below](#removing-an-agents-mcp-servers));
   - declared in both, under policies that create or update, it is refused (`refusing to merge`), because Upjet merges
     the two lists by position;
   - declared only in `spec.initProvider`, the servers are applied on create and then kept as the API holds them: the
@@ -263,6 +264,28 @@ creating one.
   it (below). Or declare `auth` only in `spec.initProvider` and leave `networking` out: once the object exists, the
   provider takes the fields only `spec.initProvider` declares from the object, `networking` included. `networking`
   declared there is still checked (below).
+
+### Removing an Agent's MCP servers
+
+The provider cannot copy an Agent's MCP servers into the spec: their URLs are sensitive
+([above](#adopting-an-existing-object)). So whenever the object holds MCP servers that neither `spec.forProvider` nor
+`spec.initProvider` declares, under management policies that late-initialize and update (the default `*` does), every
+check of the Agent is refused with `Synced=False` (`refusing to late-initialize`) before any write. This happens when
+`mcpServers` is taken out of the spec to remove an Agent's last servers, and when a server is added in the Console to
+an Agent whose spec declares none. The refusal keeps late initialization from copying the servers without their URLs.
+
+To remove the servers:
+
+1. Take `mcpServers` out of the spec, together with the `mcpToolset` tools that name them (upstream warns that a
+   toolset naming a server the agent does not declare is likely to fail the update), and drop `LateInitialize` from
+   `spec.managementPolicies`: the default `["*"]` becomes `["Observe", "Create", "Update", "Delete"]`.
+2. Wait for `Synced=True`: the next update removes the servers.
+3. Set `spec.managementPolicies` back to what it was (the default is `["*"]`).
+
+Without `LateInitialize`, the update writes the spec as it stands, so a value the object holds and the spec leaves
+out (one set in the Console since the last check, say) may be removed along with the servers. Removing some of an
+Agent's servers while the spec still declares others needs none of this: the update sends the servers the spec
+declares, and the object keeps only those.
 
 ### What the provider refuses
 
