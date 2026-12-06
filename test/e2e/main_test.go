@@ -70,10 +70,15 @@ const (
 	fakeEchoTokenTwo = "fake-echoed-2222-2222"
 	fakeEchoMCPURL   = "https://mcp.invalid/3333-3333-3333-3333-3333"
 
-	tokenSecret  = "mcp-token"
 	credsSecret  = "provider-creds"
 	providerConf = "fake"
 )
+
+// credentialMCPURL is the MCP server URL of the static bearer or OAuth
+// credential named name. The API holds one credential per MCP server URL in a
+// vault, so each credential has its own: fakeMCPURL and the name. The scan
+// for fakeMCPURL finds every one of them.
+func credentialMCPURL(name string) string { return fakeMCPURL + "/" + name }
 
 // fakeSecrets names every fake value noSecretLeaks looks for.
 var fakeSecrets = map[string]string{

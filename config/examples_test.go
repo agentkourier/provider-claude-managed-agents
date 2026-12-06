@@ -337,8 +337,13 @@ func walkSchema(s apiextensionsv1.JSONSchemaProps, path string, fn func(string, 
 // as it is, would not be refused by the provider before it calls the API:
 // every Secret a managed resource names through a ...SecretRef is in the set,
 // in the resource's namespace, with the key it names; every Skill file has
-// content; and every ProviderConfig and Vault a resource refers to is in the
-// set. It also checks each set holds the kinds it is for.
+// content; every environment variable VaultCredential sets networking, with
+// exactly one of unrestricted and limited, and allowed hosts for limited; and
+// every ProviderConfig and Vault a resource refers to is in the set. It also
+// checks each set holds the kinds it is for. Networking may be declared in
+// spec.forProvider or spec.initProvider, not both, and is judged on its own.
+// Unlike the provider, this does not skip a resource whose management
+// policies allow neither Create nor Update: an example should be complete.
 func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 	for _, set := range exampleSets {
 		t.Run(set.dir, func(t *testing.T) {
@@ -406,6 +411,29 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 						}
 					}
 				}
+				if e.kind() == "VaultCredential" {
+					forEnv := nested(specObj, "forProvider", "auth", "environmentVariable")
+					initEnv := nested(specObj, "initProvider", "auth", "environmentVariable")
+					forNet, forSet := nested(specObj, "forProvider", "auth", "environmentVariable", "networking").(map[string]any)
+					initNet, initSet := nested(specObj, "initProvider", "auth", "environmentVariable", "networking").(map[string]any)
+					var problems []string
+					switch {
+					case forEnv == nil && initEnv == nil:
+					case forSet && initSet:
+						problems = append(problems, "networking is set in both spec.forProvider and spec.initProvider")
+					case forSet:
+						problems = append(problems, networkingProblem(forNet))
+					case initSet:
+						problems = append(problems, networkingProblem(initNet))
+					default:
+						problems = append(problems, "sets no networking")
+					}
+					for _, p := range problems {
+						if p != "" {
+							t.Errorf("%s: auth.environmentVariable %s, which the provider refuses", e, p)
+						}
+					}
+				}
 			}
 			sort.Strings(kinds)
 			if !slices.Equal(kinds, set.kinds) {
@@ -413,6 +441,25 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// networkingProblem says what the provider refuses in networking n, or "" if
+// nothing.
+func networkingProblem(n map[string]any) string {
+	variants := 0
+	for _, v := range []string{"unrestricted", "limited"} {
+		if n[v] != nil {
+			variants++
+		}
+	}
+	hosts, _ := nested(n, "limited", "allowedHosts").([]any)
+	switch {
+	case variants != 1:
+		return fmt.Sprintf("networking sets %d of unrestricted and limited, not exactly one", variants)
+	case n["limited"] != nil && len(hosts) == 0:
+		return "networking.limited sets no allowedHosts"
+	}
+	return ""
 }
 
 type ref struct{ field, name, key string }

@@ -532,6 +532,9 @@ func TestCredentialAuthOnlyInInitProvider(t *testing.T) {
 		SecretName:             new("E2E_SECRET"),
 		SecretValueWoSecretRef: ref("adopted", "value"),
 		SecretValueWoVersion:   new(float64(1)),
+		Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+			Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{},
+		},
 	}})
 	h := newHarness(t, c, config.GetProviderNamespaced().Resources["anthropic_beta_vault_credential"], url,
 		secretObj("adopted", map[string]string{"value": "fake-value-0000"}))
