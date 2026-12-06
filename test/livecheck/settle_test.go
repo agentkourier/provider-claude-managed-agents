@@ -177,3 +177,52 @@ func TestNoSecretLeaksScansTheLog(t *testing.T) {
 		t.Errorf("noSecretLeaks = %v, want it to name the token in the log", err)
 	}
 }
+
+// A change the API cannot take passes only when it is refused with no write;
+// an update, a write after the refusal, no refusal at all, or a loop fails.
+func TestRefusedWithoutWrite(t *testing.T) {
+	refuse := func(i int, o *observation) {
+		if i >= 1 {
+			o.synced, o.syncedMessage = "False", "networking is required"
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(i int, o *observation)
+		loop   bool
+		want   string
+	}{
+		{name: "refused, no write", change: refuse},
+		{name: "refused, then written", want: "want no write", change: func(i int, o *observation) {
+			refuse(i, o)
+			if i >= 3 {
+				o.api = "v2"
+			}
+		}},
+		{name: "an update that settles", want: "1 update(s), the API then holding networking <held>",
+			change: func(i int, o *observation) {
+				if i >= 1 {
+					o.updates = 1
+				}
+			}},
+		{name: "no refusal, no update", want: "no refusal and no update", change: func(int, *observation) {}},
+		{name: "a loop", loop: true, change: func(i int, o *observation) { o.updates = i }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &livecheck{rep: newReport(io.Discard), t: fast}
+			obs := scripted(tc.change)
+			o0, _ := obs(context.Background())
+			err := l.refusedWithoutWrite(context.Background(), "what", obs, o0,
+				func(context.Context) (string, error) { return "<held>", nil })
+			var le *loopError
+			switch {
+			case tc.want == "" && !tc.loop && err != nil:
+				t.Fatalf("= %v, want nil", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("= %v, want an error with %q", err, tc.want)
+			case errors.As(err, &le) != tc.loop:
+				t.Fatalf("= %v (%T), loop %v, want loop %v", err, err, errors.As(err, &le), tc.loop)
+			}
+		})
+	}
+}

@@ -40,10 +40,17 @@ What the fake only guessed:
 |-------|----------------------------------|
 | `agent-mcp-url` | An agent whose MCP server URL comes from a Secret (with the `mcp_toolset` that uses the server) is created, settles and keeps the server. Records whether a GET returns the URL. |
 | `agent-mcp-undeclared` | An agent made through the SDK with an MCP server, adopted by a resource that declares no `mcpServers`, is refused with Synced=False naming `mcpServers`, and is not written across a poll. Deleting the refused resource leaves the agent. Records the message. |
-| `credential-auth-types` | A `static_bearer`, an `mcp_oauth` and an `environment_variable` credential are each created, settle and are deleted. Records each `auth` as returned (sensitive values shown as `<set>`), so `injection_location` when the spec leaves it out. For `environment_variable` it also drops `networking` from the spec and records what follows (a refusal, an update and the networking the API then holds, or no update), and creates one without `networking` and records what that does. |
+| `credential-auth-types` | A `static_bearer`, an `mcp_oauth` and an `environment_variable` credential are each created, settle and are deleted. Records each `auth` as returned (sensitive values shown as `<set>`), so `injection_location` when the spec leaves it out. For `environment_variable` it also drops `networking` from the spec, which passes only when the provider refuses the change (Synced=False) and writes nothing across a poll; an update, no refusal or a loop fails, and is recorded with the networking the API then holds. It also creates one without `networking` and records what that does. Every credential the run makes in its vault has an MCP server URL of its own. |
 | `deletion-protection` | A vault with `deletionProtection: true` is refused on delete with Synced=False and keeps its finalizer and its object across a poll; with Delete dropped from its `managementPolicies` the resource goes and the object stays. Records the message. |
 | `forced-replacement` | Moving a credential to another vault is refused with Synced=False; across a poll the credential is not written, stays in its vault, and none is made in the other vault. Records the message, and what deleting the refused resource does to the credential. |
 | `no-secret-leaks` | The API key and the run's made-up credential values appear in no managed resource, ProviderConfig or event in the namespace, nor in the provider's log when the run has one. |
+
+What a run against the real API has established, which the fake now has to match:
+
+- An `environment_variable` credential needs `networking`: the API refuses one without it.
+- A vault holds one credential per MCP server URL: the API refuses a second credential in the same vault for a URL one
+  already holds (409 Conflict).
+- An agent's MCP server URL is returned by a GET of the agent.
 
 It also records the key's credential scope: its kind by prefix (a workspace API key, `sk-ant-api`; an Admin API key,
 `sk-ant-admin`; an OAuth access token, `sk-ant-oat`; else another `sk-ant-` kind, or a prefix not recognised, with no

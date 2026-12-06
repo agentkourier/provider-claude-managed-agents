@@ -304,12 +304,9 @@ func (l *livecheck) createSettle(ctx context.Context, mg *v1alpha1.VaultCredenti
 }
 
 // networkingDropped drops networking from an environment_variable
-// credential's spec and records what follows within three polls: a refusal;
-// an update, and the networking the API then holds; or no write, and what the
-// spec then holds (late-initialized from the API). It fails only if the
-// resource does not settle.
+// credential's spec. The API refuses such a credential without networking, so
+// the provider must refuse the change: Synced=False, with no write.
 func (l *livecheck) networkingDropped(ctx context.Context, mg *v1alpha1.VaultCredential, id string) error {
-	const what = "networking dropped from an environment_variable spec"
 	obs := l.observer(mg, kCredential, l.parentVaultID)
 	o0, err := obs(ctx)
 	if err != nil {
@@ -318,9 +315,28 @@ func (l *livecheck) networkingDropped(ctx context.Context, mg *v1alpha1.VaultCre
 	if err := change(ctx, l.kube, mg, func() { mg.Spec.ForProvider.Auth.EnvironmentVariable.Networking = nil }); err != nil {
 		return err
 	}
+	return l.refusedWithoutWrite(ctx, "networking dropped from an environment_variable spec", obs, o0,
+		func(ctx context.Context) (string, error) {
+			obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, id)
+			if err != nil {
+				return "", err
+			}
+			auth, _ := obj["auth"].(map[string]any)
+			return l.shape(auth["networking"]), nil
+		})
+}
+
+// refusedWithoutWrite passes when a change the API cannot take (the API
+// refuses an environment_variable credential without networking) is refused:
+// Synced=False, and across a poll no update and the object unchanged. Anything
+// else fails, and is recorded under what: an update that settles (with the
+// networking the API then holds, from held), no update and no refusal, or a
+// loop when the provider keeps writing.
+func (l *livecheck) refusedWithoutWrite(ctx context.Context, what string, obs observer, o0 observation,
+	held func(context.Context) (string, error)) error {
 	var last observation
 	quiet := time.Now().Add(3 * l.t.poll)
-	err = waitFor(ctx, l.t, 3*l.t.poll+time.Minute, "an update, a refusal or three quiet polls",
+	err := waitFor(ctx, l.t, 3*l.t.poll+time.Minute, "a refusal, an update or three quiet polls",
 		func(ctx context.Context) (bool, string, error) {
 			var err error
 			if last, err = obs(ctx); err != nil {
@@ -331,29 +347,35 @@ func (l *livecheck) networkingDropped(ctx context.Context, mg *v1alpha1.VaultCre
 	if err != nil {
 		return err
 	}
-	if last.synced == "False" {
+	if last.synced == "False" && last.updates == o0.updates {
 		l.rep.note(what, "refused: %s", last.syncedMessage)
+		if err := onePoll(ctx, l.t, obs); err != nil {
+			return err
+		}
+		o1, err := obs(ctx)
+		if err != nil {
+			return err
+		}
+		if o1.updates != o0.updates || o1.api != o0.api {
+			return fmt.Errorf("refused, but %d update(s) and the object went from %q to %q; want no write",
+				o1.updates-o0.updates, o0.api, o1.api)
+		}
 		return nil
 	}
 	if err := settled(ctx, l.t, obs); err != nil {
 		return err
 	}
 	if last.updates == o0.updates {
-		var spec any
-		if ev := mg.Spec.ForProvider.Auth.EnvironmentVariable; ev != nil {
-			spec = ev.Networking
-		}
-		b, _ := json.Marshal(spec)
-		l.rep.note(what, "no update; the spec's networking is then %s", b)
-		return nil
+		l.rep.note(what, "no refusal and no update")
+		return errors.New("no refusal and no update; want Synced=False with no write")
 	}
-	obj, err := l.ws.get(ctx, kCredential, l.parentVaultID, id)
+	networking, err := held(ctx)
 	if err != nil {
 		return err
 	}
-	auth, _ := obj["auth"].(map[string]any)
-	l.rep.note(what, "%d update(s); the API then holds networking %s", last.updates-o0.updates, l.shape(auth["networking"]))
-	return nil
+	l.rep.note(what, "%d update(s); the API then holds networking %s", last.updates-o0.updates, networking)
+	return fmt.Errorf("%d update(s), the API then holding networking %s; want Synced=False with no write",
+		last.updates-o0.updates, networking)
 }
 
 // withoutNetworking creates an environment_variable credential whose spec
