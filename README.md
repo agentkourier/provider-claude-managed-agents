@@ -280,9 +280,11 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   When `spec.forProvider` declares `networking`, it must be complete on its own, before and after the object is
   created: once the object exists (has an external name), the provider takes the fields only `spec.initProvider`
   declares from the object, so `spec.initProvider` can only supply `networking` that `spec.forProvider` leaves out
-  entirely. Before the create, the two together are checked as well, as the create sends them merged. `networking`
-  (or the whole environment variable) declared only in `spec.initProvider` is checked until the object exists, and
-  not after. The provider does not check that `secretName` and `secretValueWoSecretRef` (upstream's `secret_name` and
+  entirely. The two together are checked as well, before and after the create: the create sends them merged, and
+  once the object exists a variant only `spec.initProvider` declares is taken from the object, so `limited` in
+  `spec.forProvider` with `unrestricted` in `spec.initProvider` is refused as both. `networking` (or the whole
+  environment variable) declared only in `spec.initProvider` is checked until the object exists, and not after. The
+  provider does not check that `secretName` and `secretValueWoSecretRef` (upstream's `secret_name` and
   `secret_value_wo`) are declared, which upstream's validator also requires and the CRD does not: a spec without them
   is sent, and only the API can refuse it.
 - **A change upstream can make only by replacing the object**, such as a VaultCredential's `vaultId` or an

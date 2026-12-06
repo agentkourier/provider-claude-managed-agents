@@ -169,3 +169,45 @@ func TestNetworkingSplitAcrossSpecsRefusedBeforeCreate(t *testing.T) {
 		t.Errorf("%d credential writes and %d credentials, want none", got, len(objs))
 	}
 }
+
+// TestNetworkingAdoptedUnrestrictedWithInitProviderVariantRefused: an
+// unrestricted object adopted with forProvider's limited networking and an
+// initProvider unrestricted is refused with no write. Upjet would take the
+// initProvider-only unrestricted from the object on top of forProvider's
+// limited, upstream would send unrestricted alone, and the object would stay
+// unrestricted, updated on every poll, while the spec names one host.
+func TestNetworkingAdoptedUnrestrictedWithInitProviderVariantRefused(t *testing.T) {
+	for _, preflight := range []bool{false, true} {
+		t.Run(fmt.Sprintf("preflight=%t", preflight), func(t *testing.T) {
+			h, api, c := variableHarness(t, &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: limitedTo("api.example.test")}, preflight)
+			id, err := api.Seed(fakeapi.Credentials, *c.Spec.ForProvider.VaultID, map[string]any{"display_name": "variable",
+				"auth": map[string]any{"type": "environment_variable", "secret_name": "E2E_SECRET", "secret_value": "fake-value-0000",
+					"networking": map[string]any{"type": "unrestricted"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta.SetExternalName(c, id)
+			c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableInitParameters{
+				Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}},
+			}}
+			if preflight {
+				if _, err := h.conn.Connect(context.Background(), h.mg); err == nil ||
+					!strings.Contains(err.Error(), "sets both unrestricted and limited") {
+					t.Fatalf("Connect() error = %v, want the refusal", err)
+				}
+				if got := api.ObjectWrites(id); got != 0 {
+					t.Errorf("%d writes to the adopted credential, want 0", got)
+				}
+				return
+			}
+			for i := range 3 {
+				if got := h.poll(); got != "update" {
+					t.Fatalf("poll %d: %s, want update", i, got)
+				}
+			}
+			if net := storedNetworking(api, id); fmt.Sprint(net) != "map[type:unrestricted]" {
+				t.Errorf("networking after the updates = %v, want it still unrestricted", net)
+			}
+		})
+	}
+}

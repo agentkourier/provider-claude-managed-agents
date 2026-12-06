@@ -294,10 +294,11 @@ func TestCheckSkillFiles(t *testing.T) {
 // and limited, or limited with no allowed hosts, is refused, naming the field,
 // unless it is being deleted. Networking that spec.forProvider declares is
 // judged on its own, before and after the object is created, as Upjet takes
-// the fields only initProvider declares from the object once it exists;
-// before then, networking from both is also judged merged, as Upjet merges
-// them for the create. Networking only spec.initProvider declares counts
-// until the object is created, and is not checked after.
+// the fields only initProvider declares from the object once it exists; it
+// is also judged merged with initProvider's, before and after, as the
+// initProvider-only variant may be the object's. Networking only
+// spec.initProvider declares counts until the object is created, and is not
+// checked after.
 func TestCheckCredentialNetworking(t *testing.T) {
 	limited := &v1alpha1.EnvironmentVariableNetworkingParameters{
 		Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{new("api.example.test")}},
@@ -350,10 +351,10 @@ func TestCheckCredentialNetworking(t *testing.T) {
 				Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: &v1alpha1.NetworkingLimitedParameters{}}},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Limited: &v1alpha1.NetworkingLimitedInitParameters{AllowedHosts: []*string{new("api.example.test")}}}}},
-		// Judged merged too before the create: Upjet would send
-		// unrestricted alone. Once created, initProvider's unrestricted
-		// comes from the object, so forProvider's networking stands.
-		{name: "both, one from initProvider, created", created: true,
+		// Judged merged after the create too: initProvider's unrestricted
+		// is taken from an object that holds it, and upstream would send
+		// unrestricted alone on every update.
+		{name: "both, one from initProvider, created", created: true, want: forField + both,
 			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: limited},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},

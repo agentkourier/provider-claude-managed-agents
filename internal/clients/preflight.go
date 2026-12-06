@@ -118,9 +118,13 @@ func checkSkillFiles(mg resource.Managed) error {
 // checkSecretRefs counts it), Upjet takes the fields only spec.initProvider
 // declares from the object, so initProvider cannot complete forProvider's
 // networking, and judging it alone before the create too keeps a spec from
-// passing until the create and failing after. Before the create, Upjet merges
-// the two, so the merged networking is judged as well: forProvider's limited
-// with initProvider's unrestricted would be sent as unrestricted alone. When
+// passing until the create and failing after. The networking merged with
+// initProvider's is judged as well, before and after: Upjet merges the two
+// for the create, and once the object exists it takes the initProvider-only
+// variant from an object that holds it, so forProvider's limited with
+// initProvider's unrestricted would be sent as unrestricted alone, on every
+// poll if the object is unrestricted. As forProvider's networking is complete
+// by then, the merge can only add that refusal. When
 // spec.forProvider declares no networking, spec.initProvider's counts until
 // the object is created; after that it is the object's and is not checked,
 // nor is an environment variable only spec.initProvider declares.
@@ -176,10 +180,7 @@ func checkCredentialNetworking(mg resource.Managed) error {
 		if err := forNet.check(what, own); err != nil {
 			return err
 		}
-		if !exists {
-			return forNet.merge(initNet).check(what, "")
-		}
-		return nil
+		return forNet.merge(initNet).check(what, "")
 	case exists && initNet.set:
 		return nil
 	default:
