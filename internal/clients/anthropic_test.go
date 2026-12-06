@@ -318,3 +318,29 @@ func TestBaseURLOnlyFromAClusterProviderConfig(t *testing.T) {
 		})
 	}
 }
+
+// TestBaseURLRefusedForAResourceBeingDeleted: the delete of a resource whose
+// namespaced ProviderConfig sets base_url would send the key to that address
+// too, so the refusal runs before WithPreflightChecks lets a resource being
+// deleted through.
+func TestBaseURLRefusedForAResourceBeingDeleted(t *testing.T) {
+	ref := xpv2.SecretKeySelector{SecretReference: xpv2.SecretReference{Name: "creds", Namespace: "team-a"}, Key: "credentials"}
+	pc := &v1beta1.ProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "team-a"},
+		Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+			Source: xpv2.CredentialsSourceSecret, CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &ref},
+		}}}
+	now := metav1.Now()
+	a := &v1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "triage", Namespace: "team-a", UID: "uid-1",
+		DeletionTimestamp: &now, Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+	a.SetProviderConfigReference(&xpv2.ProviderConfigReference{Kind: v1beta1.ProviderConfigKind, Name: "shared"})
+	kube := secretsClient(t, pc, a, secret("team-a", "creds",
+		map[string]string{"credentials": `{"api_key": "` + fakeKey + `", "base_url": "https://gateway.invalid"}`}))
+
+	ts, err := TerraformSetupBuilder()(context.Background(), kube, a)
+	if err == nil {
+		t.Fatalf("setup = %+v, want the base_url refusal for a resource being deleted", redacted(ts.Configuration))
+	}
+	if !strings.Contains(err.Error(), "base_url") || !strings.Contains(err.Error(), "only from a ClusterProviderConfig") {
+		t.Errorf("error = %q, want the base_url refusal", err)
+	}
+}
