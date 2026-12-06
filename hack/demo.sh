@@ -2,7 +2,8 @@
 # Run the provider in a kind cluster of its own, installed by Crossplane from the package this checkout builds, against
 # a real Claude Managed Agents workspace, and apply examples/demo/managed-agents.yaml (an Environment, a Vault, a
 # VaultCredential and an Agent). `--down` removes what it made: first the workspace's objects, through the provider
-# (the Agent is archived, the others deleted), then the cluster.
+# (the Agent is archived, the others deleted), then the cluster. It keeps the cluster, and fails, whenever it cannot
+# tell the objects are gone, as the cluster is the only handle on them.
 #
 # Usage: hack/demo.sh [--down]   (make demo, make demo-down)
 #
@@ -66,6 +67,8 @@ REGISTRY_IMAGE=docker.io/library/registry:3.1.3@sha256:29172d09b5bc18e830ee72cb5
 # How long each wait may take before the script gives up.
 WAIT=10m
 DELETE_WAIT_SECONDS=600
+# How long down waits for the cluster's API server to answer (a paused Docker VM can take a while to wake).
+API_WAIT_SECONDS=120
 
 die() {
   printf 'error: %s\n' "$*" >&2
@@ -110,7 +113,8 @@ cluster_exists() {
 # anything else.
 use_cluster() {
   mkdir -p "${STATE}"
-  (umask 077 && kind get kubeconfig --name "${CLUSTER}" >"${KUBECONFIG_FILE}")
+  (umask 077 && kind get kubeconfig --name "${CLUSTER}" >"${KUBECONFIG_FILE}") ||
+    die "cannot read the kubeconfig of kind cluster ${CLUSTER} (is docker running, and its node container running and not paused?); nothing was removed"
   export KUBECONFIG=${KUBECONFIG_FILE}
 }
 
@@ -279,10 +283,15 @@ apply_examples() {
 # delete_managed deletes every managed resource of the given kinds in the demo namespace and waits until the provider
 # has removed their objects and they are gone.
 delete_managed() {
-  local kinds=() kind
+  local kinds=() kind crd
   for kind in "$@"; do
-    kinds+=("${kind}.${GROUP}")
+    # A kind whose CRD is not installed (up failed before the provider was) has no resources to delete; naming it
+    # would make kubectl fail.
+    crd=$(k get crd "${kind}.${GROUP}" -o name --ignore-not-found) ||
+      die "cannot read the CRD ${kind}.${GROUP}; the cluster is kept, so its resources can still remove their objects from the workspace: run make demo-down again"
+    [ -z "${crd}" ] || kinds+=("${kind}.${GROUP}")
   done
+  [ "${#kinds[@]}" -gt 0 ] || return 0
   local list
   list=$(
     IFS=,
@@ -308,7 +317,17 @@ down() {
     return
   fi
   use_cluster
-  if k get namespace "${NAMESPACE}" >/dev/null 2>&1; then
+  # Every check below fails closed: deleting the cluster first would drop the only handle on the workspace's objects.
+  local deadline=$((SECONDS + API_WAIT_SECONDS))
+  until k get --raw /readyz >/dev/null 2>&1; do
+    [ "${SECONDS}" -lt "${deadline}" ] ||
+      die "the cluster's API server did not answer for ${API_WAIT_SECONDS}s; the cluster is kept, so its resources can still remove their objects from the workspace: make sure docker is running, then run make demo-down again"
+    sleep 5
+  done
+  local ns
+  ns=$(k get namespace "${NAMESPACE}" -o name --ignore-not-found) ||
+    die "cannot read the namespace ${NAMESPACE}; the cluster is kept, so its resources can still remove their objects from the workspace: run make demo-down again"
+  if [ -n "${ns}" ]; then
     say "deleting the workspace's objects through the provider"
     # Credentials and agents first, then the vaults and environments they may refer to.
     delete_managed agents vaultcredentials skills memorystores
