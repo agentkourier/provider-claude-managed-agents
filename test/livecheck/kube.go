@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	xpresource "github.com/crossplane/crossplane-runtime/v2/pkg/resource"
@@ -95,11 +96,30 @@ func newKube(cfg config) (client.Client, error) {
 }
 
 // preflight checks that the cluster has the provider's CRDs, before the run
-// makes anything.
-func preflight(ctx context.Context, kube client.Client) error {
-	for _, l := range append(managedLists(), &v1beta1.ProviderConfigList{}) {
+// makes anything. A run that will make a ClusterProviderConfig (one with a base
+// URL) also checks that it may list ClusterProviderConfigs, that none is
+// named prefix yet, and that it may create the one named prefix, by a
+// server-side dry run that makes nothing.
+func preflight(ctx context.Context, kube client.Client, cfg config, prefix string) error {
+	lists := append(managedLists(), &v1beta1.ProviderConfigList{})
+	if usesClusterProviderConfig(cfg) {
+		lists = append(lists, &v1beta1.ClusterProviderConfigList{})
+	}
+	for _, l := range lists {
 		if err := kube.List(ctx, l, client.Limit(1)); err != nil {
 			return fmt.Errorf("the cluster cannot list %T; are the provider's CRDs installed (package/crds)? %w", l, err)
+		}
+	}
+	if usesClusterProviderConfig(cfg) {
+		err := kube.Get(ctx, client.ObjectKey{Name: prefix}, &v1beta1.ClusterProviderConfig{})
+		switch {
+		case err == nil:
+			return fmt.Errorf("a ClusterProviderConfig named %s is already there; the run makes its own under that name", prefix)
+		case !kerrors.IsNotFound(err):
+			return fmt.Errorf("get ClusterProviderConfig %s: %w", prefix, err)
+		}
+		if err := kube.Create(ctx, newClusterProviderConfig(prefix, prefix), client.DryRunAll); err != nil {
+			return fmt.Errorf("the cluster refuses a dry run of the ClusterProviderConfig %s the run would make: %w", prefix, err)
 		}
 	}
 	return nil
@@ -153,37 +173,48 @@ func items(l client.ObjectList) []client.Object {
 	return out
 }
 
+// credentialsSpec is a provider config's spec that reads the credentials key
+// of the Secret credsSecret in ns.
+func credentialsSpec(ns string) v1beta1.ProviderConfigSpec {
+	return v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+		Source: xpv2.CredentialsSourceSecret,
+		CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
+			SecretReference: xpv2.SecretReference{Name: credsSecret, Namespace: ns}, Key: "credentials",
+		}},
+	}}
+}
+
+// newClusterProviderConfig is the ClusterProviderConfig a run with a base URL
+// makes: named after its prefix, labelled with it, and reading the
+// credentials Secret in the run's namespace ns.
+func newClusterProviderConfig(prefix, ns string) *v1beta1.ClusterProviderConfig {
+	return &v1beta1.ClusterProviderConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: prefix, Labels: map[string]string{runLabel: prefix}},
+		Spec:       credentialsSpec(ns),
+	}
+}
+
 // setupNamespace makes the run's namespace, labelled with the run's prefix;
 // the Secret holding the API key (and the base URL, when the run has one) as
 // the provider reads its credentials; the Secret of made-up values the
 // resources read; and the provider config the resources name: a namespaced
 // ProviderConfig, or with a base URL a ClusterProviderConfig named after the
 // prefix and labelled with it. The key goes to the cluster in the Secret's
-// body and nowhere else. The made it returns says what the run made, even
-// when a later create failed: a namespace or ClusterProviderConfig that was
-// already there (its create refused) is not the run's, and the cleanup leaves
-// it alone.
-func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, cfg config, values map[string]string) (made, error) {
-	var m made
+// body and nowhere else. It records in m each object the run made as soon as
+// it knows, so the caller's cleanup sees it even when a later create fails or
+// panics: a namespace or ClusterProviderConfig that was already there (its
+// create refused) is not the run's, and the cleanup leaves it alone.
+func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, cfg config, values map[string]string, m *made) error {
 	credsJSON, err := credentialsJSON(cfg)
 	if err != nil {
-		return m, err
+		return err
 	}
-	nsObj := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: prefix}}}
-	credentials := v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
-		Source: xpv2.CredentialsSourceSecret,
-		CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &xpv2.SecretKeySelector{
-			SecretReference: xpv2.SecretReference{Name: credsSecret, Namespace: ns}, Key: "credentials",
-		}},
-	}}
-	var pc client.Object = &v1beta1.ProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: providerConfig, Namespace: ns}, Spec: credentials}
+	var pc client.Object = &v1beta1.ProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: providerConfig, Namespace: ns}, Spec: credentialsSpec(ns)}
 	if usesClusterProviderConfig(cfg) {
-		pc = &v1beta1.ClusterProviderConfig{
-			ObjectMeta: metav1.ObjectMeta{Name: prefix, Labels: map[string]string{runLabel: prefix}}, Spec: credentials,
-		}
+		pc = newClusterProviderConfig(prefix, ns)
 	}
 	objs := []client.Object{
-		nsObj,
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{runLabel: prefix}}},
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: credsSecret, Namespace: ns},
 			StringData: map[string]string{"credentials": string(credsJSON)},
@@ -196,29 +227,37 @@ func setupNamespace(ctx context.Context, kube client.Client, ns, prefix string, 
 		// Once its create succeeds, the namespace or ClusterProviderConfig
 		// is the run's. A create that failed other than for an existing name
 		// (a timeout, say) may have made it anyway: then it is the run's if
-		// it carries the run's label.
-		owned := err == nil || (!kerrors.IsAlreadyExists(err) && labelledFor(ctx, kube, o, prefix))
+		// it carries the run's label. Only these two are the run's to remove
+		// on their own; the rest go with the namespace.
+		owned := func() bool { return err == nil || (!kerrors.IsAlreadyExists(err) && labelledFor(ctx, kube, o, prefix)) }
 		switch o.(type) {
 		case *corev1.Namespace:
-			m.namespace = owned
+			m.namespace = owned()
 		case *v1beta1.ClusterProviderConfig:
-			m.clusterProviderConfig = owned
+			m.clusterProviderConfig = owned()
 		}
 		if err != nil {
 			// The error names the object, never its data.
-			return m, fmt.Errorf("create %T %s: %w", o, o.GetName(), err)
+			return fmt.Errorf("create %T %s: %w", o, o.GetName(), err)
 		}
 	}
-	return m, nil
+	return nil
 }
 
 // labelledFor reports whether the object of o's kind and name is there with
-// the run label set to prefix. It asks on a context of its own, so that a run
-// interrupted during the object's create still recognises the object it made.
+// the run label set to prefix. It reads into a new, empty object of o's type:
+// o itself carries the run's label, and a decode into it would keep that label
+// when the stored object has none. It asks on a context of its own, so that a
+// run interrupted during the object's create still recognises the object it
+// made.
 func labelledFor(ctx context.Context, kube client.Client, o client.Object, prefix string) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownershipTimeout)
 	defer cancel()
-	got, ok := o.DeepCopyObject().(client.Object)
+	t := reflect.TypeOf(o)
+	if t.Kind() != reflect.Pointer {
+		return false
+	}
+	got, ok := reflect.New(t.Elem()).Interface().(client.Object)
 	if !ok {
 		return false
 	}

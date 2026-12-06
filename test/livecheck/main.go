@@ -144,7 +144,7 @@ func run(ctx context.Context, e env, fake bool) (code int) {
 		return 1
 	}
 	defer s.close()
-	if err := preflight(ctx, s.kube); err != nil {
+	if err := preflight(ctx, s.kube, cfg, prefix); err != nil {
 		_, _ = fmt.Fprintln(out, "livecheck:", err)
 		return 1
 	}

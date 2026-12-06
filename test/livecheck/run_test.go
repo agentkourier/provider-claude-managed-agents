@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -338,7 +340,8 @@ func TestSetupOwnsANamespaceItsFailedCreateMade(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := setupNamespace(context.Background(), kube, prefix, prefix, cfg, map[string]string{})
+		var m made
+		err = setupNamespace(context.Background(), kube, prefix, prefix, cfg, map[string]string{}, &m)
 		if err == nil || m.namespace != tc.owned {
 			t.Errorf("label %q: setup = owned %t, %v; want owned %t and the create's error", tc.label, m.namespace, err, tc.owned)
 		}
@@ -432,7 +435,10 @@ func TestRunWithABaseURLUsesItsOwnClusterProviderConfig(t *testing.T) {
 	}
 	kube := fake.NewClientBuilder().WithScheme(s).WithObjects(theirs("default")).WithInterceptorFuncs(interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.CreateOption) error {
-			created = append(created, o.DeepCopyObject().(client.Object))
+			// The preflight's dry run makes nothing.
+			if !slices.Contains((&client.CreateOptions{}).ApplyOptions(opts).DryRun, metav1.DryRunAll) {
+				created = append(created, o.DeepCopyObject().(client.Object))
+			}
 			return c.Create(ctx, o, opts...)
 		},
 	}).Build()
@@ -542,7 +548,8 @@ func TestSetupOwnsAClusterProviderConfigItsFailedCreateMade(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.baseURL = testBaseURL
-		m, err := setupNamespace(context.Background(), kube, prefix, prefix, cfg, map[string]string{})
+		var m made
+		err = setupNamespace(context.Background(), kube, prefix, prefix, cfg, map[string]string{}, &m)
 		if err == nil || m.clusterProviderConfig != tc.owned || !m.namespace {
 			t.Errorf("label %q: setup = %+v, %v; want the namespace and ClusterProviderConfig owned %t, and the create's error",
 				tc.label, m, err, tc.owned)
@@ -611,6 +618,172 @@ func TestRunRemovesItsClusterProviderConfigOnEveryExit(t *testing.T) {
 			}
 			if got := clusterProviderConfigs(t, kube); !slices.Equal(got, []string{"default"}) {
 				t.Errorf("ClusterProviderConfigs left: %v, want only the one the run did not make", got)
+			}
+		})
+	}
+}
+
+// mergingClient decodes what Get reads into the caller's object without
+// clearing it first, as a real API server's JSON decode into a reused object
+// does: a map the object already holds keeps its keys. The fake client clears
+// the object before it decodes, which would hide that.
+type mergingClient struct{ client.Client }
+
+func (c mergingClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	fresh, ok := obj.DeepCopyObject().(client.Object)
+	if !ok {
+		return errors.New("mergingClient: not a client.Object")
+	}
+	if err := c.Client.Get(ctx, key, fresh, opts...); err != nil {
+		return err
+	}
+	b, err := json.Marshal(fresh)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, obj)
+}
+
+// A create that fails other than for an existing name (a timeout, say) while
+// an object of that name, with no run label at all, is already there leaves
+// that object not the run's, even when reading it back merges into a copy that
+// carries the run's label. The cleanup then leaves it, and what is in the
+// namespace, alone.
+func TestSetupDoesNotOwnAnUnlabelledObjectAfterAFailedCreate(t *testing.T) {
+	const prefix = "livecheck-99999999"
+	for _, tc := range []struct {
+		name     string
+		existing client.Object
+		baseURL  string
+		owned    func(made) bool
+	}{
+		{name: "namespace", existing: &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: prefix}},
+			owned: func(m made) bool { return m.namespace }},
+		{name: "ClusterProviderConfig", existing: &v1beta1.ClusterProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: prefix}},
+			baseURL: testBaseURL, owned: func(m made) bool { return m.clusterProviderConfig }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := newScheme()
+			if err != nil {
+				t.Fatal(err)
+			}
+			theirs := &v1alpha1.Vault{ObjectMeta: metav1.ObjectMeta{Name: "theirs", Namespace: prefix,
+				Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+			kube := mergingClient{fake.NewClientBuilder().WithScheme(s).WithObjects(tc.existing, theirs).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Create: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.CreateOption) error {
+						if reflect.TypeOf(o) == reflect.TypeOf(tc.existing) {
+							return kerrors.NewTimeoutError("the create's answer was lost", 1)
+						}
+						return c.Create(ctx, o, opts...)
+					},
+				}).Build()}
+			// The precondition: a decode into the run's own object keeps its label.
+			probe := tc.existing.DeepCopyObject().(client.Object)
+			probe.SetLabels(map[string]string{runLabel: prefix})
+			if err := kube.Get(context.Background(), client.ObjectKeyFromObject(tc.existing), probe); err != nil ||
+				probe.GetLabels()[runLabel] != prefix {
+				t.Fatalf("mergingClient does not merge: %v, labels %v", err, probe.GetLabels())
+			}
+
+			_, ws := newFakeWorkspace(t)
+			l := testRun(t, kube, ws, prefix)
+			l.cfg.baseURL = tc.baseURL
+			var m made
+			if err := setupNamespace(context.Background(), kube, prefix, prefix, l.cfg, map[string]string{}, &m); err == nil || tc.owned(m) {
+				t.Fatalf("setup = %+v, %v; want the create's error and the %s not owned", m, err, tc.name)
+			}
+			if err := l.run(testContext(t)); err == nil {
+				t.Fatal("run = nil, want the setup's failure")
+			}
+			if err := kube.Get(context.Background(), client.ObjectKeyFromObject(tc.existing), tc.existing); err != nil ||
+				tc.existing.GetDeletionTimestamp() != nil {
+				t.Errorf("the %s the run did not make was removed: %v", tc.name, err)
+			}
+			if tc.name == "namespace" {
+				if err := kube.Get(context.Background(), client.ObjectKeyFromObject(theirs), theirs); err != nil ||
+					len(theirs.Finalizers) != 1 || theirs.DeletionTimestamp != nil {
+					t.Errorf("the namespace's vault resource was touched: %v, finalizers %v", err, theirs.Finalizers)
+				}
+			}
+		})
+	}
+}
+
+// A panic in the setup after it made the namespace still leaves the cleanup
+// knowing the namespace is the run's: the cleanup removes it.
+func TestSetupPanicStillCleansUpTheNamespace(t *testing.T) {
+	s, err := newScheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.CreateOption) error {
+			if _, ok := o.(*corev1.Secret); ok {
+				panic("a bug in the setup")
+			}
+			return c.Create(ctx, o, opts...)
+		},
+	}).Build()
+	_, ws := newFakeWorkspace(t)
+	vars := map[string]string{envAPIKey: testAPIKey, envContext: "kind-livecheck-test", envOnly: "nothing"}
+	var out bytes.Buffer
+	code := run(testContext(t), env{lookup: lookup(vars), out: &out,
+		connect: func(context.Context, *config) (*session, error) {
+			return &session{kube: kube, ws: ws, close: func() {}}, nil
+		}}, false)
+	if code != 1 || !strings.Contains(out.String(), "panic: a bug in the setup") {
+		t.Errorf("run = %d, want 1 and the panic printed:\n%s", code, out.String())
+	}
+	var nss corev1.NamespaceList
+	if err := kube.List(context.Background(), &nss); err != nil || len(nss.Items) != 0 {
+		t.Errorf("namespaces left: %v %v", nss.Items, err)
+	}
+}
+
+// With a base URL, the preflight also lists ClusterProviderConfigs and dry-runs
+// the create of the run's own, which makes nothing; a list it may not make, or
+// a ClusterProviderConfig of the run's name already there, stops the run
+// before it makes anything. Without a base URL it does neither.
+func TestPreflightChecksTheClusterProviderConfig(t *testing.T) {
+	const prefix = "livecheck-14141414"
+	forbidCPCList := interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, l client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := l.(*v1beta1.ClusterProviderConfigList); ok {
+				return kerrors.NewForbidden(v1beta1.SchemeGroupVersion.WithResource("clusterproviderconfigs").GroupResource(), "", errors.New("no list"))
+			}
+			return c.List(ctx, l, opts...)
+		},
+	}
+	withBase := config{baseURL: testBaseURL}
+	for _, tc := range []struct {
+		name  string
+		cfg   config
+		objs  []client.Object
+		funcs interceptor.Funcs
+		want  string
+	}{
+		{name: "base URL, all allowed", cfg: withBase},
+		{name: "base URL, list forbidden", cfg: withBase, funcs: forbidCPCList, want: "ClusterProviderConfigList"},
+		{name: "base URL, name taken", cfg: withBase, objs: []client.Object{theirs(prefix)}, want: "already there"},
+		{name: "no base URL, list forbidden", funcs: forbidCPCList},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := newScheme()
+			if err != nil {
+				t.Fatal(err)
+			}
+			kube := fake.NewClientBuilder().WithScheme(s).WithObjects(tc.objs...).WithInterceptorFuncs(tc.funcs).Build()
+			err = preflight(context.Background(), kube, tc.cfg, prefix)
+			if tc.want == "" && err != nil {
+				t.Fatalf("preflight = %v, want nil", err)
+			}
+			if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("preflight = %v, want an error naming %q", err, tc.want)
+			}
+			err = kube.Get(context.Background(), client.ObjectKey{Name: prefix}, &v1beta1.ClusterProviderConfig{})
+			if len(tc.objs) == 0 && !kerrors.IsNotFound(err) {
+				t.Errorf("after the preflight, ClusterProviderConfig %s: %v; the dry run made it", prefix, err)
 			}
 		})
 	}

@@ -70,10 +70,11 @@ const (
 func (l *livecheck) run(ctx context.Context) (err error) {
 	// m says what the run has made: a namespace or ClusterProviderConfig of
 	// its name that was already there is not the run's to remove.
+	// setupNamespace records each object in m as it makes it, so the cleanup
+	// sees it even when the setup fails or panics part way.
 	var m made
 	defer func() { err = errors.Join(err, l.cleanup(ctx, m)) }()
-	m, err = setupNamespace(ctx, l.kube, l.ns, l.prefix, l.cfg, l.values)
-	if err != nil {
+	if err = setupNamespace(ctx, l.kube, l.ns, l.prefix, l.cfg, l.values, &m); err != nil {
 		return err
 	}
 	ref := l.spec().ProviderConfigReference

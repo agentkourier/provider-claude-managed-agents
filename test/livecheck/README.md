@@ -5,8 +5,9 @@ runs the provider and its CRDs. The e2e (`make e2e`) runs the same kinds of scen
 livecheck is how a release learns what the fake only guessed. It is owner-run, before a release, and never runs in CI:
 `make test` runs only its offline tests.
 
-It is a Go module of its own (`test/livecheck/go.mod`), so its dependencies (the official Go SDK among them) stay out
-of the provider's.
+It is a Go module of its own (`test/livecheck/go.mod`), so its dependencies stay out of the provider's. The official Go
+SDK, which the livecheck uses to read and clean up the API's objects, is in both: the provider is built on it through
+the Terraform provider, and the provider's tests import it.
 
 ## What it costs
 
@@ -81,8 +82,9 @@ goes to the cluster in that Secret's body and nowhere else: it is never printed 
 Against the real API the provider config is a namespaced ProviderConfig in the run's namespace. With a base URL (`--fake`
 or `LIVECHECK_BASE_URL`) it is a ClusterProviderConfig named after the prefix and labelled
 `livecheck.agentkourier.dev/run` with it, reading the Secret in the run's namespace: the provider accepts `base_url`
-only from a ClusterProviderConfig. The run never changes or deletes a ClusterProviderConfig it did not make; one of its name that
-was already there fails the setup and is left as it is.
+only from a ClusterProviderConfig. Before it makes anything, such a run checks that it may list ClusterProviderConfigs
+and create its own, by a server-side dry run that makes nothing; a ClusterProviderConfig of its name that is already
+there fails that check. The run never changes or deletes a ClusterProviderConfig it did not make.
 
 On exit, after a failure, a check's panic or Ctrl-C too, it:
 
