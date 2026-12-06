@@ -96,3 +96,10 @@ Reports about the provider's code, its package and image, and this repository's 
 provider reads Secrets, as every Crossplane provider does, and a ProviderConfig's API key can manage every Managed
 Agents object in its workspace: grant access to ProviderConfigs and their Secrets accordingly. Vulnerabilities in the
 Claude API itself go to Anthropic, not here.
+
+The provider treats a namespaced ProviderConfig as written by whoever can write in its namespace, and a
+ClusterProviderConfig as written by the cluster's administrators. A namespaced ProviderConfig is refused when its
+`source` would read the provider's own environment or files, or when its credentials set a non-empty `base_url`, which
+decides where the API key and every Secret value are sent; it reads its Secret from its own namespace only. The provider
+always sends an API address, the credentials' `base_url` or the default `https://api.anthropic.com/`, so the
+`ANTHROPIC_BASE_URL` variable of the provider's process never moves requests. A way around any of these is in scope.

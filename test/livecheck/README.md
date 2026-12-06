@@ -5,8 +5,9 @@ runs the provider and its CRDs. The e2e (`make e2e`) runs the same kinds of scen
 livecheck is how a release learns what the fake only guessed. It is owner-run, before a release, and never runs in CI:
 `make test` runs only its offline tests.
 
-It is a Go module of its own (`test/livecheck/go.mod`), so its dependencies (the official Go SDK among them) stay out
-of the provider's.
+It is a Go module of its own (`test/livecheck/go.mod`), so its dependencies stay out of the provider's. The official Go
+SDK, which the livecheck uses to read and clean up the API's objects, is in both: the provider is built on it through
+the Terraform provider, and the provider's tests import it.
 
 ## What it costs
 
@@ -43,7 +44,7 @@ What the fake only guessed:
 | `credential-auth-types` | A `static_bearer`, an `mcp_oauth` and an `environment_variable` credential are each created, settle and are deleted. Records each `auth` as returned (sensitive values shown as `<set>`), so `injection_location` when the spec leaves it out. For `environment_variable` it also drops `networking` from the spec, which passes only when the provider refuses the change (Synced=False, its message naming `networking`) and writes nothing across a poll; an update, no refusal or a loop fails, and is recorded with the networking the API then holds. It also creates one without `networking` and records what that does. Every credential the run makes in its vault has an MCP server URL, or an environment variable name, of its own. |
 | `deletion-protection` | A vault with `deletionProtection: true` is refused on delete with Synced=False and keeps its finalizer and its object across a poll; with Delete dropped from its `managementPolicies` the resource goes and the object stays. Records the message. |
 | `forced-replacement` | Moving a credential to another vault is refused with Synced=False; across a poll the credential is not written, stays in its vault, and none is made in the other vault. Records the message, and what deleting the refused resource does to the credential. |
-| `no-secret-leaks` | The API key and the run's made-up credential values appear in no managed resource, ProviderConfig or event in the namespace, nor in the provider's log when the run has one. |
+| `no-secret-leaks` | The API key and the run's made-up credential values appear in no managed resource, ProviderConfig or event in the namespace, nor in the run's ClusterProviderConfig when it has one, nor in the provider's log when the run has one. |
 
 What a run against the real API on 2026-12-05 established, with the `anthropic-beta: managed-agents-2026-04-01` header
 that the Go SDK this module pins (v2.17.0) sends for agents, vaults and credentials:
@@ -70,13 +71,20 @@ the provider polled in that time; the run says so.
 ## What it creates, and how it cleans up
 
 Every name starts with the run's prefix, `livecheck-<8 hex digits>`, printed first: the namespace, every managed
-resource in it, and every object in the API (agent and environment names, vault, credential and skill display names, memory store
+resource in it, the ClusterProviderConfig when the run makes one, and every object in the API (agent and environment names, vault, credential and skill display names, memory store
 names).
 
 In the cluster: a namespace named after the prefix (labelled `livecheck.agentkourier.dev/run`), a Secret holding the API
 key as the provider reads its credentials, a Secret of made-up credential values and MCP URLs (random per run, not
-credentials for anything, never printed), a namespaced ProviderConfig, and the managed resources. The key goes to the
-cluster in that Secret's body and nowhere else: it is never printed and never in an argument list.
+credentials for anything, never printed), the provider config every resource names, and the managed resources. The key
+goes to the cluster in that Secret's body and nowhere else: it is never printed and never in an argument list.
+
+Against the real API the provider config is a namespaced ProviderConfig in the run's namespace. With a base URL (`--fake`
+or `LIVECHECK_BASE_URL`) it is a ClusterProviderConfig named after the prefix and labelled
+`livecheck.agentkourier.dev/run` with it, reading the Secret in the run's namespace: the provider accepts `base_url`
+only from a ClusterProviderConfig. Before it makes anything, such a run checks that it may list ClusterProviderConfigs
+and create its own, by a server-side dry run that makes nothing; a ClusterProviderConfig of its name that is already
+there fails that check. The run never changes or deletes a ClusterProviderConfig it did not make.
 
 On exit, after a failure, a check's panic or Ctrl-C too, it:
 
@@ -84,12 +92,14 @@ On exit, after a failure, a check's panic or Ctrl-C too, it:
    the finalizers that hold them, deletes the namespace, and waits up to 2 minutes for it to go. A namespace of the
    run's name that was already there is not the run's: the setup fails on it, and the cleanup leaves it and what is in
    it alone;
-2. then, even when step 1 failed or ran out of time, lists every kind in the API, archived objects included, and
+2. if the run made its ClusterProviderConfig, and it still carries the run's label, deletes it and strips the
+   finalizers that hold it, even when step 1 failed or ran out of time;
+3. then, even when step 1 or 2 failed or ran out of time, lists every kind in the API, archived objects included, and
    archives each live agent, and deletes each environment, vault (each credential in it first), skill and memory store,
    whose name starts with the prefix and a hyphen. That catches objects the provider made and never recorded as well
    as those a failed check left.
 
-Step 1 has 3 minutes and step 2 has 5 of its own; each request to the cluster has 30 seconds. It prints what it
+Step 1 has 3 minutes, step 2 has 1 and step 3 has 5 of its own; each request to the cluster has 30 seconds. It prints what it
 removed, and anything it could not remove with the prefix to find it by. The API has no agent delete, so the run's
 agents stay in the workspace, archived. A create already in flight when the cleanup began can land after the sweep;
 look for the prefix if a run was interrupted.
@@ -107,7 +117,7 @@ environment or from `.env` (see below; the environment wins):
 | `LIVECHECK_PROVIDER_LOG` | A file the provider's `--debug` output is appended to: proves the polls, and is scanned for secrets. Optional, and worth setting. |
 | `LIVECHECK_MODEL` | The agents' model. Default `claude-haiku-4-5`. |
 | `LIVECHECK_ONLY` | Comma-separated kinds or check names to run (a kind runs its own checks too). Default: all. |
-| `LIVECHECK_BASE_URL` | Another API endpoint (an `http` or `https` URL), for the provider and the livecheck both. Optional; the run's first line then names its host instead of the real API. |
+| `LIVECHECK_BASE_URL` | Another API endpoint (an `http` or `https` URL), for the provider and the livecheck both. Optional; the run's first line then names its host instead of the real API, and the resources name a ClusterProviderConfig the run makes. |
 
 It refuses to start, before any call, unless the two required variables are set (an empty value counts as unset) and
 `.env` parses, and exits 2. Of the SDK's own
@@ -132,8 +142,9 @@ bin/provider --poll=15s --debug --certs-dir= --metrics-bind-address=0 >.cache/li
 LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e LIVECHECK_PROVIDER_LOG=$PWD/.cache/livecheck/provider.log make livecheck
 ```
 
-The provider takes its credentials from the ProviderConfig the livecheck makes; it needs no API key in its own
-environment. Stop it afterwards (`kill %1`), and `make e2e-down` deletes the cluster. Don't run the e2e on the same
+The provider takes its credentials from the provider config the livecheck makes; it needs no API key in its own
+environment. It always sends the credentials' `base_url`, or the API's default address when they have none, so an
+`ANTHROPIC_BASE_URL` exported in the shell that starts it does not move its requests. Stop it afterwards (`kill %1`), and `make e2e-down` deletes the cluster. Don't run the e2e on the same
 cluster at the same time: it runs a provider of its own.
 
 ### A cluster where the provider package is installed
@@ -191,8 +202,8 @@ the checkout.
 
 ### Against the fake API
 
-`make livecheck LIVECHECK_FLAGS=--fake` serves `test/fakeapi` on 127.0.0.1 and points the ProviderConfig at it: the
-same flow, no API key, no API call. Only a provider on the host can reach it, so use the first setup above:
+`make livecheck LIVECHECK_FLAGS=--fake` serves `test/fakeapi` on 127.0.0.1 and points the run's ClusterProviderConfig
+at it: the same flow, no API key, no API call. Only a provider on the host can reach it, so use the first setup above:
 
 ```sh
 LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e LIVECHECK_PROVIDER_LOG=.cache/livecheck/provider.log \
@@ -229,6 +240,7 @@ after one change, and the key's scope. Record them with the release that was che
 | A deleted resource to go | 3 minutes | The step fails. |
 | Settling | 3.5 poll intervals; with a provider log, until it shows 3 polls, at most 2 poll intervals more | Too few polls in the log fails the step. |
 | Cleanup of the cluster | 3 minutes; 2 of them for the namespace to go | The API is swept anyway; what is left is reported. |
+| Cleanup of the run's ClusterProviderConfig | 1 minute, after the namespace's | The API is swept anyway; what is left is reported. |
 | Cleanup of the API | 5 minutes, after the cluster's | What is left is reported with the prefix to find it by. |
 | One request to the cluster | 30 seconds | The request fails, and with it the step or that part of the cleanup. |
 | `LIVECHECK_POLL` | 1s to 5m | It refuses to start. |

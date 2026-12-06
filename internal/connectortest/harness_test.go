@@ -72,18 +72,30 @@ type harness struct {
 // configuration, in place of reading a ProviderConfig.
 func newHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string, objs ...client.Object) *harness {
 	t.Helper()
-	return buildHarness(t, mg, r, url, clients.WithPreflightChecks, objs...)
+	return buildHarness(t, mg, r, clients.WithPreflightChecks(fixedSetup(url)), objs...)
 }
 
 // newHarnessWithoutPreflight is newHarness without the provider's pre-flight
 // checks, to show what a spec they refuse would send.
 func newHarnessWithoutPreflight(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string, objs ...client.Object) *harness {
 	t.Helper()
-	return buildHarness(t, mg, r, url, func(s terraform.SetupFn) terraform.SetupFn { return s }, objs...)
+	return buildHarness(t, mg, r, fixedSetup(url), objs...)
 }
 
-func buildHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url string,
-	wrap func(terraform.SetupFn) terraform.SetupFn, objs ...client.Object) *harness {
+// fixedSetup configures the Terraform provider for the API at url, in place
+// of reading a ProviderConfig.
+func fixedSetup(url string) terraform.SetupFn {
+	return func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
+		return terraform.Setup{
+			Configuration:     terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": url},
+			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
+		}, nil
+	}
+}
+
+// buildHarness connects mg's resource, as r configures it, through setup.
+// objs, such as Secrets and provider configs, are in the cluster with mg.
+func buildHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, setup terraform.SetupFn, objs ...client.Object) *harness {
 	t.Helper()
 	s := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(s); err != nil {
@@ -93,12 +105,6 @@ func buildHarness(t *testing.T, mg xpresource.Managed, r *ujconfig.Resource, url
 		t.Fatal(err)
 	}
 	kube := fake.NewClientBuilder().WithScheme(s).WithObjects(append(objs, mg.(client.Object))...).Build()
-	setup := wrap(func(context.Context, client.Client, xpresource.Managed) (terraform.Setup, error) {
-		return terraform.Setup{
-			Configuration:     terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": url},
-			FrameworkProvider: xpprovider.GetProvider(config.TerraformProviderVersion),
-		}, nil
-	})
 	conn := lateinit.Connecter(r, tjcontroller.NewTerraformPluginFrameworkConnector(kube, setup, r,
 		tjcontroller.NewOperationStore(logging.NewNopLogger()),
 		tjcontroller.WithTerraformPluginFrameworkManagementPolicies(true),

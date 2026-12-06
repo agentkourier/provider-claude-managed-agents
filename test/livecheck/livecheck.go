@@ -53,11 +53,12 @@ type check struct {
 // checkTimeout bounds one kind's steps, or one check, together.
 const checkTimeout = 25 * time.Minute
 
-// Cleanup's time limits: the cluster's part, the namespace's wait included,
-// and then the API's sweep, each with its own.
+// Cleanup's time limits: the namespace's part, its wait included, the
+// ClusterProviderConfig's, and then the API's sweep, each with its own.
 const (
-	clusterCleanupTimeout = 3 * time.Minute
-	sweepTimeout          = 5 * time.Minute
+	clusterCleanupTimeout               = 3 * time.Minute
+	clusterProviderConfigCleanupTimeout = time.Minute
+	sweepTimeout                        = 5 * time.Minute
 )
 
 // run makes the namespace, runs every selected check at once, scans for
@@ -67,15 +68,17 @@ const (
 // name starts with the run's prefix and a hyphen. The removal's errors are
 // returned with the run's.
 func (l *livecheck) run(ctx context.Context) (err error) {
-	// owned is set once the run has made its namespace: a namespace of that
-	// name that was already there is not the run's to remove.
-	owned := false
-	defer func() { err = errors.Join(err, l.cleanup(ctx, owned)) }()
-	owned, err = setupNamespace(ctx, l.kube, l.ns, l.prefix, l.cfg, l.values)
-	if err != nil {
+	// m says what the run has made: a namespace or ClusterProviderConfig of
+	// its name that was already there is not the run's to remove.
+	// setupNamespace records each object in m as it makes it, so the cleanup
+	// sees it even when the setup fails or panics part way.
+	var m made
+	defer func() { err = errors.Join(err, l.cleanup(ctx, m)) }()
+	if err = setupNamespace(ctx, l.kube, l.ns, l.prefix, l.cfg, l.values, &m); err != nil {
 		return err
 	}
-	l.rep.logf("setup", "namespace %s, ProviderConfig %s, poll %s, provider log %s", l.ns, providerConfig, l.t.poll,
+	ref := l.spec().ProviderConfigReference
+	l.rep.logf("setup", "namespace %s, %s %s, poll %s, provider log %s", l.ns, ref.Kind, ref.Name, l.t.poll,
 		map[bool]string{true: l.cfg.providerLog, false: "none (polls unproven)"}[l.log != nil])
 
 	checks := l.checks()
@@ -99,13 +102,14 @@ func (l *livecheck) run(ctx context.Context) (err error) {
 	return nil
 }
 
-// cleanup removes what the run made, on a context of its own that ctx's
-// cancellation does not reach: the namespace and everything in it when owned,
-// and then, even when that failed or ran out of time, every API object named
-// with the run's prefix.
-func (l *livecheck) cleanup(ctx context.Context, owned bool) error {
+// cleanup removes what the run made, on contexts of its own that ctx's
+// cancellation does not reach: the namespace and everything in it when the run
+// made it; then its ClusterProviderConfig when it made one; and then, even
+// when those failed or ran out of time, every API object named with the run's
+// prefix.
+func (l *livecheck) cleanup(ctx context.Context, m made) error {
 	var errs []error
-	if owned {
+	if m.namespace {
 		l.rep.logf("cleanup", "removing namespace %s and everything in it", l.ns)
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clusterCleanupTimeout)
 		if err := cleanupCluster(cctx, l.kube, l.ns, l.t.tick); err != nil {
@@ -114,6 +118,16 @@ func (l *livecheck) cleanup(ctx context.Context, owned bool) error {
 		cancel()
 	} else {
 		l.rep.logf("cleanup", "namespace %s was not made by this run: left as it is", l.ns)
+	}
+	if m.clusterProviderConfig {
+		l.rep.logf("cleanup", "removing ClusterProviderConfig %s", l.prefix)
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clusterProviderConfigCleanupTimeout)
+		if err := cleanupClusterProviderConfig(pctx, l.kube, l.prefix); err != nil {
+			errs = append(errs, fmt.Errorf("cleanup of the cluster: %w", err))
+		}
+		cancel()
+	} else if usesClusterProviderConfig(l.cfg) {
+		l.rep.logf("cleanup", "ClusterProviderConfig %s was not made by this run: left as it is", l.prefix)
 	}
 	l.rep.logf("cleanup", "removing the API objects named %s-*", l.prefix)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepTimeout)
@@ -488,7 +502,8 @@ func (l *livecheck) kindSteps(ctx context.Context, kc kindCase) {
 }
 
 // noSecretLeaks scans the namespace's managed resources, ProviderConfigs and
-// events, and the provider's log when the run has one, for the API key and
+// events, the run's ClusterProviderConfig when it has one, and the provider's
+// log when the run has one, for the API key and
 // every made-up value. It names what it found, never the value.
 func (l *livecheck) noSecretLeaks(ctx context.Context) error {
 	secrets := map[string]string{"the API key": string(l.cfg.apiKey)}
@@ -513,6 +528,17 @@ func (l *livecheck) noSecretLeaks(ctx context.Context) error {
 			return fmt.Errorf("encode %T: %w", lst, err)
 		}
 		scan(fmt.Sprintf("a %T", lst), string(b))
+	}
+	if usesClusterProviderConfig(l.cfg) {
+		pc := &v1beta1.ClusterProviderConfig{}
+		if err := l.kube.Get(ctx, client.ObjectKey{Name: l.prefix}, pc); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("get ClusterProviderConfig %s: %w", l.prefix, err)
+		}
+		b, err := json.Marshal(pc)
+		if err != nil {
+			return fmt.Errorf("encode ClusterProviderConfig %s: %w", l.prefix, err)
+		}
+		scan("the ClusterProviderConfig", string(b))
 	}
 	if l.log != nil {
 		inLog, err := l.log.find(secrets)

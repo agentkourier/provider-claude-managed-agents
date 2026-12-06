@@ -5,9 +5,15 @@ package clients
 
 import (
 	"context"
+	"io"
 	"maps"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/crossplane/upjet/v2/pkg/terraform"
@@ -33,35 +39,74 @@ func TestTerraformConfiguration(t *testing.T) {
 		{
 			name: "no organization_id sends unchecked",
 			data: `{"api_key": "` + fakeKey + `"}`,
-			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked"},
+			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": DefaultBaseURL},
 		},
 		{
 			name: "an empty organization_id sends unchecked",
 			data: `{"api_key": "` + fakeKey + `", "organization_id": ""}`,
-			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked"},
+			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": DefaultBaseURL},
 		},
 		{
 			name: "a given organization_id passes through",
 			data: `{"api_key": "` + fakeKey + `", "organization_id": "00000000-0000-4000-8000-000000000000"}`,
-			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "00000000-0000-4000-8000-000000000000"},
+			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "00000000-0000-4000-8000-000000000000", "base_url": DefaultBaseURL},
 		},
 		{
 			name: "base_url passes through",
 			data: `{"api_key": "` + fakeKey + `", "base_url": "http://fakeapi.test:8080"}`,
 			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": "http://fakeapi.test:8080"},
 		},
+		{
+			// An empty base_url is absent: the default is sent, so upstream
+			// never falls back to ANTHROPIC_BASE_URL.
+			name: "an empty base_url sends the default",
+			data: `{"api_key": "` + fakeKey + `", "base_url": ""}`,
+			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": DefaultBaseURL},
+		},
+		{
+			name: "a null base_url sends the default",
+			data: `{"api_key": "` + fakeKey + `", "base_url": null}`,
+			want: terraform.ProviderConfiguration{"api_key": fakeKey, "organization_id": "unchecked", "base_url": DefaultBaseURL},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := terraformConfiguration([]byte(tc.data))
+			creds, err := parseCredentials([]byte(tc.data))
 			if err != nil {
-				t.Fatalf("terraformConfiguration() error = %v", err)
+				t.Fatalf("parseCredentials() error = %v", err)
 			}
-			if !maps.Equal(got, tc.want) {
+			if got := creds.terraformConfiguration(); !maps.Equal(got, tc.want) {
 				t.Errorf("terraformConfiguration() = %v, want %v", redacted(got), redacted(tc.want))
 			}
 		})
 	}
 }
+
+// TestDefaultBaseURLIsTheSDKs: DefaultBaseURL is the address the SDK sends to
+// when nothing overrides it (option.WithEnvironmentProduction). The request
+// goes to a stub that answers it, never to the network.
+func TestDefaultBaseURLIsTheSDKs(t *testing.T) {
+	var got *url.URL
+	stub := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		got = r.URL
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+	})
+	c := anthropic.NewClient(option.WithoutEnvironmentDefaults(), option.WithAPIKey(fakeKey),
+		option.WithHTTPClient(&http.Client{Transport: stub}), option.WithMaxRetries(0))
+	if err := c.Get(context.Background(), "v1/probe", nil, nil); err != nil {
+		t.Fatalf("request to the stub: %v", err)
+	}
+	if got == nil {
+		t.Fatal("the SDK sent no request")
+	}
+	if want := DefaultBaseURL + "v1/probe"; got.String() != want {
+		t.Errorf("the SDK's default request URL is %s, want %s: DefaultBaseURL no longer matches the SDK's default", got, want)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestTerraformConfigurationRefuses(t *testing.T) {
 	for _, tc := range []struct {
@@ -83,9 +128,9 @@ func TestTerraformConfigurationRefuses(t *testing.T) {
 		{name: "a stray closing bracket", data: `{"api_key": "` + fakeKey + `"}]`, want: "trailing data"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := terraformConfiguration([]byte(tc.data))
+			_, err := parseCredentials([]byte(tc.data))
 			if err == nil {
-				t.Fatal("terraformConfiguration() error = nil, want an error")
+				t.Fatal("parseCredentials() error = nil, want an error")
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %q, want it to contain %q", err, tc.want)
@@ -153,10 +198,10 @@ func TestNamespacedProviderConfigRefusesPodSources(t *testing.T) {
 			a.SetProviderConfigReference(&xpv2.ProviderConfigReference{Kind: tc.kind, Name: "default"})
 			kube := fake.NewClientBuilder().WithScheme(s).WithObjects(pc, a).Build()
 
-			spec, err := resolveProviderConfig(context.Background(), kube, a)
+			got, err := resolveProviderConfig(context.Background(), kube, a)
 			if tc.refused {
 				if err == nil {
-					t.Fatalf("resolveProviderConfig() = %+v, want a refusal of source %s", spec, tc.source)
+					t.Fatalf("resolveProviderConfig() = %+v, want a refusal of source %s", got, tc.source)
 				}
 				if !strings.Contains(err.Error(), string(tc.source)) {
 					t.Errorf("error = %q, want it to name the source %s", err, tc.source)
@@ -166,8 +211,8 @@ func TestNamespacedProviderConfigRefusesPodSources(t *testing.T) {
 			if err != nil {
 				t.Fatalf("resolveProviderConfig() error = %v", err)
 			}
-			if spec.Credentials.Source != tc.source {
-				t.Errorf("source = %s, want %s", spec.Credentials.Source, tc.source)
+			if got.spec.Credentials.Source != tc.source {
+				t.Errorf("source = %s, want %s", got.spec.Credentials.Source, tc.source)
 			}
 		})
 	}
@@ -204,5 +249,98 @@ func TestNamespacedProviderConfigReadsItsOwnNamespace(t *testing.T) {
 		t.Fatal("setup read the api_key of the Secret in other-ns, the namespace the secretRef names")
 	default:
 		t.Fatalf("setup api_key is neither test key: %+v", redacted(ts.Configuration))
+	}
+}
+
+// TestBaseURLOnlyFromAClusterProviderConfig: base_url moves where the API key
+// and every Secret value are sent, so only a ClusterProviderConfig, which the
+// cluster's administrators write, may set it. A namespaced ProviderConfig
+// whose credentials set one is refused before anything is sent, with a
+// message naming the ProviderConfig and the field and quoting neither the
+// credentials nor the URL. Without base_url, either kind sends the default
+// address.
+func TestBaseURLOnlyFromAClusterProviderConfig(t *testing.T) {
+	const custom = "https://user:hunter2@gateway.invalid/v1"
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		creds   string
+		want    string
+		refused bool
+	}{
+		{name: "ProviderConfig with base_url", kind: v1beta1.ProviderConfigKind,
+			creds: `{"api_key": "` + fakeKey + `", "base_url": "` + custom + `"}`, refused: true},
+		{name: "ProviderConfig with an empty base_url", kind: v1beta1.ProviderConfigKind,
+			creds: `{"api_key": "` + fakeKey + `", "base_url": ""}`, want: DefaultBaseURL},
+		{name: "ProviderConfig without base_url", kind: v1beta1.ProviderConfigKind,
+			creds: `{"api_key": "` + fakeKey + `"}`, want: DefaultBaseURL},
+		{name: "ClusterProviderConfig with base_url", kind: v1beta1.ClusterProviderConfigKind,
+			creds: `{"api_key": "` + fakeKey + `", "base_url": "` + custom + `"}`, want: custom},
+		{name: "ClusterProviderConfig without base_url", kind: v1beta1.ClusterProviderConfigKind,
+			creds: `{"api_key": "` + fakeKey + `"}`, want: DefaultBaseURL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := xpv2.SecretKeySelector{SecretReference: xpv2.SecretReference{Name: "creds", Namespace: "team-a"}, Key: "credentials"}
+			spec := v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+				Source: xpv2.CredentialsSourceSecret, CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &ref},
+			}}
+			var pc client.Object = &v1beta1.ClusterProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: "shared"}, Spec: spec}
+			if tc.kind == v1beta1.ProviderConfigKind {
+				pc = &v1beta1.ProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "team-a"}, Spec: spec}
+			}
+			a := &v1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "triage", Namespace: "team-a", UID: "uid-1"}}
+			a.SetProviderConfigReference(&xpv2.ProviderConfigReference{Kind: tc.kind, Name: "shared"})
+			kube := secretsClient(t, pc, a, secret("team-a", "creds", map[string]string{"credentials": tc.creds}))
+
+			ts, err := TerraformSetupBuilder()(context.Background(), kube, a)
+			if tc.refused {
+				if err == nil {
+					t.Fatalf("setup = %+v, want a refusal of base_url", redacted(ts.Configuration))
+				}
+				for _, want := range []string{"ProviderConfig team-a/shared", "base_url", "only from a ClusterProviderConfig"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error = %q, want it to contain %q", err, want)
+					}
+				}
+				for _, part := range []string{fakeKey, "gateway.invalid", "hunter2", "user:"} {
+					if strings.Contains(err.Error(), part) {
+						t.Errorf("error %q quotes the credentials (%q)", err, part)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("setup error = %v", err)
+			}
+			if got := ts.Configuration["base_url"]; got != tc.want {
+				t.Errorf("base_url = %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBaseURLRefusedForAResourceBeingDeleted: the delete of a resource whose
+// namespaced ProviderConfig sets base_url would send the key to that address
+// too, so the refusal runs before WithPreflightChecks lets a resource being
+// deleted through.
+func TestBaseURLRefusedForAResourceBeingDeleted(t *testing.T) {
+	ref := xpv2.SecretKeySelector{SecretReference: xpv2.SecretReference{Name: "creds", Namespace: "team-a"}, Key: "credentials"}
+	pc := &v1beta1.ProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "team-a"},
+		Spec: v1beta1.ProviderConfigSpec{Credentials: v1beta1.ProviderCredentials{
+			Source: xpv2.CredentialsSourceSecret, CommonCredentialSelectors: xpv2.CommonCredentialSelectors{SecretRef: &ref},
+		}}}
+	now := metav1.Now()
+	a := &v1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "triage", Namespace: "team-a", UID: "uid-1",
+		DeletionTimestamp: &now, Finalizers: []string{"finalizer.managedresource.crossplane.io"}}}
+	a.SetProviderConfigReference(&xpv2.ProviderConfigReference{Kind: v1beta1.ProviderConfigKind, Name: "shared"})
+	kube := secretsClient(t, pc, a, secret("team-a", "creds",
+		map[string]string{"credentials": `{"api_key": "` + fakeKey + `", "base_url": "https://gateway.invalid"}`}))
+
+	ts, err := TerraformSetupBuilder()(context.Background(), kube, a)
+	if err == nil {
+		t.Fatalf("setup = %+v, want the base_url refusal for a resource being deleted", redacted(ts.Configuration))
+	}
+	if !strings.Contains(err.Error(), "base_url") || !strings.Contains(err.Error(), "only from a ClusterProviderConfig") {
+		t.Errorf("error = %q, want the base_url refusal", err)
 	}
 }
