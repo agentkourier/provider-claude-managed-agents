@@ -61,8 +61,10 @@ func withEveryRef(t *testing.T, newKind func() ujresource.Terraformed) (ujresour
 		}
 		fields = append(fields, f)
 	}
-	// An environment variable credential needs networking, or the networking
-	// check refuses it before the Secret references are read.
+	// An environment variable credential gets networking, so that a test that
+	// sets management policies allowing writes is not refused by the
+	// networking check before the Secret references are read. With no
+	// policies, as built here, the networking check does not run.
 	const envVar = "spec.forProvider.auth.environmentVariable"
 	if _, err := paved.GetValue(envVar); err == nil {
 		if err := paved.SetValue(envVar+".networking.unrestricted", map[string]any{}); err != nil {

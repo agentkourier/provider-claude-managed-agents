@@ -267,7 +267,8 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
 - **An environment variable credential's incomplete `networking`.** A VaultCredential whose `auth.environmentVariable`
   fails one of the four checks below is refused on every reconcile but a delete, with a message naming the field.
   Upstream has validators for the first three, which do not run here (below), and upstream would send something else
-  in its place. The checks run only under management policies that allow `Create` or `Update` (the default `*` does),
+  in its place. The third is stricter than upstream's: upstream requires `limited.allowedHosts` to be set, so an empty
+  list passes it, while the provider refuses an empty list too. The checks run only under management policies that allow `Create` or `Update` (the default `*` does),
   as only a create or an update sends `networking`; an `Observe`-only credential is not checked.
   - `networking` is declared (`... sets no networking`). In a run against the real API, the API refused a create
     without it (`400 auth.networking: Field required`) and kept the credential's networking when an update sent null

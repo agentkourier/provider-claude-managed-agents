@@ -416,8 +416,8 @@ func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) 
 // Assumed, not established by that run: the error type (conflict_error); that
 // the rule holds across auth types (a static bearer and an OAuth credential);
 // that URLs are compared exactly as sent; that a deleted credential frees its
-// URL; and that an archived one still holds it (the fake does not tell them
-// apart; the provider deletes credentials and never archives them).
+// URL; and that an archived one still holds it (the fake frees the URL only on
+// a delete; the provider deletes credentials and never archives them).
 // Callers hold s.mu.
 func (s *Server) mcpServerURLTaken(vault string, in map[string]any) *apiError {
 	auth, _ := in["auth"].(map[string]any)
