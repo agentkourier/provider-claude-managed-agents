@@ -27,7 +27,8 @@ import (
 //   - an environment variable VaultCredential with no networking. The API
 //     refuses to create one, and keeps the networking an update leaves out,
 //     so the provider would update it on every poll. Upstream's validator
-//     that requires it never runs here.
+//     that requires it never runs here. Networking with neither or both of
+//     unrestricted and limited is refused too, as upstream would.
 //
 // Upjet calls the setup function from Connect, before it reads any Secret
 // value and before Observe, Create, Update or Delete, so a refusal fails the
@@ -105,6 +106,10 @@ func checkSkillFiles(mg resource.Managed) error {
 // would be planned as a change on every poll. Upstream's validator requiring
 // it is a schema validator, which never runs here.
 //
+// It also refuses networking that, merged, sets neither or both of
+// unrestricted and limited, which upstream's ExactlyOneOf validator would
+// refuse; what the API does with either has not been checked.
+//
 // An environment variable only in spec.initProvider is checked until the
 // object is created (has an external name, as checkSecretRefs counts it):
 // after that Upjet takes initProvider-only fields from the object, which has
@@ -131,10 +136,30 @@ func checkCredentialNetworking(mg resource.Managed) error {
 	default:
 		return nil
 	}
-	if (forEnv != nil && forEnv.Networking != nil) || (initEnv != nil && initEnv.Networking != nil) {
-		return nil
+	var set, unrestricted, limited bool
+	if forEnv != nil && forEnv.Networking != nil {
+		set = true
+		unrestricted = forEnv.Networking.Unrestricted != nil
+		limited = forEnv.Networking.Limited != nil
 	}
-	return fmt.Errorf("VaultCredential %s/%s: %s sets no networking, in spec.forProvider or spec.initProvider; "+
-		"the API requires networking for an environment variable credential, so nothing is sent until it is set "+
-		"(networking.unrestricted, or networking.limited.allowedHosts)", c.GetNamespace(), c.GetName(), field)
+	if initEnv != nil && initEnv.Networking != nil {
+		set = true
+		unrestricted = unrestricted || initEnv.Networking.Unrestricted != nil
+		limited = limited || initEnv.Networking.Limited != nil
+	}
+	const exactlyOne = "set exactly one: upstream requires it, and what the API does otherwise is unverified, " +
+		"so nothing is sent until then"
+	switch {
+	case !set:
+		return fmt.Errorf("VaultCredential %s/%s: %s sets no networking, in spec.forProvider or spec.initProvider; "+
+			"the API requires networking for an environment variable credential, so nothing is sent until it is set "+
+			"(networking.unrestricted, or networking.limited.allowedHosts)", c.GetNamespace(), c.GetName(), field)
+	case !unrestricted && !limited:
+		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets neither unrestricted nor limited, in spec.forProvider "+
+			"or spec.initProvider; %s", c.GetNamespace(), c.GetName(), field, exactlyOne)
+	case unrestricted && limited:
+		return fmt.Errorf("VaultCredential %s/%s: %s.networking sets both unrestricted and limited, across spec.forProvider "+
+			"and spec.initProvider; %s", c.GetNamespace(), c.GetName(), field, exactlyOne)
+	}
+	return nil
 }

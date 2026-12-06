@@ -337,7 +337,8 @@ func walkSchema(s apiextensionsv1.JSONSchemaProps, path string, fn func(string, 
 // as it is, would not be refused by the provider before it calls the API:
 // every Secret a managed resource names through a ...SecretRef is in the set,
 // in the resource's namespace, with the key it names; every Skill file has
-// content; every environment variable VaultCredential sets networking; and
+// content; every environment variable VaultCredential sets networking, with
+// exactly one of unrestricted and limited; and
 // every ProviderConfig and Vault a resource refers to is in the set. It also checks each set holds the kinds it is for.
 func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 	for _, set := range exampleSets {
@@ -409,9 +410,24 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 				if e.kind() == "VaultCredential" {
 					forEnv := nested(specObj, "forProvider", "auth", "environmentVariable")
 					initEnv := nested(specObj, "initProvider", "auth", "environmentVariable")
-					if (forEnv != nil || initEnv != nil) && nested(specObj, "forProvider", "auth", "environmentVariable", "networking") == nil &&
-						nested(specObj, "initProvider", "auth", "environmentVariable", "networking") == nil {
+					var set bool
+					variants := map[string]bool{}
+					for _, at := range []string{"forProvider", "initProvider"} {
+						n, ok := nested(specObj, at, "auth", "environmentVariable", "networking").(map[string]any)
+						set = set || ok
+						for _, v := range []string{"unrestricted", "limited"} {
+							if n[v] != nil {
+								variants[v] = true
+							}
+						}
+					}
+					switch {
+					case forEnv == nil && initEnv == nil:
+					case !set:
 						t.Errorf("%s: auth.environmentVariable sets no networking, which the provider refuses", e)
+					case len(variants) != 1:
+						t.Errorf("%s: auth.environmentVariable.networking sets %d of unrestricted and limited, not exactly one, which the provider refuses",
+							e, len(variants))
 					}
 				}
 			}

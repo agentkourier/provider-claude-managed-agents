@@ -249,7 +249,7 @@ creating one.
 - **VaultCredential `networking`.** The provider does not copy a credential's `auth` from the object into the spec,
   so an adopted environment variable credential must declare its `networking`: the provider refuses a spec without
   it (below). Or declare `auth` only in `spec.initProvider`: once the object exists, the provider takes the fields only
-  `spec.initProvider` declares from the object, and does not refuse a missing `networking` there.
+  `spec.initProvider` declares from the object, and does not check the `networking` declared there.
 
 ### What the provider refuses
 
@@ -269,9 +269,12 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   `networking` for an environment variable credential: it refused a create without it (`400 auth.networking: Field
   required`), and kept the credential's networking when an update left it out, so a provider without this check
   updated the credential on every poll. Upstream's validator that requires it does not run here (below).
-  An environment variable declared only in `spec.initProvider` is checked until the object exists (has an external
-  name); after that the provider takes it from the object. Declare `networking.unrestricted: {}` or
-  `networking.limited.allowedHosts`.
+  `networking` that sets neither or both of `unrestricted` and `limited`, counting `spec.forProvider` and
+  `spec.initProvider` together, is refused the same way (`... sets neither unrestricted nor limited`, `... sets both
+  unrestricted and limited`), as upstream's validator would refuse it; what the API itself does with either has not
+  been checked. An environment variable declared only in `spec.initProvider` is checked until the object exists (has
+  an external name); after that the provider takes it from the object. Declare exactly one of
+  `networking.unrestricted: {}` and `networking.limited.allowedHosts`.
 - **A change upstream can make only by replacing the object**, such as a VaultCredential's `vaultId` or an
   environment variable credential's `secretName`. The provider refuses it (`diff contains fields that require resource
   replacement`) and leaves the object as it is. To replace an object, delete the resource and create a new one.

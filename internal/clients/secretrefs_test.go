@@ -290,9 +290,10 @@ func TestCheckSkillFiles(t *testing.T) {
 }
 
 // TestCheckCredentialNetworking: an environment variable credential whose
-// spec sets no networking is refused, naming the field, unless it is being
-// deleted. Networking from either of spec.forProvider and spec.initProvider
-// counts, as Upjet merges them. An environment variable only in
+// spec sets no networking, or networking with neither or both of unrestricted
+// and limited, is refused, naming the field, unless it is being deleted.
+// Networking from either of spec.forProvider and spec.initProvider counts, as
+// Upjet merges them. An environment variable only in
 // spec.initProvider is checked until the object is created: after that
 // Upjet takes it from the object, which has networking.
 func TestCheckCredentialNetworking(t *testing.T) {
@@ -300,6 +301,9 @@ func TestCheckCredentialNetworking(t *testing.T) {
 		Limited: &v1alpha1.NetworkingLimitedParameters{AllowedHosts: []*string{new("api.example.test")}},
 	}
 	const forField, initField = "spec.forProvider.auth.environmentVariable", "spec.initProvider.auth.environmentVariable"
+	const missing, neither, both = " sets no networking", ".networking sets neither unrestricted nor limited",
+		".networking sets both unrestricted and limited"
+	unrestricted := &v1alpha1.EnvironmentVariableNetworkingParameters{Unrestricted: &v1alpha1.NetworkingUnrestrictedParameters{}}
 	for _, tc := range []struct {
 		name    string
 		forEnv  *v1alpha1.EnvironmentVariableParameters
@@ -307,24 +311,43 @@ func TestCheckCredentialNetworking(t *testing.T) {
 		bearer  bool // spec.forProvider.auth is a static bearer token instead
 		created bool
 		deleted bool
-		// want is the field the refusal names; empty wants no error.
+		// want is what the refusal says; empty wants no error.
 		want string
 	}{
 		{name: "limited", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: limited}},
-		{name: "unrestricted", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
-			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Unrestricted: &v1alpha1.NetworkingUnrestrictedParameters{}}}},
-		{name: "no networking", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")}, want: forField},
+		{name: "unrestricted", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: unrestricted}},
+		{name: "no networking", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")}, want: forField + missing},
 		{name: "no networking, created", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
-			created: true, want: forField},
+			created: true, want: forField + missing},
+		{name: "empty networking", want: forField + neither, forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
+			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}}},
+		{name: "empty networking, created", created: true, want: forField + neither,
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}}},
+		{name: "empty networking, being deleted", deleted: true,
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}}},
+		{name: "both", want: forField + both, forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"),
+			Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{Unrestricted: unrestricted.Unrestricted, Limited: limited.Limited}}},
+		{name: "both, one from initProvider, merged", want: forField + both,
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: limited},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
+		{name: "empty networking, the variant from initProvider, merged",
+			forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingParameters{}},
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
+				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
 		{name: "no networking, being deleted", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
 			deleted: true},
 		{name: "networking from initProvider, merged", forEnv: &v1alpha1.EnvironmentVariableParameters{SecretName: new("E")},
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
 				Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
 		{name: "only in initProvider, no networking", initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E")},
-			want: initField},
+			want: initField + missing},
 		{name: "only in initProvider, no networking, created", created: true,
 			initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E")}},
+		{name: "only in initProvider, empty networking", want: initField + neither,
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{}}},
+		{name: "only in initProvider, empty networking, created", created: true,
+			initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"), Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{}}},
 		{name: "only in initProvider, networking", initEnv: &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"),
 			Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{Unrestricted: &v1alpha1.NetworkingUnrestrictedInitParameters{}}}},
 		{name: "static bearer", bearer: true},
@@ -359,7 +382,13 @@ func TestCheckCredentialNetworking(t *testing.T) {
 			if err == nil {
 				t.Fatal("setup succeeded, want a refusal")
 			}
-			for _, want := range []string{tc.want + " sets no networking", "the API requires networking", "team-a/res"} {
+			wants := []string{tc.want, "team-a/res"}
+			if strings.HasSuffix(tc.want, missing) {
+				wants = append(wants, "the API requires networking")
+			} else {
+				wants = append(wants, "set exactly one", "unverified")
+			}
+			for _, want := range wants {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q, want it to contain %q", err, want)
 				}
