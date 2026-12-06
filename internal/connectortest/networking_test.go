@@ -20,7 +20,8 @@ import (
 
 // The networking tests show what upstream sends for an environment variable
 // credential's networking when the provider's pre-flight check does not stand
-// in the way, which is why the check refuses these specs.
+// in the way, which is why the check refuses these specs, and that the one
+// split across spec.forProvider and spec.initProvider it accepts works.
 
 // newVariableCredential returns an environment variable credential in vault
 // whose value comes from Secret "variable", with networking net.
@@ -147,22 +148,94 @@ func TestNetworkingTakenOutUpdatesEveryPoll(t *testing.T) {
 	}
 }
 
-// TestNetworkingSplitAcrossSpecsRefusedBeforeCreate: limited networking in
-// spec.forProvider whose allowed hosts are only in spec.initProvider is
-// refused at the first Connect, before anything is created. Upjet would
-// create it with the merged hosts, but once the object exists it takes the
-// hosts only initProvider declares from the object, so the check judges
-// forProvider's networking alone from the start rather than strand a created
-// credential at Synced=False.
-func TestNetworkingSplitAcrossSpecsRefusedBeforeCreate(t *testing.T) {
-	h, api, c := variableHarness(t, &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: limitedTo()}, true)
-	c.Spec.InitProvider.Auth = &v1alpha1.AuthInitParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableInitParameters{
-		Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{
-			Limited: &v1alpha1.NetworkingLimitedInitParameters{AllowedHosts: []*string{new("api.example.test")}},
-		},
+// limitedInitTo returns spec.initProvider's environment variable with
+// networking limited to hosts.
+func limitedInitTo(hosts ...string) *v1alpha1.AuthInitParameters {
+	l := &v1alpha1.NetworkingLimitedInitParameters{}
+	for _, h := range hosts {
+		l.AllowedHosts = append(l.AllowedHosts, new(h))
+	}
+	return &v1alpha1.AuthInitParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableInitParameters{
+		Networking: &v1alpha1.EnvironmentVariableNetworkingInitParameters{Limited: l},
 	}}
+}
+
+// TestNetworkingNarrowedBelowInitProviderKept: a credential created with
+// networking limited to two hosts in spec.initProvider, whose spec.forProvider
+// later names one of them, keeps both. Once the object exists Upjet takes the
+// allowed host at an index past forProvider's list from the object, so the
+// two agree and no update is sent, while the spec reads as one host. The
+// pre-flight check refuses networking declared in both, with no write.
+func TestNetworkingNarrowedBelowInitProviderKept(t *testing.T) {
+	for _, preflight := range []bool{false, true} {
+		t.Run(fmt.Sprintf("preflight=%t", preflight), func(t *testing.T) {
+			h, api, c := variableHarness(t, nil, preflight)
+			c.Spec.InitProvider.Auth = limitedInitTo("a.example.test", "b.example.test")
+			if got := h.poll(); got != "create" {
+				t.Fatalf("first poll: %s, want create", got)
+			}
+			h.settle(apiWrites{api})
+			id := meta.GetExternalName(c)
+			writes := api.ObjectWrites(id)
+			c.Spec.ForProvider.Auth.EnvironmentVariable.Networking = &v1alpha1.EnvironmentVariableNetworkingParameters{
+				Limited: limitedTo("a.example.test"),
+			}
+			if preflight {
+				if _, err := h.conn.Connect(context.Background(), h.mg); err == nil ||
+					!strings.Contains(err.Error(), "networking are both set") {
+					t.Fatalf("Connect() error = %v, want the refusal", err)
+				}
+				if got := api.ObjectWrites(id) - writes; got != 0 {
+					t.Errorf("%d writes after the narrowing, want 0", got)
+				}
+				return
+			}
+			h.settle(apiWrites{api})
+			if net := storedNetworking(api, id); fmt.Sprint(net) !=
+				"map[allowed_hosts:[a.example.test b.example.test] type:limited]" {
+				t.Errorf("networking after the narrowing = %v, want both hosts kept", net)
+			}
+		})
+	}
+}
+
+// TestNetworkingOnlyInInitProvider: an environment variable in
+// spec.forProvider whose networking is only in spec.initProvider is created
+// with that networking, settles, and a change to another field makes exactly
+// one update, which keeps it: Upjet takes it from the object once the object
+// exists.
+func TestNetworkingOnlyInInitProvider(t *testing.T) {
+	h, api, c := variableHarness(t, nil, true)
+	c.Spec.InitProvider.Auth = limitedInitTo("a.example.test")
+	if got := h.poll(); got != "create" {
+		t.Fatalf("first poll: %s, want create", got)
+	}
+	h.settle(apiWrites{api})
+	id := meta.GetExternalName(c)
+	c.Spec.ForProvider.DisplayName = new("variable, renamed")
+	writes := api.ObjectWrites(id)
+	if got := h.poll(); got != "update" {
+		t.Fatalf("poll after the change: %s, want update", got)
+	}
+	if got := api.ObjectWrites(id) - writes; got != 1 {
+		t.Errorf("%d writes for the change, want 1", got)
+	}
+	h.settle(apiWrites{api})
+	if net := storedNetworking(api, id); fmt.Sprint(net) != "map[allowed_hosts:[a.example.test] type:limited]" {
+		t.Errorf("networking after the update = %v, want it kept", net)
+	}
+}
+
+// TestNetworkingInBothSpecsRefusedBeforeCreate: limited networking in
+// spec.forProvider whose allowed hosts are only in spec.initProvider is
+// refused at the first Connect, before anything is created, as networking in
+// both is. Upjet would create it with the merged hosts, but once the object
+// exists it takes the hosts only initProvider declares from the object.
+func TestNetworkingInBothSpecsRefusedBeforeCreate(t *testing.T) {
+	h, api, c := variableHarness(t, &v1alpha1.EnvironmentVariableNetworkingParameters{Limited: limitedTo()}, true)
+	c.Spec.InitProvider.Auth = limitedInitTo("api.example.test")
 	if _, err := h.conn.Connect(context.Background(), h.mg); err == nil ||
-		!strings.Contains(err.Error(), "must be complete on its own") {
+		!strings.Contains(err.Error(), "networking are both set") {
 		t.Fatalf("Connect() error = %v, want the refusal", err)
 	}
 	if got, objs := api.Writes(fakeapi.Credentials), api.Objects(fakeapi.Credentials); got != 0 || len(objs) != 0 {
@@ -192,7 +265,7 @@ func TestNetworkingAdoptedUnrestrictedWithInitProviderVariantRefused(t *testing.
 			}}
 			if preflight {
 				if _, err := h.conn.Connect(context.Background(), h.mg); err == nil ||
-					!strings.Contains(err.Error(), "sets both unrestricted and limited") {
+					!strings.Contains(err.Error(), "networking are both set") {
 					t.Fatalf("Connect() error = %v, want the refusal", err)
 				}
 				if got := api.ObjectWrites(id); got != 0 {

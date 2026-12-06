@@ -340,9 +340,10 @@ func walkSchema(s apiextensionsv1.JSONSchemaProps, path string, fn func(string, 
 // content; every environment variable VaultCredential sets networking, with
 // exactly one of unrestricted and limited, and allowed hosts for limited; and
 // every ProviderConfig and Vault a resource refers to is in the set. It also
-// checks each set holds the kinds it is for. Networking forProvider declares
-// must be complete on its own, and merged with initProvider's, as the
-// examples create their objects.
+// checks each set holds the kinds it is for. Networking may be declared in
+// spec.forProvider or spec.initProvider, not both, and is judged on its own.
+// Unlike the provider, this does not skip a resource whose management
+// policies allow neither Create nor Update: an example should be complete.
 func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 	for _, set := range exampleSets {
 		t.Run(set.dir, func(t *testing.T) {
@@ -418,14 +419,14 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 					var problems []string
 					switch {
 					case forEnv == nil && initEnv == nil:
-					case !forSet && !initSet:
-						problems = append(problems, "sets no networking")
+					case forSet && initSet:
+						problems = append(problems, "networking is set in both spec.forProvider and spec.initProvider")
 					case forSet:
-						// forProvider's networking must be complete on its
-						// own, and the two merged too.
-						problems = append(problems, networkingProblem(forNet), networkingProblem(forNet, initNet))
-					default:
+						problems = append(problems, networkingProblem(forNet))
+					case initSet:
 						problems = append(problems, networkingProblem(initNet))
+					default:
+						problems = append(problems, "sets no networking")
 					}
 					for _, p := range problems {
 						if p != "" {
@@ -442,25 +443,20 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 	}
 }
 
-// networkingProblem says what the provider refuses in the networking nets
-// declare together, or "" if nothing.
-func networkingProblem(nets ...map[string]any) string {
-	var hosts bool
-	variants := map[string]bool{}
-	for _, n := range nets {
-		for _, v := range []string{"unrestricted", "limited"} {
-			if n[v] != nil {
-				variants[v] = true
-			}
-		}
-		if h, _ := nested(n, "limited", "allowedHosts").([]any); len(h) > 0 {
-			hosts = true
+// networkingProblem says what the provider refuses in networking n, or "" if
+// nothing.
+func networkingProblem(n map[string]any) string {
+	variants := 0
+	for _, v := range []string{"unrestricted", "limited"} {
+		if n[v] != nil {
+			variants++
 		}
 	}
+	hosts, _ := nested(n, "limited", "allowedHosts").([]any)
 	switch {
-	case len(variants) != 1:
-		return fmt.Sprintf("networking sets %d of unrestricted and limited, not exactly one", len(variants))
-	case variants["limited"] && !hosts:
+	case variants != 1:
+		return fmt.Sprintf("networking sets %d of unrestricted and limited, not exactly one", variants)
+	case n["limited"] != nil && len(hosts) == 0:
 		return "networking.limited sets no allowedHosts"
 	}
 	return ""
