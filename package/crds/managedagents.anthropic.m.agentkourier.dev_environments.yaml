@@ -169,10 +169,13 @@ spec:
                         type: object
                     type: object
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the environment.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the environment. Set it to true to have
+                      the provider refuse the delete. To delete a protected environment,
+                      set this to false in spec.forProvider or remove it, wait until
+                      status.atProvider.deletionProtection is false, then delete the
+                      resource.'
                     type: boolean
                   description:
                     description: |-
@@ -323,10 +326,13 @@ spec:
                         type: object
                     type: object
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the environment.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the environment. Set it to true to have
+                      the provider refuse the delete. To delete a protected environment,
+                      set this to false in spec.forProvider or remove it, wait until
+                      status.atProvider.deletionProtection is false, then delete the
+                      resource.'
                     type: boolean
                   description:
                     description: |-
@@ -542,10 +548,13 @@ spec:
                       RFC 3339 timestamp when environment was created
                     type: string
                   deletionProtection:
-                    description: Defaults to true. To destroy or replace it, set this
-                      to false and apply that change first. Defaults to `true`. To
-                      destroy or replace it, set this to `false` and apply that change
-                      first.
+                    description: 'Whether the provider refuses to delete the environment.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource deletes the environment. Set it to true to have
+                      the provider refuse the delete. To delete a protected environment,
+                      set this to false in spec.forProvider or remove it, wait until
+                      status.atProvider.deletionProtection is false, then delete the
+                      resource.'
                     type: boolean
                   description:
                     description: |-

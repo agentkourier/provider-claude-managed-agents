@@ -79,7 +79,7 @@ type EnvironmentInitParameters struct {
 	// (Attributes) Environment configuration (see below for nested schema)
 	Config *ConfigInitParameters `json:"config,omitempty" tf:"config,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the environment. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the environment. Set it to true to have the provider refuse the delete. To delete a protected environment, set this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection is false, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// (String) Optional description of the environment
@@ -119,7 +119,7 @@ type EnvironmentObservation struct {
 	// RFC 3339 timestamp when environment was created
 	CreatedAt *string `json:"createdAt,omitempty" tf:"created_at,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the environment. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the environment. Set it to true to have the provider refuse the delete. To delete a protected environment, set this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection is false, then delete the resource.
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
 	// (String) Optional description of the environment
@@ -160,7 +160,7 @@ type EnvironmentParameters struct {
 	// +kubebuilder:validation:Optional
 	Config *ConfigParameters `json:"config,omitempty" tf:"config,omitempty"`
 
-	// Defaults to true. To destroy or replace it, set this to false and apply that change first. Defaults to `true`. To destroy or replace it, set this to `false` and apply that change first.
+	// Whether the provider refuses to delete the environment. Left unset, it is false in this provider, unlike upstream: deleting the resource deletes the environment. Set it to true to have the provider refuse the delete. To delete a protected environment, set this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection is false, then delete the resource.
 	// +kubebuilder:validation:Optional
 	DeletionProtection *bool `json:"deletionProtection,omitempty" tf:"deletion_protection,omitempty"`
 
