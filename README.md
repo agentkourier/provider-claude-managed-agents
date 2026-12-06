@@ -115,7 +115,11 @@ The credentials are a Secret key holding JSON:
   the organization's UUID to have upstream stop when the key belongs to another organization
   ([upstream](https://github.com/anthropics/terraform-provider-anthropic/blob/v0.1.0/docs/index.md)). Upstream is
   configured on every reconcile, so a set `organization_id` costs at least one identity request on each.
-- `base_url` is optional and points the provider at another API address (the tests use it for a fake API).
+- `base_url` is optional and points the provider at another API address (the tests use it for a fake API). It is
+  accepted only from a ClusterProviderConfig: it decides where the API key and every Secret value are sent. Left out
+  or empty, the provider sends the API's default address, `https://api.anthropic.com/`, so the
+  `ANTHROPIC_BASE_URL` environment variable of the provider's process, which upstream and the Go SDK would otherwise
+  read, never applies.
 - A key whose value is JSON `null` is treated as absent (so a null `api_key` is refused as missing).
 - Any other key, a value that is neither a string nor `null`, or anything after the JSON object is refused. The
   message never quotes the Secret: it names an unknown key or trailing data by byte offset, and a non-string value by
@@ -143,7 +147,10 @@ spec:
 
 A namespaced ProviderConfig is used only by managed resources in its own namespace, and it always reads its Secret from
 that namespace, whatever `secretRef.namespace` says. Its `source` must be `Secret`: `Environment` and `Filesystem`
-would read the provider pod's own environment or files, so they are refused (`Synced=False`, no API call).
+would read the provider pod's own environment or files, so they are refused (`Synced=False`, no API call). Its
+credentials may not set `base_url`, which would let the namespace send the key and its Secret values to an address of
+its choosing: a resource that names a ProviderConfig whose credentials set a non-empty `base_url` is refused
+(`Synced=False`, the message naming the ProviderConfig and `base_url`, no API call).
 
 ### ClusterProviderConfig
 
@@ -161,9 +168,10 @@ spec:
       key: credentials
 ```
 
-A ClusterProviderConfig reads its Secret from the namespace `secretRef` names, and may use any `source`. Any managed
-resource in any namespace can name it, and one named `default` is what a resource without `providerConfigRef` uses: a
-team that may create these resources in its namespace can then act on that ClusterProviderConfig's workspace.
+A ClusterProviderConfig reads its Secret from the namespace `secretRef` names, may use any `source`, and is the only
+kind whose credentials may set `base_url`. Any managed resource in any namespace can name it, and one named `default` is
+what a resource without `providerConfigRef` uses: a team that may create these resources in its namespace can then act
+on that ClusterProviderConfig's workspace.
 
 [examples/namespaced/providerconfig](examples/namespaced/providerconfig) has both, and a template of the Secret.
 
@@ -263,6 +271,10 @@ creating one.
 
 Each refusal below but the last ends the reconcile with `Synced=False` and the reason, and makes no API call for it.
 
+- **A namespaced ProviderConfig that reads the provider's environment or files, or sets `base_url`.** Its `source`
+  must be `Secret`, and its credentials may not set a non-empty `base_url`; only a ClusterProviderConfig may do either
+  (see [ProviderConfig (namespaced)](#providerconfig-namespaced)). The message names the ProviderConfig and the source
+  or field, never the Secret's contents.
 - **A Skill file's `source`.** Upstream reads `source`, a path, from the local disk, which inside the provider is the
   provider pod's. The field does not exist in the Skill CRD: the API server refuses it under strict field validation
   (kubectl's default) or prunes it. Give each file's text in `content`; a file without `content` is refused.
