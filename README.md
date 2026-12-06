@@ -32,7 +32,7 @@ v2 is required. There are no cluster-scoped managed resources.
   defaults, plan modifiers and API calls of each resource are upstream's; upstream's schema validators are not, because
   they never run here (see [What the provider refuses](#what-the-provider-refuses)). The other changes this provider
   makes are the ones this README lists. A newer upstream release reaches this provider only by regeneration (below).
-- **Prerelease.** There is no release yet. The resources are `v1alpha1`.
+- **Alpha.** The resources are `v1alpha1`.
 
 ### Tested with
 
@@ -53,7 +53,7 @@ next five-minute poll the provider made no update and logged no error.
 
 ## Install
 
-From the first release, the package is `ghcr.io/agentkourier/provider-claude-managed-agents`. Install it by the digest
+The package is `ghcr.io/agentkourier/provider-claude-managed-agents`. Install it by the digest
 the GitHub Release names; [RELEASING.md](RELEASING.md) shows how to verify its signature, SBOM and provenance first.
 
 ```yaml
