@@ -1,0 +1,368 @@
+// Copyright 2026 The Agent Kourier Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"os"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
+)
+
+// clearProviderEnvs unsets environment variables read by provider flags for the
+// duration of t, so host environment variables cannot affect flag tests.
+func clearProviderEnvs(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"LEADER_ELECTION",
+		"LEADER_ELECTION_NAMESPACE",
+		"WEBHOOK_PORT",
+		"METRICS_BIND_ADDRESS",
+		"CHANGELOGS_SOCKET_PATH",
+		"ENABLE_CHANGE_LOGS",
+		"ENABLE_SECRET_CACHE",
+		"CERTS_DIR",
+		"TLS_SERVER_CERTS_DIR",
+		"WEBHOOK_TLS_CERT_DIR",
+		"PROVIDER_DEBUG",
+		"PROVIDER_SYNC",
+		"PROVIDER_POLL",
+		"PROVIDER_POLL_STATE_METRIC",
+		"PROVIDER_MAX_RECONCILE_RATE",
+	} {
+		t.Setenv(k, "")
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatalf("unset %s: %v", k, err)
+		}
+	}
+}
+
+func parseTestOptions(t *testing.T, args []string) (*providerOptions, error) {
+	t.Helper()
+	app, opts := newApp("provider")
+	app.Terminate(nil)
+	_, err := app.Parse(args)
+	return opts, err
+}
+
+func TestFlagDefaults(t *testing.T) {
+	clearProviderEnvs(t)
+
+	opts, err := parseTestOptions(t, nil)
+	if err != nil {
+		t.Fatalf("parse default args: %v", err)
+	}
+	if !opts.leaderElection {
+		t.Errorf("leaderElection = false, want true")
+	}
+	if opts.leaderElectionNamespace != "" {
+		t.Errorf("leaderElectionNamespace = %q, want empty", opts.leaderElectionNamespace)
+	}
+	if opts.debug {
+		t.Errorf("debug = true, want false")
+	}
+	if opts.syncPeriod != time.Hour {
+		t.Errorf("syncPeriod = %s, want 1h", opts.syncPeriod)
+	}
+	if opts.pollInterval != 5*time.Minute {
+		t.Errorf("pollInterval = %s, want 5m", opts.pollInterval)
+	}
+	if opts.pollStateMetricInterval != 5*time.Second {
+		t.Errorf("pollStateMetricInterval = %s, want 5s", opts.pollStateMetricInterval)
+	}
+	if opts.maxReconcileRate != 10 {
+		t.Errorf("maxReconcileRate = %d, want 10", opts.maxReconcileRate)
+	}
+	if opts.webhookPort != 9443 {
+		t.Errorf("webhookPort = %d, want 9443", opts.webhookPort)
+	}
+	if opts.metricsBindAddress != ":8080" {
+		t.Errorf("metricsBindAddress = %q, want %q", opts.metricsBindAddress, ":8080")
+	}
+	if opts.enableChangeLogs {
+		t.Errorf("enableChangeLogs = true, want false")
+	}
+	if !opts.enableSecretCache {
+		t.Errorf("enableSecretCache = false, want true")
+	}
+	if opts.certsDir != tlsServerCertDir {
+		t.Errorf("certsDir = %q, want %q", opts.certsDir, tlsServerCertDir)
+	}
+	if opts.certsDirSet {
+		t.Errorf("certsDirSet = true, want false")
+	}
+}
+
+func TestLeaderElectionFlagsAndEnv(t *testing.T) {
+	cases := []struct {
+		name    string
+		env     string
+		setEnv  bool
+		args    []string
+		want    bool
+		wantErr bool
+	}{
+		{
+			name: "default enabled",
+			want: true,
+		},
+		{
+			name: "cli disables with --no-leader-election",
+			args: []string{"--no-leader-election"},
+			want: false,
+		},
+		{
+			name: "cli enables with --leader-election",
+			args: []string{"--leader-election"},
+			want: true,
+		},
+		{
+			name: "cli enables with -l",
+			args: []string{"-l"},
+			want: true,
+		},
+		{
+			name:   "env disables with LEADER_ELECTION=false",
+			env:    "false",
+			setEnv: true,
+			want:   false,
+		},
+		{
+			name:   "env enables with LEADER_ELECTION=true",
+			env:    "true",
+			setEnv: true,
+			want:   true,
+		},
+		{
+			name:   "cli --leader-election overrides LEADER_ELECTION=false",
+			env:    "false",
+			setEnv: true,
+			args:   []string{"--leader-election"},
+			want:   true,
+		},
+		{
+			name:   "cli -l overrides LEADER_ELECTION=false",
+			env:    "false",
+			setEnv: true,
+			args:   []string{"-l"},
+			want:   true,
+		},
+		{
+			name:   "cli --no-leader-election overrides LEADER_ELECTION=true",
+			env:    "true",
+			setEnv: true,
+			args:   []string{"--no-leader-election"},
+			want:   false,
+		},
+		{
+			name:    "kingpin rejects --leader-election=false",
+			args:    []string{"--leader-election=false"},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearProviderEnvs(t)
+			if tc.setEnv {
+				t.Setenv("LEADER_ELECTION", tc.env)
+			}
+
+			opts, err := parseTestOptions(t, tc.args)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected parse error for args %v, got nil", tc.args)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected parse error: %v", err)
+			}
+			if opts.leaderElection != tc.want {
+				t.Errorf("leaderElection = %t, want %t", opts.leaderElection, tc.want)
+			}
+		})
+	}
+}
+
+func TestLeaderElectionNamespaceFlagsAndEnv(t *testing.T) {
+	cases := []struct {
+		name   string
+		env    string
+		setEnv bool
+		args   []string
+		want   string
+	}{
+		{
+			name: "default empty for in-cluster detection",
+			want: "",
+		},
+		{
+			name:   "env sets namespace",
+			env:    "crossplane-system",
+			setEnv: true,
+			want:   "crossplane-system",
+		},
+		{
+			name: "cli sets namespace",
+			args: []string{"--leader-election-namespace=custom-ns"},
+			want: "custom-ns",
+		},
+		{
+			name:   "cli overrides env",
+			env:    "crossplane-system",
+			setEnv: true,
+			args:   []string{"--leader-election-namespace=custom-ns"},
+			want:   "custom-ns",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearProviderEnvs(t)
+			if tc.setEnv {
+				t.Setenv("LEADER_ELECTION_NAMESPACE", tc.env)
+			}
+
+			opts, err := parseTestOptions(t, tc.args)
+			if err != nil {
+				t.Fatalf("unexpected parse error: %v", err)
+			}
+			if opts.leaderElectionNamespace != tc.want {
+				t.Errorf("leaderElectionNamespace = %q, want %q", opts.leaderElectionNamespace, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveCertsDir(t *testing.T) {
+	t.Run("explicit empty certs-dir is preserved over env vars", func(t *testing.T) {
+		clearProviderEnvs(t)
+		opts, err := parseTestOptions(t, []string{"--certs-dir="})
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		opts.resolveCertsDir(func(k string) string {
+			if k == tlsServerCertDirEnvVar {
+				return "/from/env"
+			}
+			return ""
+		})
+		if opts.certsDir != "" {
+			t.Errorf("certsDir = %q, want empty", opts.certsDir)
+		}
+	})
+
+	t.Run("falls back to TLS_SERVER_CERTS_DIR then WEBHOOK_TLS_CERT_DIR", func(t *testing.T) {
+		clearProviderEnvs(t)
+		opts, err := parseTestOptions(t, nil)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		opts.resolveCertsDir(func(k string) string {
+			if k == tlsServerCertDirEnvVar {
+				return "/tls/xp"
+			}
+			if k == webhookTLSCertDirEnvVar {
+				return "/tls/legacy"
+			}
+			return ""
+		})
+		if opts.certsDir != "/tls/xp" {
+			t.Errorf("certsDir = %q, want %q", opts.certsDir, "/tls/xp")
+		}
+	})
+}
+
+func TestNewManagerOptions(t *testing.T) {
+	clearProviderEnvs(t)
+	scheme := runtime.NewScheme()
+
+	opts, err := parseTestOptions(t, nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	mgrOpts := newManagerOptions(scheme, opts)
+
+	if !mgrOpts.LeaderElection {
+		t.Errorf("LeaderElection = false, want true")
+	}
+	if mgrOpts.LeaderElectionID != leaderElectionID {
+		t.Errorf("LeaderElectionID = %q, want %q", mgrOpts.LeaderElectionID, leaderElectionID)
+	}
+	if mgrOpts.LeaderElectionNamespace != "" {
+		t.Errorf("LeaderElectionNamespace = %q, want empty", mgrOpts.LeaderElectionNamespace)
+	}
+	if mgrOpts.LeaderElectionResourceLock != resourcelock.LeasesResourceLock {
+		t.Errorf("LeaderElectionResourceLock = %q, want %q", mgrOpts.LeaderElectionResourceLock, resourcelock.LeasesResourceLock)
+	}
+	if mgrOpts.LeaseDuration == nil || *mgrOpts.LeaseDuration != leaseDuration {
+		t.Errorf("LeaseDuration = %v, want %s", mgrOpts.LeaseDuration, leaseDuration)
+	}
+	if mgrOpts.RenewDeadline == nil || *mgrOpts.RenewDeadline != renewDeadline {
+		t.Errorf("RenewDeadline = %v, want %s", mgrOpts.RenewDeadline, renewDeadline)
+	}
+	if mgrOpts.WebhookServer == nil {
+		t.Errorf("WebhookServer = nil, want non-nil")
+	}
+	if mgrOpts.Client.Cache != nil {
+		t.Errorf("Client.Cache = %+v, want nil when enableSecretCache=true", mgrOpts.Client.Cache)
+	}
+
+	optsOff, err := parseTestOptions(t, []string{
+		"--no-leader-election",
+		"--leader-election-namespace=crossplane-system",
+		"--no-enable-secret-cache",
+	})
+	if err != nil {
+		t.Fatalf("parse overrides: %v", err)
+	}
+	mgrOptsOff := newManagerOptions(scheme, optsOff)
+	if mgrOptsOff.LeaderElection {
+		t.Errorf("LeaderElection = true, want false")
+	}
+	if mgrOptsOff.LeaderElectionNamespace != "crossplane-system" {
+		t.Errorf("LeaderElectionNamespace = %q, want %q", mgrOptsOff.LeaderElectionNamespace, "crossplane-system")
+	}
+	if mgrOptsOff.Client.Cache == nil || len(mgrOptsOff.Client.Cache.DisableFor) != 1 {
+		t.Fatalf("Client.Cache.DisableFor = %+v, want 1 entry (*corev1.Secret)", mgrOptsOff.Client.Cache)
+	}
+	if _, ok := mgrOptsOff.Client.Cache.DisableFor[0].(*corev1.Secret); !ok {
+		t.Errorf("Client.Cache.DisableFor[0] = %T, want *corev1.Secret", mgrOptsOff.Client.Cache.DisableFor[0])
+	}
+}
+
+func TestOutOfClusterHostArgs(t *testing.T) {
+	clearProviderEnvs(t)
+
+	// Matches test/e2e/provider_test.go providerArgs.
+	opts, err := parseTestOptions(t, []string{
+		"--poll=10s",
+		"--debug",
+		"--no-leader-election",
+		"--certs-dir=",
+		"--metrics-bind-address=0",
+	})
+	if err != nil {
+		t.Fatalf("parse out-of-cluster args: %v", err)
+	}
+	if opts.leaderElection {
+		t.Errorf("leaderElection = true, want false")
+	}
+	if opts.pollInterval != 10*time.Second {
+		t.Errorf("pollInterval = %s, want 10s", opts.pollInterval)
+	}
+	if !opts.debug {
+		t.Errorf("debug = false, want true")
+	}
+	if opts.certsDir != "" {
+		t.Errorf("certsDir = %q, want empty", opts.certsDir)
+	}
+	if opts.metricsBindAddress != "0" {
+		t.Errorf("metricsBindAddress = %q, want %q", opts.metricsBindAddress, "0")
+	}
+}
