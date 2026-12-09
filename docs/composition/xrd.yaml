@@ -1,0 +1,123 @@
+# Crossplane v2 CompositeResourceDefinition for ManagedAgentWorkspace.
+# Namespaced XRs compose namespaced managed resources directly in the caller's
+# namespace without Claims (Claims are not supported in apiextensions.crossplane.io/v2).
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: managedagentworkspaces.platform.agentkourier.dev
+spec:
+  group: platform.agentkourier.dev
+  scope: Namespaced
+  names:
+    kind: ManagedAgentWorkspace
+    plural: managedagentworkspaces
+    singular: managedagentworkspace
+    shortNames:
+      - maw
+  defaultCompositionRef:
+    name: managed-agent-workspace
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: MODEL
+          type: string
+          jsonPath: .spec.model
+        - name: AGENT-ID
+          type: string
+          jsonPath: .status.agentId
+        - name: ENVIRONMENT-ID
+          type: string
+          jsonPath: .status.environmentId
+        - name: VAULT-ID
+          type: string
+          jsonPath: .status.vaultId
+        - name: CREDENTIAL-ID
+          type: string
+          jsonPath: .status.credentialId
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - model
+                - systemPrompt
+                - mcpServer
+              properties:
+                providerConfigName:
+                  type: string
+                  default: default
+                  minLength: 1
+                  description: >-
+                    Name of the namespaced ProviderConfig in this namespace.
+                    The Composition always sets kind: ProviderConfig so callers
+                    cannot select a ClusterProviderConfig.
+                model:
+                  type: string
+                  minLength: 1
+                  description: >-
+                    Claude model ID for the Agent (for example claude-sonnet-4-5).
+                    Checked by examples/policy/agent-models.yaml when the
+                    namespace is labelled for model bounding.
+                description:
+                  type: string
+                  description: >-
+                    Human-readable description applied to both the Agent and
+                    the Environment.
+                systemPrompt:
+                  type: string
+                  minLength: 1
+                  description: System instructions sent to the Agent.
+                mcpServer:
+                  type: object
+                  required:
+                    - secretName
+                    - allowedHosts
+                  properties:
+                    name:
+                      type: string
+                      default: tools
+                      minLength: 1
+                      description: >-
+                        Logical name of the MCP server wired into both
+                        Agent.spec.forProvider.mcpServers and mcpToolset.
+                    secretName:
+                      type: string
+                      minLength: 1
+                      description: >-
+                        Name of a Secret in this namespace holding keys "url"
+                        (MCP server URL) and "token" (bearer token).
+                    tokenVersion:
+                      type: integer
+                      default: 1
+                      minimum: 1
+                      description: >-
+                        Increment after changing the "token" key in secretName
+                        to rotate the write-only VaultCredential bearer token.
+                    allowedHosts:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: string
+                        minLength: 1
+                      description: >-
+                        Outbound hostnames permitted by the Environment's
+                        limited cloud networking policy.
+            status:
+              type: object
+              properties:
+                agentId:
+                  type: string
+                  description: Remote Anthropic ID of the composed Agent.
+                environmentId:
+                  type: string
+                  description: Remote Anthropic ID of the composed Environment.
+                vaultId:
+                  type: string
+                  description: Remote Anthropic ID of the composed Vault.
+                credentialId:
+                  type: string
+                  description: Remote Anthropic ID of the composed VaultCredential.

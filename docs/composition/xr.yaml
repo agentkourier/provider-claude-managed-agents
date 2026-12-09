@@ -1,0 +1,31 @@
+# Example namespaced ManagedAgentWorkspace XR and its MCP credentials Secret.
+# The Secret holds placeholders: replace url and token before applying against a
+# real workspace. This manifest targets the team-agents namespace from
+# examples/policy/namespace.yaml and assumes a ProviderConfig named "default"
+# already exists in team-agents.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: support-triage-mcp
+  namespace: team-agents
+type: Opaque
+stringData:
+  url: https://mcp.example.com/0000-0000-0000-0000-0000
+  token: fake-token-0000-0000
+---
+apiVersion: platform.agentkourier.dev/v1alpha1
+kind: ManagedAgentWorkspace
+metadata:
+  name: support-triage
+  namespace: team-agents
+spec:
+  providerConfigName: default
+  model: claude-sonnet-4-5
+  description: Support triage agent with read-only docs MCP access.
+  systemPrompt: Triage incoming support issues using the connected docs server.
+  mcpServer:
+    name: docs
+    secretName: support-triage-mcp
+    tokenVersion: 1
+    allowedHosts:
+      - mcp.example.com
