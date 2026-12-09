@@ -3,6 +3,7 @@
 # checksum enforcement, runtime/SafeStart/RBAC/DRC assertions, and Vault/Agent lifecycle checks against a fake kubectl.
 #
 # Usage: test-xpkg-e2e.sh (make test-scripts). Needs bash.
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -31,27 +32,45 @@ expect() {
 }
 
 # Syntax and static analysis of CI scripts.
-expect pass "bash -n accepts xpkg-e2e.sh and test-xpkg-e2e.sh" "syntax ok" \
-  bash -c 'bash -n "$1" && bash -n "$2" && echo "syntax ok"' _ "${TARGET}" "${HERE}/test-xpkg-e2e.sh"
+check_syntax() {
+  bash -n "${TARGET}" && bash -n "${HERE}/test-xpkg-e2e.sh" && echo "syntax ok"
+}
+expect pass "bash -n accepts xpkg-e2e.sh and test-xpkg-e2e.sh" "syntax ok" check_syntax
 
+check_shellcheck() {
+  shellcheck -x "${TARGET}" "${HERE}/test-xpkg-e2e.sh" "${HERE}/install-kind-tools.sh" && echo "shellcheck ok"
+}
 if command -v shellcheck >/dev/null; then
-  expect pass "shellcheck passes on hack/ci scripts" "shellcheck ok" \
-    bash -c 'shellcheck -x "$1" "$2" "$3" && echo "shellcheck ok"' _ \
-      "${TARGET}" "${HERE}/test-xpkg-e2e.sh" "${HERE}/install-kind-tools.sh"
+  expect pass "shellcheck passes on hack/ci scripts" "shellcheck ok" check_shellcheck
 fi
 
-# Pin loading from hack/demo.sh and Dockerfile.
-run_load_pins() {
-  env -u CROSSPLANE_CHART_VERSION -u CROSSPLANE_CHART_SHA256 -u CROSSPLANE_IMAGE \
-    -u KIND_NODE_IMAGE -u REGISTRY_IMAGE -u DISTROLESS_IMAGE \
-    "$@" bash -c '
-      set -euo pipefail
-      source "$1"
-      load_pins
-      printf "version=%s\nimage=%s\ndistroless=%s\n" \
-        "${CROSSPLANE_CHART_VERSION}" "${CROSSPLANE_IMAGE}" "${DISTROLESS_IMAGE}"
-    ' _ "${TARGET}"
+source_target() {
+  # shellcheck source=xpkg-e2e.sh
+  source "${TARGET}"
 }
+
+# Pin loading from hack/demo.sh and Dockerfile.
+run_load_pins() (
+  set -euo pipefail
+  unset CROSSPLANE_CHART_VERSION CROSSPLANE_CHART_SHA256 CROSSPLANE_IMAGE \
+    KIND_NODE_IMAGE REGISTRY_IMAGE DISTROLESS_IMAGE
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      CROSSPLANE_CHART_VERSION=*) CROSSPLANE_CHART_VERSION=${arg#*=} ;;
+      CROSSPLANE_CHART_SHA256=*) CROSSPLANE_CHART_SHA256=${arg#*=} ;;
+      CROSSPLANE_IMAGE=*) CROSSPLANE_IMAGE=${arg#*=} ;;
+      KIND_NODE_IMAGE=*) KIND_NODE_IMAGE=${arg#*=} ;;
+      REGISTRY_IMAGE=*) REGISTRY_IMAGE=${arg#*=} ;;
+      DISTROLESS_IMAGE=*) DISTROLESS_IMAGE=${arg#*=} ;;
+      *) echo "unknown override: ${arg}" >&2; return 2 ;;
+    esac
+  done
+  source_target
+  load_pins
+  printf 'version=%s\nimage=%s\ndistroless=%s\n' \
+    "${CROSSPLANE_CHART_VERSION}" "${CROSSPLANE_IMAGE}" "${DISTROLESS_IMAGE}"
+)
 
 expect pass "load_pins reads verified pins from hack/demo.sh and Dockerfile" "distroless=gcr.io/distroless/" \
   run_load_pins
@@ -63,21 +82,18 @@ expect fail "load_pins rejects bad CROSSPLANE_CHART_SHA256" "invalid CROSSPLANE_
   run_load_pins CROSSPLANE_CHART_SHA256=not-a-sha256
 
 # install_crossplane refuses a chart whose sha256 does not match the pin.
-run_chart_check() {
+run_chart_check() (
+  set -euo pipefail
   local payload=$1 want_sha=$2
-  bash -c '
-    set -euo pipefail
-    source "$1"
-    STATE="$2"
-    PAYLOAD="$3"
-    CROSSPLANE_CHART_VERSION=2.5.0
-    CROSSPLANE_CHART_SHA256="$4"
-    CROSSPLANE_IMAGE="xpkg.crossplane.io/crossplane/crossplane:v2.5.0@sha256:$(printf "%064d" 0)"
-    download_crossplane_chart() { printf "%s" "${PAYLOAD}" >"$1"; }
-    h() { printf "helm %s\n" "$*"; }
-    install_crossplane
-  ' _ "${TARGET}" "${WORK}/chart-${RANDOM}" "${payload}" "${want_sha}"
-}
+  source_target
+  STATE="${WORK}/chart-${RANDOM}"
+  CROSSPLANE_CHART_VERSION=2.5.0
+  CROSSPLANE_CHART_SHA256="${want_sha}"
+  CROSSPLANE_IMAGE="xpkg.crossplane.io/crossplane/crossplane:v2.5.0@sha256:$(printf '%064d' 0)"
+  download_crossplane_chart() { printf '%s' "${payload}" >"$1"; }
+  h() { printf 'helm %s\n' "$*"; }
+  install_crossplane
+)
 
 printf 'good-chart-bytes' >"${WORK}/good-chart"
 if command -v sha256sum >/dev/null; then
@@ -93,134 +109,154 @@ expect fail "install_crossplane fails closed on chart sha256 mismatch" "nothing 
   run_chart_check "tampered-chart-bytes" "${BAD_SHA}"
 
 # package_crd_names lists all 9 CRDs from package/crds.
-expect pass "package_crd_names finds all 9 package CRDs" "count=9" \
-  bash -c 'set -euo pipefail; source "$1"; n=$(package_crd_names | wc -l | tr -d " "); echo "count=${n}"' _ "${TARGET}"
+count_package_crds() (
+  set -euo pipefail
+  source_target
+  local n
+  n=$(package_crd_names | wc -l | tr -d ' ')
+  echo "count=${n}"
+)
+expect pass "package_crd_names finds all 9 package CRDs" "count=9" count_package_crds
 
 # Fake kubectl helper for verify_provider_runtime and verify_mr_lifecycle tests.
-run_verify_runtime() {
-  local overrides=$1
-  bash -c '
-    set -euo pipefail
-    source "$1"
-    EXPECTED_PROVIDER_IMAGE="provider-claude-managed-agents:xpkg-e2e-abc123"
-    FAKE_CAPS="SafeStart"
-    FAKE_ARGS="--debug --poll=15s"
-    FAKE_IMAGE="provider-claude-managed-agents:xpkg-e2e-abc123"
-    FAKE_MRD_STATE="Active"
-    FAKE_CANI_FAIL=""
-    FAKE_LOGS="starting controller manager"
-    eval "$2"
-    k() {
-      case "$*" in
-        "get providers.pkg.crossplane.io/"*"-o jsonpath={.status.currentRevision}")
-          echo "provider-claude-managed-agents-rev1" ;;
-        "get providerrevisions.pkg.crossplane.io/"*"-o jsonpath={.status.capabilities[*]}")
-          echo "${FAKE_CAPS}" ;;
-        "-n crossplane-system rollout status deployment/"*)
-          return 0 ;;
-        "-n crossplane-system get deployment/"*"args[*]}")
-          echo "${FAKE_ARGS}" ;;
-        "-n crossplane-system get deployment/"*"image}")
-          echo "${FAKE_IMAGE}" ;;
-        "-n crossplane-system get deployment/"*"serviceAccountName}")
-          echo "provider-claude-managed-agents-rev1" ;;
-        "wait managedresourcedefinitions.apiextensions.crossplane.io/"*)
-          return 0 ;;
-        "get managedresourcedefinitions.apiextensions.crossplane.io/"*"spec.state}")
-          echo "${FAKE_MRD_STATE}" ;;
-        "wait crd/"*)
-          return 0 ;;
-        "auth can-i "*)
-          if [ -n "${FAKE_CANI_FAIL}" ] && grep -qF -- "${FAKE_CANI_FAIL}" <<<"$*"; then
-            return 1
-          fi
-          echo "yes" ;;
-        "-n crossplane-system logs deployment/"*" -c package-runtime")
-          echo "${FAKE_LOGS}" ;;
-        *)
-          echo "unexpected kubectl call: $*" >&2
-          return 2 ;;
-      esac
-    }
-    verify_provider_runtime
-  ' _ "${TARGET}" "${overrides}"
-}
+run_verify_runtime() (
+  set -euo pipefail
+  source_target
+  EXPECTED_PROVIDER_IMAGE="provider-claude-managed-agents:xpkg-e2e-abc123"
+  local fake_caps="SafeStart"
+  local fake_args="--debug --poll=15s"
+  local fake_image="provider-claude-managed-agents:xpkg-e2e-abc123"
+  local fake_mrd_state="Active"
+  local fake_cani_fail=""
+  local fake_logs="starting controller manager"
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      FAKE_CAPS=*) fake_caps=${arg#*=} ;;
+      FAKE_ARGS=*) fake_args=${arg#*=} ;;
+      FAKE_IMAGE=*) fake_image=${arg#*=} ;;
+      FAKE_MRD_STATE=*) fake_mrd_state=${arg#*=} ;;
+      FAKE_CANI_FAIL=*) fake_cani_fail=${arg#*=} ;;
+      FAKE_LOGS=*) fake_logs=${arg#*=} ;;
+      *) echo "unknown override: ${arg}" >&2; return 2 ;;
+    esac
+  done
+  k() {
+    case "$*" in
+      "get providers.pkg.crossplane.io/"*"-o jsonpath={.status.currentRevision}")
+        echo "provider-claude-managed-agents-rev1" ;;
+      "get providerrevisions.pkg.crossplane.io/"*"-o jsonpath={.status.capabilities[*]}")
+        echo "${fake_caps}" ;;
+      "-n crossplane-system rollout status deployment/"*)
+        return 0 ;;
+      "-n crossplane-system get deployment/"*"args[*]}")
+        echo "${fake_args}" ;;
+      "-n crossplane-system get deployment/"*"image}")
+        echo "${fake_image}" ;;
+      "-n crossplane-system get deployment/"*"serviceAccountName}")
+        echo "provider-claude-managed-agents-rev1" ;;
+      "wait managedresourcedefinitions.apiextensions.crossplane.io/"*)
+        return 0 ;;
+      "get managedresourcedefinitions.apiextensions.crossplane.io/"*"spec.state}")
+        echo "${fake_mrd_state}" ;;
+      "wait crd/"*)
+        return 0 ;;
+      "auth can-i "*)
+        if [ -n "${fake_cani_fail}" ] && grep -qF -- "${fake_cani_fail}" <<<"$*"; then
+          return 1
+        fi
+        echo "yes" ;;
+      "-n crossplane-system logs deployment/"*" -c package-runtime")
+        echo "${fake_logs}" ;;
+      *)
+        echo "unexpected kubectl call: $*" >&2
+        return 2 ;;
+    esac
+  }
+  verify_provider_runtime
+)
 
 expect pass "verify_provider_runtime passes when SafeStart, DRC, CRDs, and RBAC are healthy" \
   "verified SafeStart MRDs, all CRDs, DeploymentRuntimeConfig, and RBAC grants" \
-  run_verify_runtime ""
+  run_verify_runtime
 expect fail "verify_provider_runtime fails when SafeStart capability is absent" \
   "do not include SafeStart" \
-  run_verify_runtime 'FAKE_CAPS=""'
+  run_verify_runtime 'FAKE_CAPS='
 expect fail "verify_provider_runtime fails when DeploymentRuntimeConfig args did not apply" \
   "DeploymentRuntimeConfig args did not apply" \
-  run_verify_runtime 'FAKE_ARGS="--debug"'
+  run_verify_runtime 'FAKE_ARGS=--debug'
 expect fail "verify_provider_runtime fails when an MRD is Inactive" \
   "want Active" \
-  run_verify_runtime 'FAKE_MRD_STATE="Inactive"'
+  run_verify_runtime 'FAKE_MRD_STATE=Inactive'
 expect fail "verify_provider_runtime fails when RBAC grant is missing" \
   "RBAC-manager grant missing" \
-  run_verify_runtime 'FAKE_CANI_FAIL="customresourcedefinitions"'
+  run_verify_runtime 'FAKE_CANI_FAIL=customresourcedefinitions'
 expect fail "verify_provider_runtime checks Vault status subresource via --subresource=status" \
   "RBAC-manager grant missing" \
-  run_verify_runtime 'FAKE_CANI_FAIL="--subresource=status"'
+  run_verify_runtime 'FAKE_CANI_FAIL=--subresource=status'
 expect fail "verify_provider_runtime checks cluster-wide Secret read via -A" \
   "RBAC-manager grant missing" \
-  run_verify_runtime 'FAKE_CANI_FAIL="get secrets -A"'
+  run_verify_runtime 'FAKE_CANI_FAIL=get secrets -A'
 expect fail "verify_provider_runtime fails if pod logs SafeStart disabled" \
   "provider pod disabled SafeStart" \
-  run_verify_runtime 'FAKE_LOGS="Provider has missing RBAC permissions for watching CRDs, controller SafeStart capability will be disabled"'
+  run_verify_runtime 'FAKE_LOGS=Provider has missing RBAC permissions for watching CRDs, controller SafeStart capability will be disabled'
 
 # verify_mr_lifecycle against fake kubectl.
-run_mr_lifecycle() {
-  local overrides=$1
-  bash -c '
-    set -euo pipefail
-    source "$1"
-    FAKE_VAULT_EXT="vlt_01abc"
-    FAKE_AGENT_EXT="agent_01xyz"
-    FAKE_VAULT_ID="vlt_01abc"
-    FAKE_AGENT_ID="agent_01xyz"
-    eval "$2"
-    k() {
-      case "$*" in
-        *"create secret generic fakeapi-creds"*)
-          cat >/dev/null
-          echo "apiVersion: v1" ;;
-        *"apply "*)
-          cat >/dev/null ;;
-        "-n xpkg-e2e wait "*)
-          return 0 ;;
-        *"get vaults."*"external-name}")
-          echo "${FAKE_VAULT_EXT}" ;;
-        *"get vaults."*"atProvider.id}")
-          echo "${FAKE_VAULT_ID}" ;;
-        *"get agents."*"external-name}")
-          echo "${FAKE_AGENT_EXT}" ;;
-        *"get agents."*"atProvider.id}")
-          echo "${FAKE_AGENT_ID}" ;;
-        *"delete "*)
-          return 0 ;;
-        "-n xpkg-e2e get "*"-o name --ignore-not-found")
-          echo "" ;;
-        *)
-          echo "unexpected kubectl call: $*" >&2
-          return 2 ;;
-      esac
-    }
-    verify_mr_lifecycle
-  ' _ "${TARGET}" "${overrides}"
-}
+run_mr_lifecycle() (
+  set -euo pipefail
+  source_target
+  local fake_vault_ext="vlt_01abc"
+  local fake_agent_ext="agent_01xyz"
+  local fake_vault_id="vlt_01abc"
+  local fake_agent_id="agent_01xyz"
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      FAKE_VAULT_EXT=*) fake_vault_ext=${arg#*=} ;;
+      FAKE_AGENT_EXT=*) fake_agent_ext=${arg#*=} ;;
+      FAKE_VAULT_ID=*) fake_vault_id=${arg#*=} ;;
+      FAKE_AGENT_ID=*) fake_agent_id=${arg#*=} ;;
+      *) echo "unknown override: ${arg}" >&2; return 2 ;;
+    esac
+  done
+  k() {
+    case "$*" in
+      *"create secret generic fakeapi-creds"*)
+        cat >/dev/null
+        echo "apiVersion: v1" ;;
+      *"apply "*)
+        cat >/dev/null ;;
+      "-n xpkg-e2e wait "*)
+        return 0 ;;
+      *"get vaults."*"external-name}")
+        echo "${fake_vault_ext}" ;;
+      *"get vaults."*"atProvider.id}")
+        echo "${fake_vault_id}" ;;
+      *"get agents."*"external-name}")
+        echo "${fake_agent_ext}" ;;
+      *"get agents."*"atProvider.id}")
+        echo "${fake_agent_id}" ;;
+      *"delete "*)
+        return 0 ;;
+      "-n xpkg-e2e get "*"-o name --ignore-not-found")
+        echo "" ;;
+      *)
+        echo "unexpected kubectl call: $*" >&2
+        return 2 ;;
+    esac
+  }
+  verify_mr_lifecycle
+)
 
 expect pass "verify_mr_lifecycle reconciles and deletes Vault and Agent" \
   "Vault and Agent deleted cleanly" \
-  run_mr_lifecycle ""
+  run_mr_lifecycle
 expect fail "verify_mr_lifecycle rejects unexpected Vault external-name" \
   "want vlt_*" \
-  run_mr_lifecycle 'FAKE_VAULT_EXT=""'
+  run_mr_lifecycle 'FAKE_VAULT_EXT='
 expect fail "verify_mr_lifecycle rejects unexpected Agent external-name" \
   "want agent_*" \
-  run_mr_lifecycle 'FAKE_AGENT_EXT="wrong"'
+  run_mr_lifecycle 'FAKE_AGENT_EXT=wrong'
 
 # Usage error on bad argument.
 expect fail "bad flag prints usage" "usage:" "${TARGET}" --unknown
