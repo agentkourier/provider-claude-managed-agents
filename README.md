@@ -18,6 +18,108 @@ It serves these managed resources in `managedagents.anthropic.m.agentkourier.dev
 and `ProviderConfig` (namespaced) and `ClusterProviderConfig` in `anthropic.m.agentkourier.dev/v1beta1`. Crossplane
 v2 is required. There are no cluster-scoped managed resources.
 
+## Quickstart
+
+### Prerequisites
+
+- A Kubernetes cluster with Crossplane `>=v2.0.0` installed (Kubernetes 1.30 or later if you also use the optional
+  [model admission policy](#bounding-an-agents-model-at-admission)).
+- `kubectl` configured for your cluster, plus `crane` if you want to look up release digests from the command line.
+- An Anthropic workspace API key (`sk-ant-api...`) from the Anthropic Console. Admin keys (`sk-ant-admin...`) and
+  OAuth tokens (`sk-ant-oat...`) are not workspace keys.
+
+### 1. Install the provider by digest
+
+GHCR tags are mutable, so install the package by the digest listed on the
+[GitHub Releases](https://github.com/agentkourier/provider-claude-managed-agents/releases) page (see
+[RELEASING.md](RELEASING.md#verify-a-release) to verify its signature, SBOM and provenance first). You can fetch the
+digest for `v0.1.0` with `crane` and compare it against the release notes:
+
+```sh
+DIGEST=$(crane digest ghcr.io/agentkourier/provider-claude-managed-agents:v0.1.0)
+echo "$DIGEST"
+```
+
+Apply the `Provider` manifest and wait until Crossplane reports it `Healthy`:
+
+```sh
+kubectl apply -f - <<EOF
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-claude-managed-agents
+spec:
+  package: ghcr.io/agentkourier/provider-claude-managed-agents@${DIGEST}
+EOF
+
+kubectl wait --for=condition=Healthy provider/provider-claude-managed-agents --timeout=5m
+```
+
+### 2. Create the credentials Secret
+
+Create `anthropic-creds` in `default` from standard input so the key never enters shell history, process arguments, or
+`kubectl`'s `last-applied-configuration` annotation:
+
+```sh
+stty -echo && printf 'Anthropic API key: ' && IFS= read -r key && stty echo && echo
+printf '{"api_key":"%s"}' "$key" |
+  kubectl -n default create secret generic anthropic-creds \
+    --from-file=credentials=/dev/stdin \
+    --dry-run=client -o yaml |
+  kubectl apply --server-side -f -
+unset key
+```
+
+### 3. Apply a ProviderConfig and a first Vault
+
+Apply a namespaced `ProviderConfig` and a minimal `Vault` (matching
+[examples/namespaced/providerconfig/providerconfig.yaml](examples/namespaced/providerconfig/providerconfig.yaml) and
+[examples/namespaced/managedagents/v1alpha1/vault.yaml](examples/namespaced/managedagents/v1alpha1/vault.yaml)):
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: anthropic.m.agentkourier.dev/v1beta1
+kind: ProviderConfig
+metadata:
+  name: default
+  namespace: default
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: anthropic-creds
+      namespace: default
+      key: credentials
+---
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Vault
+metadata:
+  name: example-vault
+  namespace: default
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    displayName: Example vault
+    metadata:
+      environment: example
+EOF
+```
+
+### 4. Verify
+
+Wait for the `Vault` to become ready, then list all provider resources with the shared `anthropic` category:
+
+```sh
+kubectl -n default wait vault.managedagents.anthropic.m.agentkourier.dev/example-vault \
+  --for=condition=Ready --timeout=2m
+kubectl get anthropic -A
+```
+
+Once `SYNCED` and `READY` are `True`, `EXTERNAL-NAME` holds the Vault's ID in your Anthropic workspace. Remove the test
+Vault with `kubectl -n default delete vault.managedagents.anthropic.m.agentkourier.dev example-vault`.
+
 ## What it is, and what it is not
 
 - **Unofficial.** It is not an Anthropic, Crossplane or Upbound product, and none of them supports it.
@@ -53,8 +155,10 @@ next five-minute poll the provider made no update and logged no error.
 
 ## Install
 
-The package is `ghcr.io/agentkourier/provider-claude-managed-agents`. Install it by the digest
-the GitHub Release names; [RELEASING.md](RELEASING.md) shows how to verify its signature, SBOM and provenance first.
+The package is `ghcr.io/agentkourier/provider-claude-managed-agents`. Install it by the digest named on the
+[GitHub Releases](https://github.com/agentkourier/provider-claude-managed-agents/releases) page, not by tag, because
+GHCR tags are mutable; [RELEASING.md](RELEASING.md#verify-a-release) shows how to verify its signature, SBOM and
+provenance first.
 
 ```yaml
 apiVersion: pkg.crossplane.io/v1
@@ -65,14 +169,31 @@ spec:
   package: ghcr.io/agentkourier/provider-claude-managed-agents@sha256:<digest from the GitHub Release>
 ```
 
+### SafeStart and selective activation
+
 The package declares Crossplane's `SafeStart` capability, so Crossplane runs its controllers only for managed resource
 definitions that are active. The Crossplane 2.5.0 Helm chart activates every one by default
 (`provider.defaultActivations: ["*"]` in
-[its values](https://github.com/crossplane/crossplane/blob/v2.5.0/cluster/charts/crossplane/values.yaml)); if your
-cluster activates them selectively, activate `*.managedagents.anthropic.m.agentkourier.dev`.
+[its values](https://github.com/crossplane/crossplane/blob/v2.5.0/cluster/charts/crossplane/values.yaml)). If your
+cluster activates managed resource definitions selectively, apply a `ManagedResourceActivationPolicy`:
 
-The provider's flags are set through a `DeploymentRuntimeConfig` named by the Provider's `spec.runtimeConfigRef`; the
-container is `package-runtime`:
+```yaml
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: claude-managed-agents
+spec:
+  activate:
+    - "*.managedagents.anthropic.m.agentkourier.dev"
+```
+
+### Runtime configuration and leader election
+
+Pass provider flags through a `DeploymentRuntimeConfig` referenced by the Provider's `spec.runtimeConfigRef`. The
+container name is `package-runtime`. Leader election is off by default, and creates are synchronous and non-idempotent,
+so two live controllers (from `replicas > 1` or during a revision upgrade overlap) can create duplicate objects in the
+workspace. Turn on `--leader-election` (which acquires Lease `crossplane-leader-election-provider-claude-managed-agents`)
+alongside any other runtime flags:
 
 ```yaml
 apiVersion: pkg.crossplane.io/v1beta1
@@ -87,11 +208,76 @@ spec:
         spec:
           containers:
             - name: package-runtime
-              args: ["--poll=10m"]
+              args:
+                - --leader-election
+                - --poll=10m
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-claude-managed-agents
+spec:
+  package: ghcr.io/agentkourier/provider-claude-managed-agents@sha256:<digest from the GitHub Release>
+  runtimeConfigRef:
+    apiVersion: pkg.crossplane.io/v1beta1
+    kind: DeploymentRuntimeConfig
+    name: provider-claude-managed-agents
 ```
 
 `--enable-management-policies` is gone: management policies are always on, and passing the flag stops the provider at
 startup with an unknown-flag error.
+
+### Verifying signatures and mirroring with ImageConfig
+
+Release packages are signed recursively with keyless Cosign by the release workflow. With Crossplane's alpha
+`--enable-signature-verification` flag turned on, a `pkg.crossplane.io/v1beta1` `ImageConfig` enforces the Cosign
+signature at install time:
+
+```yaml
+apiVersion: pkg.crossplane.io/v1beta1
+kind: ImageConfig
+metadata:
+  name: provider-claude-managed-agents-verify
+spec:
+  matchImages:
+    - type: Prefix
+      prefix: ghcr.io/agentkourier/provider-claude-managed-agents
+  verification:
+    provider: Cosign
+    cosign:
+      authorities:
+        - name: release-workflow
+          keyless:
+            identities:
+              - issuer: https://token.actions.githubusercontent.com
+                subjectRegExp: ^https://github\.com/agentkourier/provider-claude-managed-agents/\.github/workflows/release\.yml@refs/tags/v.*$
+```
+
+To pin a single release tag instead of any `v*` tag, replace `subjectRegExp` with `subject` (for example
+`https://github.com/agentkourier/provider-claude-managed-agents/.github/workflows/release.yml@refs/tags/v0.1.0`).
+[RELEASING.md](RELEASING.md#verify-a-release) covers verifying the SPDX SBOM and SLSA provenance attestations offline.
+
+For private mirrors or air-gapped registries, use `rewriteImage` and `registry.authentication.pullSecretRef`.
+`pullSecretRef.name` names a `kubernetes.io/dockerconfigjson` Secret in the Crossplane namespace (`crossplane-system`):
+
+```yaml
+apiVersion: pkg.crossplane.io/v1beta1
+kind: ImageConfig
+metadata:
+  name: provider-claude-managed-agents-mirror
+spec:
+  matchImages:
+    - type: Prefix
+      prefix: ghcr.io/agentkourier/provider-claude-managed-agents
+  registry:
+    authentication:
+      pullSecretRef:
+        name: mirror-registry-creds
+  rewriteImage:
+    prefix: registry.internal.example/mirror/provider-claude-managed-agents
+```
+
+If you combine `rewriteImage` with `verification`, mirror the Cosign signature artifacts alongside the package image.
 
 ## Credentials
 
@@ -135,13 +321,13 @@ apiVersion: anthropic.m.agentkourier.dev/v1beta1
 kind: ProviderConfig
 metadata:
   name: default
-  namespace: team-agents
+  namespace: default
 spec:
   credentials:
     source: Secret
     secretRef:
       name: anthropic-creds
-      namespace: team-agents # required by the CRD; the Secret is always read from the resource's namespace
+      namespace: default # required by the CRD; the Secret is always read from the resource's namespace
       key: credentials
 ```
 
@@ -177,7 +363,9 @@ API call is made. Any managed resource in any namespace can name it, and one nam
 `providerConfigRef` uses: a team that may create these resources in its namespace can then act on that
 ClusterProviderConfig's workspace.
 
-[examples/namespaced/providerconfig](examples/namespaced/providerconfig) has both, and a template of the Secret.
+[examples/namespaced/providerconfig](examples/namespaced/providerconfig) has both, and a template of the Secret
+(`secret.yaml.tmpl`, which defaults to namespace `default` to match `providerconfig.yaml`; put the Secret in
+`crossplane-system` or change `secretRef.namespace` when using `clusterproviderconfig.yaml`).
 
 ## Secrets and RBAC
 
@@ -208,6 +396,20 @@ Each resource reports Crossplane's `Ready` and `Synced` conditions; the object's
 
 The provider checks each resource every poll interval (5 minutes by default) and puts back a change made outside it,
 in the Console for example. A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or `vaultIdSelector`.
+
+### Exploring CRD fields
+
+Because the package is hosted on GHCR rather than Upbound Marketplace, `kubectl explain` is the direct way to inspect
+every field and provider-specific description (such as `deletionProtection` defaults and `Skill` file rules) against the
+CRDs installed in your cluster:
+
+```sh
+kubectl explain agent.managedagents.anthropic.m.agentkourier.dev.spec.forProvider
+kubectl explain vaultcredential.managedagents.anthropic.m.agentkourier.dev.spec.forProvider.auth
+kubectl explain skill.managedagents.anthropic.m.agentkourier.dev.spec.forProvider.file
+```
+
+Add `--recursive` to list the full field tree under any path.
 
 ### Delete, protection and orphaning
 
@@ -375,7 +577,9 @@ pending, so the next reconcile creates again. If the API had already made the ob
 untracked, beside the new one: find it in the Console and remove it. A provider that stops mid-create is the other
 case, in the next section.
 
-Leader election is off by default; turn it on with `--leader-election` when the provider runs more than one replica.
+Leader election is off by default; turn it on with `--leader-election` through a `DeploymentRuntimeConfig` (see
+[Runtime configuration and leader election](#runtime-configuration-and-leader-election)) whenever more than one replica
+can run, including during revision rollouts.
 
 ## If the provider stops during a create
 
@@ -388,6 +592,73 @@ the create succeeding or failing. To resolve it, look in the Console for the obj
   the same edit;
 - if not, remove `crossplane.io/external-create-pending` together with any other change to the resource: removing
   the annotation alone does not start a reconcile.
+
+## Troubleshooting
+
+Check package installation and revision health:
+
+```sh
+kubectl get providers,providerrevisions
+kubectl describe provider provider-claude-managed-agents
+```
+
+List all managed resources and provider configs across namespaces, then inspect any resource reporting `Synced=False`
+(credential errors, missing Secrets, preflight refusals, and Anthropic API errors all appear in `status.conditions` and
+Events):
+
+```sh
+kubectl get anthropic -A
+kubectl -n default describe vault.managedagents.anthropic.m.agentkourier.dev example-vault
+```
+
+Read the provider pod's logs:
+
+```sh
+kubectl -n crossplane-system logs -l pkg.crossplane.io/provider=provider-claude-managed-agents -c package-runtime
+```
+
+For verbose controller-runtime logging, add `--debug` to `args` in your `DeploymentRuntimeConfig`. The provider never
+logs Secret values. See [What the provider refuses](#what-the-provider-refuses) and
+[If the provider stops during a create](#if-the-provider-stops-during-a-create) for specific refusal and recovery cases.
+
+## Uninstall
+
+Remove resources in this order so Crossplane finalizers delete (or archive) remote objects cleanly before the provider
+controller and its CRDs are removed:
+
+1. Delete all managed resources first, deleting dependents (agents, vault credentials, skills and memory stores) before
+   vaults and environments. For any resource with `deletionProtection: true`, either set `deletionProtection: false` and
+   wait for `status.atProvider.deletionProtection` to become `false`, or remove `Delete` from `spec.managementPolicies` to
+   orphan the remote object.
+
+   ```sh
+   kubectl delete agents.managedagents.anthropic.m.agentkourier.dev,vaultcredentials.managedagents.anthropic.m.agentkourier.dev,skills.managedagents.anthropic.m.agentkourier.dev,memorystores.managedagents.anthropic.m.agentkourier.dev --all -A
+   kubectl delete vaults.managedagents.anthropic.m.agentkourier.dev,environments.managedagents.anthropic.m.agentkourier.dev --all -A
+   ```
+
+2. Wait until every managed resource is gone and its finalizers have cleared:
+
+   ```sh
+   kubectl get anthropic -A
+   ```
+
+   Do not proceed while any managed resource remains. Deleting the `Provider` before finalizers clear removes the
+   controller and garbage-collects the CRDs, leaving remote objects orphaned in your Anthropic workspace and potentially
+   leaving namespaces stuck terminating.
+
+3. Delete `ProviderConfig` and `ClusterProviderConfig` resources, plus their credentials Secrets if no longer needed:
+
+   ```sh
+   kubectl delete providerconfigs.anthropic.m.agentkourier.dev --all -A
+   kubectl delete clusterproviderconfigs.anthropic.m.agentkourier.dev --all
+   ```
+
+4. Delete the `Provider` and any `DeploymentRuntimeConfig`, `ImageConfig`, or `ManagedResourceActivationPolicy` you
+   created for it:
+
+   ```sh
+   kubectl delete provider provider-claude-managed-agents
+   ```
 
 ## Bounding an Agent's model at admission
 
@@ -442,6 +713,28 @@ What admission cannot see:
   agents when it runs, with models no resource holds.
 - **MCP server hosts.** An Agent's MCP server URLs are read from Secrets and are not in the resource.
 
+## Stability and upgrade policy
+
+The current release is `v0.1.0`. All managed resources are `v1alpha1`, `ProviderConfig` and `ClusterProviderConfig` are
+`v1beta1`, and both upstream [`anthropics/terraform-provider-anthropic`](https://github.com/anthropics/terraform-provider-anthropic)
+(`v0.1.0`) and Anthropic's Managed Agents API (`managed-agents-2026-04-01`) are in public beta.
+
+Before `v1.0.0`, regenerating against a newer upstream Terraform provider can introduce breaking CRD schema changes.
+Review the [GitHub Releases](https://github.com/agentkourier/provider-claude-managed-agents/releases) notes (which group
+`breaking-change` pull requests) before updating `spec.package`, and install by digest so rolling back is a single edit
+to the previous release digest (see [RELEASING.md](RELEASING.md#roll-back)). The package metadata declares Crossplane
+`>=v2.0.0`; full package installation has been exercised on Crossplane `2.5.0`.
+
+`v0.1.0` ships with three non-release or fork pins in `go.mod` that have explicit exit criteria:
+
+- **`crossplane-runtime/v2`** (`v2.5.0-rc.0` pseudo-version): move to the stable `v2.5.0` (or newer) tag once published.
+- **`upjet/v2`** (`main` commit `458b2e0`, pinned for the `pkg/controller/nofork_store.go` async create duplicate
+  guard): move to the first tagged `upjet/v2` release that includes commit `458b2e0`.
+- **`agentkourier/terraform-provider-anthropic`** (`v0.1.0-xp.1` `replace` fork, needed only because upstream keeps its
+  provider constructor in an `internal` package): drop the fork and `replace` directive once upstream exports its
+  constructor. Until then, each upstream release or security fix requires cutting a matching `vX.Y.Z-xp.N` fork tag and
+  running `make generate`.
+
 ## Known gaps
 
 - **No event when an agent is archived outside the provider.** The provider treats an archived agent as gone, creates
@@ -454,12 +747,14 @@ What admission cannot see:
 ## Demo
 
 `make demo` runs the provider in a kind cluster of its own, `provider-cma-demo`, installed by Crossplane 2.5.0 from
-the package this checkout builds, against a real workspace, and applies [examples/demo](examples/demo): an Environment,
-a Vault, a VaultCredential and an Agent. `make demo-down` removes those objects from the workspace through the provider
-(they leave `deletionProtection` unset, so deleting the resources archives the Agent and deletes the others), then the
-cluster. It keeps the cluster, and exits non-zero, whenever it cannot tell that the objects are gone: when the
-cluster's API server does not answer within 120 seconds, when it cannot read the namespace or the CRDs, or when
-resources are still there 10 minutes into either of its two delete phases (agents, credentials, skills and memory
+the package this checkout builds, against a real workspace, and applies [examples/demo](examples/demo) in the
+`managed-agents-demo` namespace: an Environment, a Vault, a VaultCredential and an Agent. Inspect the demo resources
+with `kubectl --kubeconfig .cache/demo/kubeconfig -n managed-agents-demo get anthropic`. Set `DEMO_REGISTRY_PORT`
+(default `5077`) if port 5077 is already bound on loopback. `make demo-down` removes those objects from the workspace
+through the provider (they leave `deletionProtection` unset, so deleting the resources archives the Agent and deletes
+the others), then the cluster. It keeps the cluster, and exits non-zero, whenever it cannot tell that the objects are
+gone: when the cluster's API server does not answer within 120 seconds, when it cannot read the namespace or the CRDs,
+or when resources are still there 10 minutes into either of its two delete phases (agents, credentials, skills and memory
 stores, then vaults and environments). Run it again once the cause is fixed. Not configurable.
 
 It needs Docker, kind, kubectl, Helm (v3 or v4), curl and Go, and `ANTHROPIC_API_KEY` set to a workspace API key; the
@@ -473,8 +768,9 @@ it makes.
 
 `make` lists the targets. `make fmt lint test build` needs only Go; `golangci-lint`, `goimports` and Upjet's docs
 scraper are `go tool` dependencies pinned in `go.mod`, and the `crossplane` CLI is pinned in `tools/go.mod`.
-`make e2e` runs the end-to-end tests in a kind cluster of their own, `provider-cma-e2e`. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
+`make e2e` runs the end-to-end tests against a fake API in a kind cluster of their own, `provider-cma-e2e`; it needs
+`kind`, `kubectl` and a container runtime such as Docker. `make e2e-down` deletes only the `provider-cma-e2e` cluster.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Regenerating
 
