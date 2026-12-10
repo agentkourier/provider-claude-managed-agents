@@ -47,9 +47,10 @@ DIGEST=sha256:<package index digest from GitHub Releases>
 # crane digest ghcr.io/agentkourier/provider-claude-managed-agents:v0.1.0
 ```
 
-If you want Crossplane to verify package signatures on install, apply the verification `ImageConfig` before applying the
-`Provider` (see
-[Verifying signatures and mirroring with ImageConfig](#verifying-signatures-and-mirroring-with-imageconfig)).
+If you pull from a private mirror, apply the mirror `ImageConfig` resources before applying the `Provider` (see
+[Mirroring and private registries with ImageConfig](#mirroring-and-private-registries-with-imageconfig)). For why
+signature verification runs offline rather than through an `ImageConfig`, see
+[Signature verification](#signature-verification).
 
 Apply the `Provider` manifest, then wait for Crossplane to report it `Healthy` and establish the `Vault` CRD:
 
@@ -251,47 +252,14 @@ spec:
 `--enable-management-policies` is gone: management policies are always on, and passing the flag stops the provider at
 startup with an unknown-flag error.
 
-### Verifying signatures and mirroring with ImageConfig
+### Mirroring and private registries with ImageConfig
 
-Release packages are signed recursively with keyless Cosign by the release workflow. With Crossplane's alpha
-`--enable-signature-verification` flag turned on, a `pkg.crossplane.io/v1beta1` `ImageConfig` enforces the Cosign
-signature at install time. Crossplane runs signature verification only on a package-cache miss, so apply the
-verification `ImageConfig` *before* applying the `Provider` (applying it after the package is already cached does not
-verify the cached package):
-
-```yaml
-apiVersion: pkg.crossplane.io/v1beta1
-kind: ImageConfig
-metadata:
-  name: provider-claude-managed-agents-verify
-spec:
-  matchImages:
-    - type: Prefix
-      prefix: ghcr.io/agentkourier/provider-claude-managed-agents
-  verification:
-    provider: Cosign
-    cosign:
-      authorities:
-        - name: release-workflow
-          keyless:
-            identities:
-              - issuer: https://token.actions.githubusercontent.com
-                subjectRegExp: ^https://github\.com/agentkourier/provider-claude-managed-agents/\.github/workflows/release\.yml@refs/tags/v.*$
-```
-
-`refs/tags/v.*` also matches prerelease/RC tags (such as `v0.1.0-rc.1`) and digests signed by failed release runs that
-never produced a GitHub Release, and `ImageConfig` cannot pin the workflow commit SHA or trigger. To pin a single
-release tag instead of any `v*` tag, replace `subjectRegExp` with `subject` (for example
-`https://github.com/agentkourier/provider-claude-managed-agents/.github/workflows/release.yml@refs/tags/v0.1.0`). Even
-with a pinned tag, `ImageConfig` is weaker than the full verification flow in
-[RELEASING.md](RELEASING.md#verify-a-release), which pins the commit SHA and trigger and verifies the SPDX SBOM and
-SLSA provenance attestations.
-
-For private mirrors, split `rewriteImage` and `registry.authentication.pullSecretRef` into two `ImageConfig` resources.
-Crossplane rewrites the image reference first, then resolves pull secrets against the rewritten reference, so a
-`pullSecretRef` on the `ghcr.io` rewrite `ImageConfig` will not match the mirror path. Put `pullSecretRef` on a second
-`ImageConfig` whose `matchImages` prefix is the mirror path. `pullSecretRef.name` names a
-`kubernetes.io/dockerconfigjson` Secret in Crossplane's namespace (default `crossplane-system`):
+To pull the package from a private mirror, split `rewriteImage` and `registry.authentication.pullSecretRef` into two
+`pkg.crossplane.io/v1beta1` `ImageConfig` resources. Crossplane rewrites the image reference first, then resolves pull
+secrets against the rewritten reference. A `pullSecretRef` on the `ghcr.io` rewrite `ImageConfig` does not match the
+mirror path, so put `pullSecretRef` on a second `ImageConfig` whose `matchImages` prefix is the mirror path.
+`pullSecretRef.name` names a `kubernetes.io/dockerconfigjson` Secret in Crossplane's namespace (default
+`crossplane-system`). Apply both `ImageConfig` resources before applying the `Provider`:
 
 ```yaml
 apiVersion: pkg.crossplane.io/v1beta1
@@ -319,15 +287,16 @@ spec:
         name: mirror-registry-creds
 ```
 
-Crossplane also resolves signature verification against the rewritten reference. When using `rewriteImage` with
-`verification`, mirror the Cosign signature artifacts alongside the package image and set the verification
-`ImageConfig`'s `matchImages` prefix to the mirror path
-(`registry.internal.example/agentkourier/provider-claude-managed-agents`). If the verification `ImageConfig` still
-matches `ghcr.io/...`, Crossplane silently skips verification after rewriting the image.
+### Signature verification
 
-Keyless Cosign verification requires network access to Sigstore's Fulcio and Rekor services, so it does not work in
-air-gapped clusters. Air-gapped clusters can still pull from a private mirror with `rewriteImage` and `pullSecretRef`
-without keyless verification, or verify against a local signing key or offline trust root.
+The release workflow signs the package and controller image with Cosign v3's default `--new-bundle-format=true`, which
+publishes Sigstore protobuf bundles as OCI 1.1 referrers. Crossplane `2.5.0`'s alpha `ImageConfig` Cosign verifier
+(`--enable-signature-verification`) looks only for legacy `.sig` tags, so it fails with `no signatures found` on release
+packages.
+
+Verify the package and controller image digests offline with `cosign verify` and `gh attestation verify` per
+[RELEASING.md](RELEASING.md#verify-a-release) before pinning the `Package` index digest in your `Provider` manifest.
+Those commands also pin the workflow commit SHA and push trigger, and verify the SPDX SBOM and SLSA build provenance.
 
 ## Credentials
 
@@ -722,7 +691,6 @@ controller and its CRDs are removed:
    kubectl delete deploymentruntimeconfig provider-claude-managed-agents --ignore-not-found
    kubectl delete managedresourceactivationpolicy claude-managed-agents --ignore-not-found
    kubectl delete imageconfig \
-     provider-claude-managed-agents-verify \
      provider-claude-managed-agents-mirror-rewrite \
      provider-claude-managed-agents-mirror-auth \
      --ignore-not-found
