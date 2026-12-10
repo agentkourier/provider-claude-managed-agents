@@ -543,7 +543,7 @@ func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 	}
 	var policies int
 	for _, e := range readExamples(t, "policy") {
-		if e.kind() != "ValidatingAdmissionPolicy" {
+		if e.kind() != "ValidatingAdmissionPolicy" || e.name() != "managedagents-agent-models" {
 			continue
 		}
 		policies++
@@ -596,7 +596,7 @@ func TestModelPolicyMatchesTheAgentCRD(t *testing.T) {
 		}
 	}
 	if policies == 0 {
-		t.Fatal("no ValidatingAdmissionPolicy under examples/policy")
+		t.Fatal("no managedagents-agent-models ValidatingAdmissionPolicy under examples/policy")
 	}
 }
 

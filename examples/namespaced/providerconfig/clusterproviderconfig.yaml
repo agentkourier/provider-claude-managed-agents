@@ -1,3 +1,5 @@
+# Reads the credentials Secret from crossplane-system. secret.yaml.tmpl defaults to namespace `default`, so either
+# create the Secret in crossplane-system or change secretRef.namespace below to match where you created it.
 apiVersion: anthropic.m.agentkourier.dev/v1beta1
 kind: ClusterProviderConfig
 metadata:

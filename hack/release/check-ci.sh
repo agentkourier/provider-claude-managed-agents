@@ -31,7 +31,7 @@ WORKFLOWS=("$@")
 # security.yml defines it. Together they are the status checks the main ruleset requires (RELEASING.md lists them for
 # the owner to copy). Keep these lists in lockstep with the workflows and the ruleset: a renamed or missing required
 # job must stop a release until this gate is reviewed with that change.
-CI_REQUIRED_JOBS=(lint generate-check test build e2e)
+CI_REQUIRED_JOBS=(lint generate-check test build e2e xpkg-e2e)
 SECURITY_REQUIRED_JOBS=(govulncheck gitleaks 'trivy (linux-amd64)' 'trivy (linux-arm64)')
 
 [[ "${REPOSITORY}" =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || die "REPOSITORY must be OWNER/REPOSITORY (got '${REPOSITORY}')"

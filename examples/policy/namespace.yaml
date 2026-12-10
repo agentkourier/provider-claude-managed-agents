@@ -1,9 +1,11 @@
-# A namespace that agent-models.yaml bounds: its Agents may use only the models listed in the annotation.
+# A tenant namespace bound by agent-models.yaml and tenant-providerconfig.yaml: its Agents may use only the models
+# listed in the annotation, and its managed resources must use a namespaced ProviderConfig.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: team-agents
   labels:
     managedagents.agentkourier.dev/bound-models: "true"
+    managedagents.agentkourier.dev/bound-providerconfig: "true"
   annotations:
     managedagents.agentkourier.dev/allowed-models: claude-opus-5-5, claude-sonnet-4-5

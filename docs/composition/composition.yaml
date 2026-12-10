@@ -1,0 +1,181 @@
+# Crossplane v2 pipeline Composition for ManagedAgentWorkspace.
+# Composes a namespaced Environment, Vault, VaultCredential, and Agent in the
+# XR's own namespace using function-patch-and-transform.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: managed-agent-workspace
+spec:
+  compositeTypeRef:
+    apiVersion: platform.agentkourier.dev/v1alpha1
+    kind: ManagedAgentWorkspace
+  mode: Pipeline
+  pipeline:
+    - step: patch-and-transform
+      functionRef:
+        name: function-patch-and-transform
+      input:
+        apiVersion: pt.fn.crossplane.io/v1beta1
+        kind: Resources
+        resources:
+          - name: environment
+            base:
+              apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+              kind: Environment
+              spec:
+                providerConfigRef:
+                  kind: ProviderConfig
+                  name: default
+                forProvider:
+                  name: ""
+                  config:
+                    cloud:
+                      networking:
+                        limited:
+                          allowPackageManagers: true
+                          allowedHosts: []
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.providerConfigName
+                toFieldPath: spec.providerConfigRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-env"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.description
+                toFieldPath: spec.forProvider.description
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.mcpServer.allowedHosts
+                toFieldPath: spec.forProvider.config.cloud.networking.limited.allowedHosts
+              - type: ToCompositeFieldPath
+                fromFieldPath: status.atProvider.id
+                toFieldPath: status.environmentId
+
+          - name: vault
+            base:
+              apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+              kind: Vault
+              spec:
+                providerConfigRef:
+                  kind: ProviderConfig
+                  name: default
+                forProvider:
+                  displayName: ""
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.providerConfigName
+                toFieldPath: spec.providerConfigRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.displayName
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-vault"
+              - type: ToCompositeFieldPath
+                fromFieldPath: status.atProvider.id
+                toFieldPath: status.vaultId
+
+          - name: credential
+            base:
+              apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+              kind: VaultCredential
+              spec:
+                providerConfigRef:
+                  kind: ProviderConfig
+                  name: default
+                forProvider:
+                  displayName: ""
+                  vaultIdSelector:
+                    matchControllerRef: true
+                  auth:
+                    staticBearer:
+                      mcpServerUrlSecretRef:
+                        name: ""
+                        key: url
+                      tokenWoSecretRef:
+                        name: ""
+                        key: token
+                      tokenWoVersion: 1
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.providerConfigName
+                toFieldPath: spec.providerConfigRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.displayName
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-credential"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.mcpServer.secretName
+                toFieldPath: spec.forProvider.auth.staticBearer.mcpServerUrlSecretRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.mcpServer.secretName
+                toFieldPath: spec.forProvider.auth.staticBearer.tokenWoSecretRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.mcpServer.tokenVersion
+                toFieldPath: spec.forProvider.auth.staticBearer.tokenWoVersion
+              - type: ToCompositeFieldPath
+                fromFieldPath: status.atProvider.id
+                toFieldPath: status.credentialId
+
+          - name: agent
+            base:
+              apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+              kind: Agent
+              spec:
+                providerConfigRef:
+                  kind: ProviderConfig
+                  name: default
+                forProvider:
+                  name: ""
+                  model:
+                    id: ""
+                  system: ""
+                  mcpServers:
+                    - url:
+                        name: tools
+                        urlSecretRef:
+                          name: ""
+                          key: url
+                  tools:
+                    - agentToolset20260401: {}
+                    - mcpToolset:
+                        mcpServerName: tools
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.providerConfigName
+                toFieldPath: spec.providerConfigRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.description
+                toFieldPath: spec.forProvider.description
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.model
+                toFieldPath: spec.forProvider.model.id
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.systemPrompt
+                toFieldPath: spec.forProvider.system
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.mcpServer.name
+                toFieldPath: spec.forProvider.mcpServers[0].url.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.mcpServer.secretName
+                toFieldPath: spec.forProvider.mcpServers[0].url.urlSecretRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.mcpServer.name
+                toFieldPath: spec.forProvider.tools[1].mcpToolset.mcpServerName
+              - type: ToCompositeFieldPath
+                fromFieldPath: status.atProvider.id
+                toFieldPath: status.agentId

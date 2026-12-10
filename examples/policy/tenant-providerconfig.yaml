@@ -1,0 +1,78 @@
+# Requires managed resources in a tenant namespace to reference a namespaced ProviderConfig.
+#
+# By default, a managed resource in managedagents.anthropic.m.agentkourier.dev/v1alpha1 that omits
+# spec.providerConfigRef falls back to ClusterProviderConfig/default, and any resource may name any
+# ClusterProviderConfig explicitly. In multi-tenant clusters where each tenant namespace has its own
+# Anthropic workspace credentials, this policy closes both paths.
+#
+# The binding applies the policy to namespaces labelled managedagents.agentkourier.dev/bound-providerconfig: "true".
+# Namespaces without the label are not checked. Namespaces are cluster-scoped, so whoever may label them
+# sets the boundary, not the team creating resources in them (unless it may also edit its Namespace).
+#
+# On create and update, every managed resource in managedagents.anthropic.m.agentkourier.dev/v1alpha1 must
+# set spec.providerConfigRef.kind to ProviderConfig. Leaving spec.providerConfigRef unset or naming a
+# ClusterProviderConfig is refused with Forbidden.
+#
+# Updates to a resource that is already deleting (metadata.deletionTimestamp is set) are allowed when
+# spec.providerConfigRef.kind is unchanged, so controller finalizer removal is not blocked if a namespace
+# is labelled while a resource referencing a ClusterProviderConfig still exists. Deletes are not checked.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: managedagents-tenant-providerconfig
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["managedagents.anthropic.m.agentkourier.dev"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["*"]
+  variables:
+    - name: providerConfigKind
+      expression: >-
+        has(object.spec) && has(object.spec.providerConfigRef) &&
+        object.spec.providerConfigRef != null &&
+        has(object.spec.providerConfigRef.kind) &&
+        object.spec.providerConfigRef.kind != null
+        ? object.spec.providerConfigRef.kind
+        : ''
+    - name: oldProviderConfigKind
+      expression: >-
+        oldObject != null &&
+        has(oldObject.spec) && has(oldObject.spec.providerConfigRef) &&
+        oldObject.spec.providerConfigRef != null &&
+        has(oldObject.spec.providerConfigRef.kind) &&
+        oldObject.spec.providerConfigRef.kind != null
+        ? oldObject.spec.providerConfigRef.kind
+        : ''
+    - name: isDeleting
+      expression: >-
+        has(object.metadata) &&
+        has(object.metadata.deletionTimestamp) &&
+        object.metadata.deletionTimestamp != null &&
+        object.metadata.deletionTimestamp != ''
+  validations:
+    - expression: >-
+        variables.providerConfigKind == 'ProviderConfig' ||
+        (variables.isDeleting &&
+          oldObject != null &&
+          variables.oldProviderConfigKind == variables.providerConfigKind)
+      messageExpression: >-
+        object.kind + ' in namespace ' + namespaceObject.metadata.name +
+        ' must set spec.providerConfigRef.kind to ProviderConfig (got ' +
+        (variables.providerConfigKind == '' ? 'unset' : variables.providerConfigKind) + ')'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: managedagents-tenant-providerconfig
+spec:
+  policyName: managedagents-tenant-providerconfig
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        managedagents.agentkourier.dev/bound-providerconfig: "true"
