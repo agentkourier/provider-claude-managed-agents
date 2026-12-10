@@ -711,7 +711,9 @@ verify_revision_upgrade() {
 
   k wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Installed --timeout "${WAIT}"
   k wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Healthy --timeout "${WAIT}"
-  k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for condition=Healthy --timeout "${WAIT}"
+  k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for condition=RevisionHealthy --timeout "${WAIT}"
+  k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for condition=RuntimeHealthy --timeout "${WAIT}"
+  k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for condition=RuntimeActive --timeout "${WAIT}"
   wait_revision_desired_state "${new_revision}" Active
   wait_revision_desired_state "${old_revision}" Inactive
 

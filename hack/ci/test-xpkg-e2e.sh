@@ -321,6 +321,7 @@ run_revision_upgrade() (
   POLL_INTERVAL_SECONDS=0
 
   local fake_new_rev="provider-claude-managed-agents-rev2"
+  local fake_rev_wait_fail=""
   local fake_new_state="Active"
   local fake_old_state="Inactive"
   local fake_lease_holder="provider-claude-managed-agents-rev2-7c9f-abcde_1111"
@@ -336,6 +337,7 @@ run_revision_upgrade() (
   for arg in "$@"; do
     case "${arg}" in
       FAKE_NEW_REV=*) fake_new_rev=${arg#*=} ;;
+      FAKE_REV_WAIT_FAIL=*) fake_rev_wait_fail=${arg#*=} ;;
       FAKE_NEW_STATE=*) fake_new_state=${arg#*=} ;;
       FAKE_OLD_STATE=*) fake_old_state=${arg#*=} ;;
       FAKE_LEASE_HOLDER=*) fake_lease_holder=${arg#*=} ;;
@@ -370,7 +372,15 @@ run_revision_upgrade() (
         fi ;;
       "wait providers.pkg.crossplane.io/"*)
         return 0 ;;
-      "wait providerrevisions.pkg.crossplane.io/"*)
+      "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=RevisionHealthy --timeout "* | \
+      "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=RuntimeHealthy --timeout "* | \
+      "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=RuntimeActive --timeout "*)
+        local cond=${4#condition=}
+        if [ -n "${fake_rev_wait_fail}" ] && [ "${cond}" = "${fake_rev_wait_fail}" ]; then
+          echo "error: timed out waiting for the condition on providerrevisions/${fake_new_rev} (${cond})" >&2
+          return 1
+        fi
+        printf '%s\n' "${cond}" >>"${state_dir}/rev_waits"
         return 0 ;;
       "get providerrevisions.pkg.crossplane.io/provider-claude-managed-agents-rev1 -o jsonpath={.spec.desiredState}")
         echo "${fake_old_state}" ;;
@@ -433,7 +443,15 @@ run_revision_upgrade() (
     esac
   }
 
+  : >"${state_dir}/rev_waits"
   verify_revision_upgrade
+  local cond
+  for cond in RevisionHealthy RuntimeHealthy RuntimeActive; do
+    grep -qxF -- "${cond}" "${state_dir}/rev_waits" || {
+      echo "expected wait for ProviderRevision condition ${cond}" >&2
+      return 1
+    }
+  done
   [ "$(cat "${state_dir}/pushed_tag")" = "v0.0.0-e2e-2" ] || {
     echo "expected pushed tag v0.0.0-e2e-2" >&2
     return 1
@@ -446,6 +464,15 @@ expect pass "verify_revision_upgrade rolls over revision, verifies lease and rec
 expect fail "verify_revision_upgrade fails when Provider stays on the old revision" \
   "did not roll over from revision" \
   run_revision_upgrade 'FAKE_NEW_REV=provider-claude-managed-agents-rev1'
+expect fail "verify_revision_upgrade fails when ProviderRevision RevisionHealthy wait times out" \
+  "timed out waiting for the condition on providerrevisions/provider-claude-managed-agents-rev2 (RevisionHealthy)" \
+  run_revision_upgrade 'FAKE_REV_WAIT_FAIL=RevisionHealthy'
+expect fail "verify_revision_upgrade fails when ProviderRevision RuntimeHealthy wait times out" \
+  "timed out waiting for the condition on providerrevisions/provider-claude-managed-agents-rev2 (RuntimeHealthy)" \
+  run_revision_upgrade 'FAKE_REV_WAIT_FAIL=RuntimeHealthy'
+expect fail "verify_revision_upgrade fails when ProviderRevision RuntimeActive wait times out" \
+  "timed out waiting for the condition on providerrevisions/provider-claude-managed-agents-rev2 (RuntimeActive)" \
+  run_revision_upgrade 'FAKE_REV_WAIT_FAIL=RuntimeActive'
 expect fail "verify_revision_upgrade fails when new ProviderRevision is not Active" \
   "want 'Active'" \
   run_revision_upgrade 'FAKE_NEW_STATE=Inactive'
