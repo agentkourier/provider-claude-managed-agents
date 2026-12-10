@@ -35,9 +35,17 @@ type providerProcess struct {
 }
 
 // providerArgs are the provider's flags: a 10s poll, debug logging (the log
-// is scanned for secrets at the most verbose level), no webhooks and no
-// metrics listener.
-var providerArgs = []string{"--poll=" + poll.String(), "--debug", "--certs-dir=", "--metrics-bind-address=0"}
+// is scanned for secrets at the most verbose level), no leader election (the
+// host process runs outside the cluster, lockCluster and stopLeftover keep a
+// single instance, and restart-mid-create SIGKILLs and restarts immediately),
+// no webhooks and no metrics listener.
+var providerArgs = []string{
+	"--poll=" + poll.String(),
+	"--debug",
+	"--no-leader-election",
+	"--certs-dir=",
+	"--metrics-bind-address=0",
+}
 
 // providerEnvAllowed are the host variables the provider gets. Nothing else
 // is passed: not ANTHROPIC_ variables (the provider must take its

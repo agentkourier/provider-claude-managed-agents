@@ -1,10 +1,11 @@
 # The demo's full set: an Environment, a Vault, a credential in it for an MCP server, and an Agent that uses that
 # server, all in the managed-agents-demo namespace. hack/demo.sh applies it against a real workspace.
 #
-# Before applying it by hand, create the ProviderConfig's Secret, anthropic-creds, in the namespace (the README's
-# ProviderConfig section shows its format); hack/demo.sh creates it from ANTHROPIC_API_KEY. The demo-mcp Secret's
-# values are placeholders: the credential stores the placeholder token, and nothing calls the MCP server, because
-# the demo starts no session.
+# Before applying it by hand, create the managed-agents-demo namespace first
+# (`kubectl create namespace managed-agents-demo`), then create the ProviderConfig's Secret, anthropic-creds, in that
+# namespace (the README's Credentials section shows its format); hack/demo.sh creates both from ANTHROPIC_API_KEY. The
+# demo-mcp Secret's values are placeholders: the credential stores the placeholder token, and nothing calls the MCP
+# server, because the demo starts no session.
 apiVersion: v1
 kind: Namespace
 metadata:

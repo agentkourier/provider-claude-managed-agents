@@ -186,7 +186,7 @@ applies them (Settings):
    - Require a pull request before merging, with 0 approvals; squash is the only merge method.
    - Require signed commits.
    - Require these status checks, with the branch up to date before merging: `lint`, `generate-check`, `test`,
-     `build` and `e2e` from `ci`; `govulncheck`, `gitleaks`, `trivy (linux-amd64)` and `trivy (linux-arm64)` from
+     `build`, `e2e` and `xpkg-e2e` from `ci`; `govulncheck`, `gitleaks`, `trivy (linux-amd64)` and `trivy (linux-arm64)` from
      `security`. These are `CI_REQUIRED_JOBS` and `SECURITY_REQUIRED_JOBS` in `hack/release/check-ci.sh`; a change to
      either list belongs with a change to the other.
    - Block force pushes and restrict deletions.

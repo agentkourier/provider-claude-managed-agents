@@ -53,7 +53,7 @@ jobs_json() {
     jq -s '{jobs: .}'
 }
 
-CI_OK=(lint=success generate-check=success test=success build=success e2e=success)
+CI_OK=(lint=success generate-check=success test=success build=success e2e=success xpkg-e2e=success)
 SECURITY_OK=(govulncheck=success gitleaks=success 'trivy (linux-amd64)=success' 'trivy (linux-arm64)=success')
 
 # fixture NAME: a directory with both workflows green; the caller then breaks one thing in it.
@@ -93,7 +93,7 @@ d=$(fixture success)
 expect pass "both workflows green" "ok: security.yml run 200" ci "${d}"
 
 d=$(fixture missing-job)
-jobs_json lint=success generate-check=success test=success build=success >"${d}/jobs-100.json"
+jobs_json lint=success generate-check=success test=success build=success xpkg-e2e=success >"${d}/jobs-100.json"
 expect fail "a required job is missing" "required job 'e2e' is missing" ci "${d}"
 
 d=$(fixture failed-job)

@@ -137,7 +137,7 @@ kubectl apply --server-side -f package/crds
 kubectl wait --for condition=Established --timeout 60s -f package/crds
 make build
 mkdir -p .cache/livecheck
-bin/provider --poll=15s --debug --certs-dir= --metrics-bind-address=0 >.cache/livecheck/provider.log 2>&1 &
+bin/provider --poll=15s --debug --no-leader-election --certs-dir= --metrics-bind-address=0 >.cache/livecheck/provider.log 2>&1 &
 
 LIVECHECK_CLUSTER_CONTEXT=kind-provider-cma-e2e LIVECHECK_PROVIDER_LOG=$PWD/.cache/livecheck/provider.log make livecheck
 ```
