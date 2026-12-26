@@ -142,6 +142,8 @@ func configure(p *ujconfig.Provider) {
 		// Cross-resource references for custom skills and multiagent rosters
 		// so declarative manifests can bind to Kubernetes Skill and Agent
 		// objects via ...Ref / ...Selector instead of hardcoding Anthropic IDs.
+		// Recursive self-invocation uses upstream's `self: {}` variant rather
+		// than a reference.
 		r.References["skills.custom.skill_id"] = ujconfig.Reference{
 			TerraformName: "anthropic_beta_skill",
 		}

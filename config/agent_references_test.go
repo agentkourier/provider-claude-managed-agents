@@ -19,17 +19,19 @@ import (
 	"github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1"
 )
 
-func readySkill(ns, name, externalID string, labels map[string]string) *v1alpha1.Skill {
+func skillWithExternalName(ns, name, externalID string, labels map[string]string) *v1alpha1.Skill {
 	s := &v1alpha1.Skill{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels}}
-	meta.SetExternalName(s, externalID)
-	s.SetConditions(xpv2.Available())
+	if externalID != "" {
+		meta.SetExternalName(s, externalID)
+	}
 	return s
 }
 
-func readyAgent(ns, name, externalID string, labels map[string]string) *v1alpha1.Agent {
+func agentWithExternalName(ns, name, externalID string, labels map[string]string) *v1alpha1.Agent {
 	a := &v1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels}}
-	meta.SetExternalName(a, externalID)
-	a.SetConditions(xpv2.Available())
+	if externalID != "" {
+		meta.SetExternalName(a, externalID)
+	}
 	return a
 }
 
@@ -48,14 +50,16 @@ func newRefClient(t *testing.T, objs ...client.Object) client.Client {
 func TestAgentResolveReferences(t *testing.T) {
 	const ns = "team-a"
 	kube := newRefClient(t,
-		readySkill(ns, "triage-skill", "skill_01triage", map[string]string{"role": "triage"}),
-		readySkill(ns, "format-skill", "skill_01format", map[string]string{"role": "format"}),
-		readyAgent(ns, "worker-a", "agent_01workerA", map[string]string{"tier": "worker"}),
-		readyAgent(ns, "worker-b", "agent_01workerB", map[string]string{"tier": "reviewer"}),
-		readyAgent(ns, "workflow-runner", "agent_01wf", map[string]string{"tier": "workflow"}),
-		// Same names in another namespace must never match.
-		readySkill("other-ns", "triage-skill", "skill_other", map[string]string{"role": "triage"}),
-		readyAgent("other-ns", "worker-a", "agent_other", map[string]string{"tier": "worker"}),
+		skillWithExternalName(ns, "triage-skill", "skill_01triage", map[string]string{"role": "triage"}),
+		skillWithExternalName(ns, "format-skill", "skill_01format", map[string]string{"role": "format"}),
+		agentWithExternalName(ns, "worker-a", "agent_01workerA", map[string]string{"tier": "worker"}),
+		agentWithExternalName(ns, "worker-b", "agent_01workerB", map[string]string{"tier": "reviewer"}),
+		agentWithExternalName(ns, "workflow-runner", "agent_01wf", map[string]string{"tier": "workflow"}),
+		agentWithExternalName(ns, "pending-agent", "", map[string]string{"tier": "pending"}),
+		// Same names in another namespace: omitted ref.Namespace defaults to the
+		// referencing Agent's namespace, while an explicit ref.Namespace resolves there.
+		skillWithExternalName("other-ns", "triage-skill", "skill_other", map[string]string{"role": "triage"}),
+		agentWithExternalName("other-ns", "worker-a", "agent_other", map[string]string{"tier": "worker"}),
 	)
 
 	t.Run("forProvider skills and multiagent20261001", func(t *testing.T) {
@@ -148,6 +152,22 @@ func TestAgentResolveReferences(t *testing.T) {
 								{Agent: &v1alpha1.AgentsAgentInitParameters{IDRef: &xpv2.NamespacedReference{Name: "worker-b"}}},
 							},
 						},
+						Multiagent20261001: &v1alpha1.Multiagent20261001InitParameters{
+							Subagents: &v1alpha1.SubagentsInitParameters{
+								Enabled: &v1alpha1.SubagentsEnabledInitParameters{
+									PredefinedAgents: []v1alpha1.PredefinedAgentsInitParameters{
+										{Agent: &v1alpha1.PredefinedAgentsAgentInitParameters{IDRef: &xpv2.NamespacedReference{Name: "worker-a"}}},
+									},
+								},
+							},
+							Workflows: &v1alpha1.WorkflowsInitParameters{
+								Enabled: &v1alpha1.WorkflowsEnabledInitParameters{
+									PredefinedAgents: []v1alpha1.EnabledPredefinedAgentsInitParameters{
+										{Agent: &v1alpha1.EnabledPredefinedAgentsAgentInitParameters{IDRef: &xpv2.NamespacedReference{Name: "workflow-runner"}}},
+									},
+								},
+							},
+						},
 					},
 				},
 			},
@@ -161,9 +181,15 @@ func TestAgentResolveReferences(t *testing.T) {
 		if got := a.Spec.InitProvider.Multiagent.Coordinator.Agents[0].Agent.ID; got == nil || *got != "agent_01workerB" {
 			t.Errorf("initProvider.multiagent.coordinator.agents[0].agent.id = %v, want agent_01workerB", got)
 		}
+		if got := a.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[0].Agent.ID; got == nil || *got != "agent_01workerA" {
+			t.Errorf("initProvider.subagents.predefinedAgents[0].agent.id = %v, want agent_01workerA", got)
+		}
+		if got := a.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[0].Agent.ID; got == nil || *got != "agent_01wf" {
+			t.Errorf("initProvider.workflows.predefinedAgents[0].agent.id = %v, want agent_01wf", got)
+		}
 	})
 
-	t.Run("namespace isolation", func(t *testing.T) {
+	t.Run("default namespace lookup", func(t *testing.T) {
 		a := &v1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "isolated", Namespace: "empty-ns"},
 			Spec: v1alpha1.AgentSpec{
@@ -176,7 +202,46 @@ func TestAgentResolveReferences(t *testing.T) {
 		}
 		err := a.ResolveReferences(context.Background(), kube)
 		if err == nil || !strings.Contains(err.Error(), "not found") {
-			t.Fatalf("ResolveReferences() across namespaces = %v, want not found", err)
+			t.Fatalf("ResolveReferences() with omitted ref.Namespace = %v, want not found", err)
+		}
+	})
+
+	t.Run("explicit cross-namespace reference resolves target namespace", func(t *testing.T) {
+		a := &v1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "cross-ns", Namespace: ns},
+			Spec: v1alpha1.AgentSpec{
+				ForProvider: v1alpha1.AgentParameters{
+					Skills: []v1alpha1.SkillsParameters{
+						{Custom: &v1alpha1.CustomParameters{SkillIDRef: &xpv2.NamespacedReference{Name: "triage-skill", Namespace: "other-ns"}}},
+					},
+				},
+			},
+		}
+		if err := a.ResolveReferences(context.Background(), kube); err != nil {
+			t.Fatalf("ResolveReferences() with explicit cross-namespace ref error = %v", err)
+		}
+		if got := a.Spec.ForProvider.Skills[0].Custom.SkillID; got == nil || *got != "skill_other" {
+			t.Errorf("skills[0].custom.skillId = %v, want skill_other", got)
+		}
+	})
+
+	t.Run("target without external name returns error", func(t *testing.T) {
+		a := &v1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "waiting", Namespace: ns},
+			Spec: v1alpha1.AgentSpec{
+				ForProvider: v1alpha1.AgentParameters{
+					Multiagent: &v1alpha1.MultiagentParameters{
+						Coordinator: &v1alpha1.CoordinatorParameters{
+							Agents: []v1alpha1.AgentsParameters{
+								{Agent: &v1alpha1.AgentsAgentParameters{IDRef: &xpv2.NamespacedReference{Name: "pending-agent"}}},
+							},
+						},
+					},
+				},
+			},
+		}
+		if err := a.ResolveReferences(context.Background(), kube); err == nil {
+			t.Fatal("ResolveReferences() on target with empty external name succeeded, want error")
 		}
 	})
 }

@@ -23,9 +23,10 @@
 # checked.
 #
 # What it cannot see:
-# - Agents referenced by ID (multiagent.coordinator.agents[].agent.id, and the predefinedAgents of
-#   multiagent.multiagent20261001's subagents and workflows): their models are set on those agents, which this
-#   policy checks only if they are Agent resources in a bound namespace.
+# - Agents referenced by ID or resolved after admission via idRef/idSelector
+#   (multiagent.coordinator.agents[].agent, and the predefinedAgents of multiagent.multiagent20261001's subagents and
+#   workflows): their models are set on those agents, which this policy checks only if they are Agent resources in a
+#   bound namespace. Note that a cross-namespace idRef/idSelector can also point at an Agent in an unbound namespace.
 # - Inline agents (subagents and workflows with inlineAgents enabled, upstream's documented default): the agent
 #   defines them when it runs, with models no resource holds.
 # - MCP server hosts: an Agent's server URLs are read from Secrets and are not in the resource.
