@@ -23,6 +23,7 @@ import (
 var onceChecks = []check{
 	{name: "agent-mcp-url", group: string(kAgent), run: func(ctx context.Context, l *livecheck) { l.agentMCPURL(ctx) }},
 	{name: "agent-mcp-undeclared", group: string(kAgent), run: func(ctx context.Context, l *livecheck) { l.agentMCPUndeclared(ctx) }},
+	{name: "agent-multiagent", group: string(kAgent), run: func(ctx context.Context, l *livecheck) { l.agentMultiagent(ctx) }},
 	{name: "credential-auth-types", group: string(kCredential), run: func(ctx context.Context, l *livecheck) { l.credentialAuthTypes(ctx) }},
 	{name: "deletion-protection", group: string(kVault), run: func(ctx context.Context, l *livecheck) { l.deletionProtection(ctx) }},
 	{name: "forced-replacement", group: string(kCredential), run: func(ctx context.Context, l *livecheck) { l.forcedReplacement(ctx) }},
@@ -196,6 +197,74 @@ func (l *livecheck) agentMCPUndeclared(ctx context.Context) {
 				return err
 			}
 			return l.kept(ctx, kAgent, "", id)
+		}},
+	})
+}
+
+// newMultiagentAgent returns an agent with multiagent20261001 enabled for
+// subagents and workflows with inline agents disabled.
+func (l *livecheck) newMultiagentAgent(name string) *v1alpha1.Agent {
+	a := l.newAgent(name, name)
+	a.Spec.ForProvider.Multiagent = &v1alpha1.MultiagentParameters{
+		Multiagent20261001: &v1alpha1.Multiagent20261001Parameters{
+			Subagents: &v1alpha1.SubagentsParameters{
+				Enabled: &v1alpha1.SubagentsEnabledParameters{
+					InlineAgents: str("disabled"),
+				},
+			},
+			Workflows: &v1alpha1.WorkflowsParameters{
+				Enabled: &v1alpha1.WorkflowsEnabledParameters{
+					InlineAgents: str("disabled"),
+				},
+			},
+		},
+	}
+	return a
+}
+
+// agentMultiagent: an agent with multiagent_20261001 (subagents and workflows
+// enabled with inline agents disabled) is created, settles across three polls
+// with zero updates, and is archived on delete. Records the returned
+// multiagent shape.
+func (l *livecheck) agentMultiagent(ctx context.Context) {
+	name := l.prefix + "-multiagent"
+	mg := l.newMultiagentAgent(name)
+	var id string
+	l.steps(ctx, "agent-multiagent", []step{
+		{"create-settle", func(ctx context.Context) error {
+			if err := l.kube.Create(ctx, mg); err != nil {
+				return fmt.Errorf("create %s: %w", name, err)
+			}
+			var err error
+			if id, _, err = l.ready(ctx, mg, kAgent, ""); err != nil {
+				return err
+			}
+			obs := l.observer(mg, kAgent, "")
+			if err := settled(ctx, l.t, obs); err != nil {
+				return err
+			}
+			o, err := obs(ctx)
+			if err != nil {
+				return err
+			}
+			if o.updates != 0 {
+				return fmt.Errorf("%d updates after create, want 0", o.updates)
+			}
+			obj, err := l.ws.get(ctx, kAgent, "", id)
+			if err != nil {
+				return err
+			}
+			if obj["multiagent"] == nil {
+				return errors.New("the API returned no multiagent block")
+			}
+			l.rep.note("agent multiagent_20261001, as returned", "%s", l.shape(obj["multiagent"]))
+			return nil
+		}},
+		{"delete", func(ctx context.Context) error {
+			if err := l.deleteAndWait(ctx, mg); err != nil {
+				return err
+			}
+			return l.removed(ctx, kAgent, true, "", id)
 		}},
 	})
 }
