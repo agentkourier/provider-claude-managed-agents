@@ -420,7 +420,13 @@ Each resource reports Crossplane's `Ready` and `Synced` conditions; the object's
 `Synced=False`.
 
 The provider checks each resource every poll interval (5 minutes by default) and puts back a change made outside it,
-in the Console for example. A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or `vaultIdSelector`.
+in the Console for example. Cross-resource references resolve external IDs within the same namespace:
+
+- A `VaultCredential` names its `Vault` by `vaultId`, `vaultIdRef`, or `vaultIdSelector`.
+- An `Agent` names custom `Skill` resources by `skillId`, `skillIdRef`, or `skillIdSelector` under `skills[].custom`,
+  and names other `Agent` resources in its multiagent roster by `id`, `idRef`, or `idSelector` under
+  `multiagent.coordinator.agents[].agent`, `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent`,
+  and `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent`.
 
 ### Exploring CRD fields
 

@@ -12,6 +12,225 @@ import (
 	client "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// ResolveReferences of this Agent.
+func (mg *Agent) ResolveReferences(ctx context.Context, c client.Reader) error {
+	r := reference.NewAPINamespacedResolver(c, mg)
+
+	var rsp reference.NamespacedResolutionResponse
+	var err error
+
+	if mg.Spec.ForProvider.Multiagent != nil {
+		if mg.Spec.ForProvider.Multiagent.Coordinator != nil {
+			for i5 := 0; i5 < len(mg.Spec.ForProvider.Multiagent.Coordinator.Agents); i5++ {
+				if mg.Spec.ForProvider.Multiagent.Coordinator.Agents[i5].Agent != nil {
+					rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+						CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.Multiagent.Coordinator.Agents[i5].Agent.ID),
+						Extract:      reference.ExternalName(),
+						Namespace:    mg.GetNamespace(),
+						Reference:    mg.Spec.ForProvider.Multiagent.Coordinator.Agents[i5].Agent.IDRef,
+						Selector:     mg.Spec.ForProvider.Multiagent.Coordinator.Agents[i5].Agent.IDSelector,
+						To: reference.To{
+							List:    &AgentList{},
+							Managed: &Agent{},
+						},
+					})
+					if err != nil {
+						return errors.Wrap(err, "mg.Spec.ForProvider.Multiagent.Coordinator.Agents[i5].Agent.ID")
+					}
+					mg.Spec.ForProvider.Multiagent.Coordinator.Agents[i5].Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+					mg.Spec.ForProvider.Multiagent.Coordinator.Agents[i5].Agent.IDRef = rsp.ResolvedReference
+
+				}
+			}
+		}
+	}
+	if mg.Spec.ForProvider.Multiagent != nil {
+		if mg.Spec.ForProvider.Multiagent.Multiagent20261001 != nil {
+			if mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents != nil {
+				if mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled != nil {
+					for i7 := 0; i7 < len(mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents); i7++ {
+						if mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent != nil {
+							rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+								CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.ID),
+								Extract:      reference.ExternalName(),
+								Namespace:    mg.GetNamespace(),
+								Reference:    mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.IDRef,
+								Selector:     mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.IDSelector,
+								To: reference.To{
+									List:    &AgentList{},
+									Managed: &Agent{},
+								},
+							})
+							if err != nil {
+								return errors.Wrap(err, "mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.ID")
+							}
+							mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+							mg.Spec.ForProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.IDRef = rsp.ResolvedReference
+
+						}
+					}
+				}
+			}
+		}
+	}
+	if mg.Spec.ForProvider.Multiagent != nil {
+		if mg.Spec.ForProvider.Multiagent.Multiagent20261001 != nil {
+			if mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows != nil {
+				if mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled != nil {
+					for i7 := 0; i7 < len(mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents); i7++ {
+						if mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent != nil {
+							rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+								CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.ID),
+								Extract:      reference.ExternalName(),
+								Namespace:    mg.GetNamespace(),
+								Reference:    mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.IDRef,
+								Selector:     mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.IDSelector,
+								To: reference.To{
+									List:    &AgentList{},
+									Managed: &Agent{},
+								},
+							})
+							if err != nil {
+								return errors.Wrap(err, "mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.ID")
+							}
+							mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+							mg.Spec.ForProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.IDRef = rsp.ResolvedReference
+
+						}
+					}
+				}
+			}
+		}
+	}
+	for i3 := 0; i3 < len(mg.Spec.ForProvider.Skills); i3++ {
+		if mg.Spec.ForProvider.Skills[i3].Custom != nil {
+			rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+				CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.Skills[i3].Custom.SkillID),
+				Extract:      reference.ExternalName(),
+				Namespace:    mg.GetNamespace(),
+				Reference:    mg.Spec.ForProvider.Skills[i3].Custom.SkillIDRef,
+				Selector:     mg.Spec.ForProvider.Skills[i3].Custom.SkillIDSelector,
+				To: reference.To{
+					List:    &SkillList{},
+					Managed: &Skill{},
+				},
+			})
+			if err != nil {
+				return errors.Wrap(err, "mg.Spec.ForProvider.Skills[i3].Custom.SkillID")
+			}
+			mg.Spec.ForProvider.Skills[i3].Custom.SkillID = reference.ToPtrValue(rsp.ResolvedValue)
+			mg.Spec.ForProvider.Skills[i3].Custom.SkillIDRef = rsp.ResolvedReference
+
+		}
+	}
+	if mg.Spec.InitProvider.Multiagent != nil {
+		if mg.Spec.InitProvider.Multiagent.Coordinator != nil {
+			for i5 := 0; i5 < len(mg.Spec.InitProvider.Multiagent.Coordinator.Agents); i5++ {
+				if mg.Spec.InitProvider.Multiagent.Coordinator.Agents[i5].Agent != nil {
+					rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+						CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.Multiagent.Coordinator.Agents[i5].Agent.ID),
+						Extract:      reference.ExternalName(),
+						Namespace:    mg.GetNamespace(),
+						Reference:    mg.Spec.InitProvider.Multiagent.Coordinator.Agents[i5].Agent.IDRef,
+						Selector:     mg.Spec.InitProvider.Multiagent.Coordinator.Agents[i5].Agent.IDSelector,
+						To: reference.To{
+							List:    &AgentList{},
+							Managed: &Agent{},
+						},
+					})
+					if err != nil {
+						return errors.Wrap(err, "mg.Spec.InitProvider.Multiagent.Coordinator.Agents[i5].Agent.ID")
+					}
+					mg.Spec.InitProvider.Multiagent.Coordinator.Agents[i5].Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+					mg.Spec.InitProvider.Multiagent.Coordinator.Agents[i5].Agent.IDRef = rsp.ResolvedReference
+
+				}
+			}
+		}
+	}
+	if mg.Spec.InitProvider.Multiagent != nil {
+		if mg.Spec.InitProvider.Multiagent.Multiagent20261001 != nil {
+			if mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents != nil {
+				if mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled != nil {
+					for i7 := 0; i7 < len(mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents); i7++ {
+						if mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent != nil {
+							rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+								CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.ID),
+								Extract:      reference.ExternalName(),
+								Namespace:    mg.GetNamespace(),
+								Reference:    mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.IDRef,
+								Selector:     mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.IDSelector,
+								To: reference.To{
+									List:    &AgentList{},
+									Managed: &Agent{},
+								},
+							})
+							if err != nil {
+								return errors.Wrap(err, "mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.ID")
+							}
+							mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+							mg.Spec.InitProvider.Multiagent.Multiagent20261001.Subagents.Enabled.PredefinedAgents[i7].Agent.IDRef = rsp.ResolvedReference
+
+						}
+					}
+				}
+			}
+		}
+	}
+	if mg.Spec.InitProvider.Multiagent != nil {
+		if mg.Spec.InitProvider.Multiagent.Multiagent20261001 != nil {
+			if mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows != nil {
+				if mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled != nil {
+					for i7 := 0; i7 < len(mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents); i7++ {
+						if mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent != nil {
+							rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+								CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.ID),
+								Extract:      reference.ExternalName(),
+								Namespace:    mg.GetNamespace(),
+								Reference:    mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.IDRef,
+								Selector:     mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.IDSelector,
+								To: reference.To{
+									List:    &AgentList{},
+									Managed: &Agent{},
+								},
+							})
+							if err != nil {
+								return errors.Wrap(err, "mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.ID")
+							}
+							mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+							mg.Spec.InitProvider.Multiagent.Multiagent20261001.Workflows.Enabled.PredefinedAgents[i7].Agent.IDRef = rsp.ResolvedReference
+
+						}
+					}
+				}
+			}
+		}
+	}
+	for i3 := 0; i3 < len(mg.Spec.InitProvider.Skills); i3++ {
+		if mg.Spec.InitProvider.Skills[i3].Custom != nil {
+			rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+				CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.Skills[i3].Custom.SkillID),
+				Extract:      reference.ExternalName(),
+				Namespace:    mg.GetNamespace(),
+				Reference:    mg.Spec.InitProvider.Skills[i3].Custom.SkillIDRef,
+				Selector:     mg.Spec.InitProvider.Skills[i3].Custom.SkillIDSelector,
+				To: reference.To{
+					List:    &SkillList{},
+					Managed: &Skill{},
+				},
+			})
+			if err != nil {
+				return errors.Wrap(err, "mg.Spec.InitProvider.Skills[i3].Custom.SkillID")
+			}
+			mg.Spec.InitProvider.Skills[i3].Custom.SkillID = reference.ToPtrValue(rsp.ResolvedValue)
+			mg.Spec.InitProvider.Skills[i3].Custom.SkillIDRef = rsp.ResolvedReference
+
+		}
+	}
+
+	return nil
+}
+
 // ResolveReferences of this VaultCredential.
 func (mg *VaultCredential) ResolveReferences(ctx context.Context, c client.Reader) error {
 	r := reference.NewAPINamespacedResolver(c, mg)
