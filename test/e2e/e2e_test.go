@@ -76,6 +76,9 @@ func TestE2E(t *testing.T) {
 	if kindSelected(fakeapi.Credentials) {
 		parentVaultID = ready(t, create(t, vaultCase.newMR(credentialParent)))
 	}
+	if kindSelected(fakeapi.Memories) {
+		parentMemoryStoreID = ready(t, create(t, memoryStoreCase.newMR(memoryParent)))
+	}
 	t.Run("parallel", func(t *testing.T) {
 		for _, kc := range kinds {
 			t.Run(kc.name, func(t *testing.T) {
@@ -482,7 +485,7 @@ func environmentSourceRefused(t *testing.T) {
 func objectsNamed(k fakeapi.Kind, name string) []string {
 	var out []string
 	for _, o := range e2e.api.Objects(k) {
-		if o["name"] == name || o["display_name"] == name {
+		if o["name"] == name || o["display_name"] == name || o["path"] == "/"+name {
 			out = append(out, o["id"].(string))
 		}
 	}

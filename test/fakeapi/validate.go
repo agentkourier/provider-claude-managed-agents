@@ -19,6 +19,7 @@ var unionPaths = map[string]bool{
 	"multiagent.agents": true, "multiagent.subagents.predefined_agents": true, "multiagent.workflows.predefined_agents": true,
 	"tools": true, "mcp_servers": true, "skills": true,
 	"tools.configs.url_sources.client_tool_results": true, "tools.configs.url_sources.server_tool_results": true,
+	"precondition": true,
 }
 
 // immutableOnUpdate are the credential fields the API takes only on create:

@@ -256,5 +256,30 @@ var skillCase = kindCase{
 	protect: func(mg xpresource.Managed, v *bool) { mg.(*v1alpha1.Skill).Spec.ForProvider.DeletionProtection = v },
 }
 
+// memoryParent is the MemoryStore every memory case's memory is in.
+const memoryParent = "memory-parent"
+
+// parentMemoryStoreID is memoryParent's ID, set before the scenarios run.
+var parentMemoryStoreID string
+
+var memoryCase = kindCase{
+	name: "memory", kind: fakeapi.Memories,
+	newMR: func(name string) xpresource.Managed {
+		return &v1alpha1.Memory{ObjectMeta: meta(name), Spec: v1alpha1.MemorySpec{ManagedResourceSpec: spec(),
+			ForProvider: v1alpha1.MemoryParameters{
+				MemoryStoreIDRef: &xpv2.NamespacedReference{Name: memoryParent},
+				Path:             str("/" + name),
+				Content:          str(promptOne),
+			}}}
+	},
+	seed: func(name string) (string, error) {
+		return e2e.api.Seed(fakeapi.Memories, parentMemoryStoreID, map[string]any{"path": "/" + name, "content": promptOne})
+	},
+	edit:        func(mg xpresource.Managed) { mg.(*v1alpha1.Memory).Spec.ForProvider.Content = str(promptTwo) },
+	edited:      func(id string) bool { return field(id, "content") == promptTwo },
+	drift:       func(id string) error { return e2e.api.Edit(id, map[string]any{"content": console}) },
+	driftUndone: func(id, _ string) bool { return field(id, "content") == promptOne },
+}
+
 // kindCases lists every kind the provider serves.
-var kindCases = []kindCase{agentCase, vaultCase, credentialCase, environmentCase, skillCase, memoryStoreCase}
+var kindCases = []kindCase{agentCase, vaultCase, credentialCase, environmentCase, skillCase, memoryStoreCase, memoryCase}

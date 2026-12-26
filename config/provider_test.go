@@ -41,6 +41,7 @@ func TestMissingID(t *testing.T) {
 			want: true,
 		},
 		{name: "a credential's missing vault_id is not its own ID", idParam: "credential_id", diags: readFailed("missing required vault_id parameter"), want: false},
+		{name: "a memory's missing memory_store_id is not its own ID", idParam: "memory_id", diags: readFailed("missing required memory_store_id parameter"), want: false},
 		{name: "another resource's ID", idParam: "skill_id", diags: readFailed("missing required agent_id parameter"), want: false},
 		{name: "an ID whose name ends in the own one", idParam: "store_id", diags: readFailed("missing required memory_store_id parameter"), want: false},
 		{name: "another error", idParam: "vault_id", diags: readFailed("401 Unauthorized"), want: false},
@@ -97,6 +98,7 @@ func TestProviderResources(t *testing.T) {
 		"anthropic_beta_vault_credential": "VaultCredential",
 		"anthropic_beta_skill":            "Skill",
 		"anthropic_beta_memory_store":     "MemoryStore",
+		"anthropic_beta_memory":           "Memory",
 	}
 	if len(pc.Resources) != len(want) {
 		names := make([]string, 0, len(pc.Resources))
@@ -149,7 +151,7 @@ func TestProviderResources(t *testing.T) {
 			if hasProtection != (r.TerraformConfigurationInjector != nil) {
 				t.Errorf("schema has deletion_protection: %t, but injector set: %t", hasProtection, r.TerraformConfigurationInjector != nil)
 			}
-			if wantProtection := name != "anthropic_beta_vault_credential"; hasProtection != wantProtection {
+			if wantProtection := name != "anthropic_beta_vault_credential" && name != "anthropic_beta_memory"; hasProtection != wantProtection {
 				t.Errorf("schema has deletion_protection: %t, want %t", hasProtection, wantProtection)
 			}
 		})
@@ -193,6 +195,7 @@ func TestLateInitIgnores(t *testing.T) {
 		"anthropic_beta_vault":            {"deletion_protection"},
 		"anthropic_beta_skill":            {"deletion_protection"},
 		"anthropic_beta_memory_store":     {"deletion_protection"},
+		"anthropic_beta_memory":           nil,
 		"anthropic_beta_vault_credential": {"auth"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -212,6 +215,17 @@ func TestVaultCredentialReferencesVault(t *testing.T) {
 	}
 	if ref.TerraformName != "anthropic_beta_vault" {
 		t.Errorf("vault_id references %q, want anthropic_beta_vault", ref.TerraformName)
+	}
+}
+
+func TestMemoryReferencesMemoryStore(t *testing.T) {
+	r := GetProviderNamespaced().Resources["anthropic_beta_memory"]
+	ref, ok := r.References["memory_store_id"]
+	if !ok {
+		t.Fatal("Memory memory_store_id has no reference")
+	}
+	if ref.TerraformName != "anthropic_beta_memory_store" {
+		t.Errorf("memory_store_id references %q, want anthropic_beta_memory_store", ref.TerraformName)
 	}
 }
 

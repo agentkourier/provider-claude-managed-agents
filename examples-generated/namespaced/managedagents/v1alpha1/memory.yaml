@@ -1,0 +1,17 @@
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Memory
+metadata:
+  annotations:
+    meta.upbound.io/example-id: managedagents/v1alpha1/memory
+  labels:
+    testing.upbound.io/example-name: example_beta_memory
+  name: example-beta-memory
+  namespace: default
+spec:
+  forProvider:
+    content: Re-run a failed job once before you investigate; a second failure is
+      not a flake.
+    memoryStoreIdSelector:
+      matchLabels:
+        testing.upbound.io/example-name: example_beta_memory_store
+    path: /runbooks/flaky-jobs.md

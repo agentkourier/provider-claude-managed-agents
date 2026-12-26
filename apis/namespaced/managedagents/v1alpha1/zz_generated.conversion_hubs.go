@@ -12,6 +12,9 @@ func (tr *Agent) Hub() {}
 func (tr *Environment) Hub() {}
 
 // Hub marks this type as a conversion hub.
+func (tr *Memory) Hub() {}
+
+// Hub marks this type as a conversion hub.
 func (tr *MemoryStore) Hub() {}
 
 // Hub marks this type as a conversion hub.

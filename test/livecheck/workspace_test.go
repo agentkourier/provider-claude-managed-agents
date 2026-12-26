@@ -75,7 +75,9 @@ func TestSweepRemovesWhatTheRunMade(t *testing.T) {
 	add(mine, seed(t, api, fakeapi.Credentials, vault, map[string]any{"display_name": "left without the prefix",
 		"auth": map[string]any{"type": "static_bearer", "token": "fake-token-1111-1111", "mcp_server_url": "https://mcp.invalid/s"}}))
 	add(others, seed(t, api, fakeapi.Vaults, "", map[string]any{"display_name": "shared"}))
-	add(mine, seed(t, api, fakeapi.MemoryStores, "", map[string]any{"name": prefix + "-memorystore"}))
+	store := seed(t, api, fakeapi.MemoryStores, "", map[string]any{"name": prefix + "-memorystore"})
+	add(mine, store)
+	add(mine, seed(t, api, fakeapi.Memories, store, map[string]any{"path": "/notes.md", "content": "hello"}))
 	add(mine, seed(t, api, fakeapi.MemoryStores, "", map[string]any{"name": prefix + "-second-memorystore"}))
 	skill, err := api.SeedSkill(map[string]string{
 		prefix + "-skill/SKILL.md": "---\nname: " + prefix + "-skill\ndescription: d\n---\n",
@@ -142,6 +144,15 @@ func TestGetAndFingerprint(t *testing.T) {
 	}
 	if obj["display_name"] != "c" || obj["vault_id"] != vault {
 		t.Errorf("credential = %v", obj)
+	}
+	store := seed(t, api, fakeapi.MemoryStores, "", map[string]any{"name": "ms"})
+	mem := seed(t, api, fakeapi.Memories, store, map[string]any{"path": "/a.md", "content": "one"})
+	mobj, err := ws.get(ctx, kMemory, store, mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mobj["path"] != "/a.md" || mobj["memory_store_id"] != store {
+		t.Errorf("memory = %v", mobj)
 	}
 	agent := seed(t, api, fakeapi.Agents, "", map[string]any{"name": "a", "model": "m"})
 	first, err := ws.fingerprint(ctx, kAgent, "", agent)

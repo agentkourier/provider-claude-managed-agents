@@ -4,8 +4,11 @@
 package fakeapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
+	"strings"
 )
 
 // writeOnlyKeys are the body fields the API takes and never returns: a
@@ -79,11 +82,25 @@ func applyBody(o *object, in map[string]any, create bool) error {
 			if auth["type"] == "environment_variable" && auth["networking"] == nil {
 				return invalid("auth.networking: Field required")
 			}
+		case Memories:
+			if p, _ := in["path"].(string); !strings.HasPrefix(p, "/") {
+				return invalid("path: must start with /")
+			}
+			if _, ok := in["content"].(string); !ok {
+				return invalid("content: field required")
+			}
+		}
+	} else if o.kind == Memories {
+		if p, ok := in["path"]; ok && p != nil {
+			if ps, ok := p.(string); !ok || !strings.HasPrefix(ps, "/") {
+				return invalid("path: must start with /")
+			}
 		}
 	}
 	for k, v := range in {
 		switch k {
-		case "id", "type", "created_at", "updated_at", "archived_at", "vault_id":
+		case "id", "type", "created_at", "updated_at", "archived_at", "vault_id",
+			"memory_store_id", "content_sha256", "content_size_bytes", "memory_version_id", "precondition":
 			continue
 		case "auth", "config":
 			nv, ok := v.(map[string]any)
@@ -179,6 +196,11 @@ func fillDefaults(o *object) {
 		credentialDefaults(d["auth"])
 	case MemoryStores:
 		setDefault(d, "description", nil)
+	case Memories:
+		content, _ := d["content"].(string)
+		sum := sha256.Sum256([]byte(content))
+		d["content_sha256"] = hex.EncodeToString(sum[:])
+		d["content_size_bytes"] = int64(len(content))
 	}
 	if d["metadata"] == nil {
 		d["metadata"] = map[string]any{}

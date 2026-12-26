@@ -6,6 +6,8 @@ package fakeapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -779,4 +781,93 @@ func TestCredentialEnvironmentVariableNeedsNetworking(t *testing.T) {
 	}
 	c.okJSON("POST", path, map[string]any{"auth": map[string]any{"type": "environment_variable", "secret_name": "E",
 		"secret_value": "sv-one", "networking": map[string]any{"type": "unrestricted"}}})
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestMemoryLifecycle(t *testing.T) {
+	s, c := newClient(t)
+	store := c.okJSON("POST", "/v1/memory_stores", map[string]any{"name": "runbooks"})["id"].(string)
+	other := c.okJSON("POST", "/v1/memory_stores", map[string]any{"name": "other"})["id"].(string)
+	path := "/v1/memory_stores/" + store + "/memories"
+
+	// Missing parent store or invalid path is refused.
+	if code, _ := c.json("POST", "/v1/memory_stores/memstore_missing/memories", map[string]any{"path": "/a.md", "content": "hi"}); code != http.StatusNotFound {
+		t.Errorf("create in missing store: status %d, want 404", code)
+	}
+	if code, _ := c.json("POST", path, map[string]any{"path": "no-leading-slash.md", "content": "hi"}); code != http.StatusBadRequest {
+		t.Errorf("create with relative path: status %d, want 400", code)
+	}
+
+	m := c.okJSON("POST", path, map[string]any{"path": "/runbooks/triage.md", "content": "first"})
+	id := m["id"].(string)
+	if !strings.HasPrefix(id, "mem_fake") || m["type"] != "memory" || m["memory_store_id"] != store {
+		t.Fatalf("new memory = %v", m)
+	}
+	v1, _ := m["memory_version_id"].(string)
+	if !strings.HasPrefix(v1, "memver_fake") {
+		t.Errorf("memory_version_id = %q, want memver_fake...", v1)
+	}
+	if m["content_sha256"] != sha256Hex("first") || m["content_size_bytes"] != float64(len("first")) {
+		t.Errorf("computed fields = sha256 %v, size %v", m["content_sha256"], m["content_size_bytes"])
+	}
+
+	// Empty content is valid.
+	empty := c.okJSON("POST", path, map[string]any{"path": "/empty.md", "content": ""})
+	if empty["content_sha256"] != sha256Hex("") || empty["content_size_bytes"] != 0.0 {
+		t.Errorf("empty memory = %v", empty)
+	}
+
+	// List returns memories in this store only.
+	list := c.okJSON("GET", path, nil)["data"].([]any)
+	if len(list) != 2 {
+		t.Errorf("list = %d memories, want 2", len(list))
+	}
+	if otherList := c.okJSON("GET", "/v1/memory_stores/"+other+"/memories", nil)["data"].([]any); len(otherList) != 0 {
+		t.Errorf("other store list = %v, want empty", otherList)
+	}
+	if code, _ := c.json("GET", "/v1/memory_stores/"+other+"/memories/"+id, nil); code != http.StatusNotFound {
+		t.Errorf("get under another store: status %d, want 404", code)
+	}
+
+	// Update with mismatched precondition returns 409 without changing the memory.
+	if code, _ := c.json("POST", path+"/"+id, map[string]any{
+		"content":      "rejected",
+		"precondition": map[string]any{"type": "content_sha256", "content_sha256": sha256Hex("wrong")},
+	}); code != http.StatusConflict {
+		t.Errorf("mismatched precondition: status %d, want 409", code)
+	}
+
+	// Update with matching precondition succeeds and bumps version/hash/size.
+	u := c.okJSON("POST", path+"/"+id, map[string]any{
+		"content":      "second version",
+		"precondition": map[string]any{"type": "content_sha256", "content_sha256": sha256Hex("first")},
+	})
+	v2, _ := u["memory_version_id"].(string)
+	if v2 == v1 || !strings.HasPrefix(v2, "memver_fake") {
+		t.Errorf("memory_version_id after update = %q, want a new memver_fake...", v2)
+	}
+	if u["content_sha256"] != sha256Hex("second version") || u["content_size_bytes"] != float64(len("second version")) {
+		t.Errorf("updated memory = %v", u)
+	}
+
+	// Invalid path on update is refused.
+	if code, _ := c.json("POST", path+"/"+id, map[string]any{"path": "relative.md"}); code != http.StatusBadRequest {
+		t.Errorf("update with relative path: status %d, want 400", code)
+	}
+
+	// Delete removes the memory.
+	del := c.okJSON("DELETE", path+"/"+id, nil)
+	if del["id"] != id || del["type"] != "memory_deleted" {
+		t.Errorf("delete response = %v", del)
+	}
+	if !s.Deleted(id) {
+		t.Error("Deleted() = false")
+	}
+	if code, _ := c.json("GET", path+"/"+id, nil); code != http.StatusNotFound {
+		t.Errorf("deleted memory GET: status %d, want 404", code)
+	}
 }

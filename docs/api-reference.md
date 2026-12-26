@@ -15,6 +15,7 @@ In the Required column, `Yes*` marks fields enforced on Create and Update by a C
 | [ProviderConfigUsage](#providerconfigusage) | `anthropic.m.agentkourier.dev/v1beta1` | Namespaced | `providerconfigusages` | `crossplane`, `provider`, `anthropic` |
 | [Agent](#agent) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `agents` | `crossplane`, `managed`, `anthropic` |
 | [Environment](#environment) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `environments` | `crossplane`, `managed`, `anthropic` |
+| [Memory](#memory) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `memories` | `crossplane`, `managed`, `anthropic` |
 | [MemoryStore](#memorystore) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `memorystores` | `crossplane`, `managed`, `anthropic` |
 | [Skill](#skill) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `skills` | `crossplane`, `managed`, `anthropic` |
 | [Vault](#vault) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `vaults` | `crossplane`, `managed`, `anthropic` |
@@ -537,6 +538,91 @@ Environment is the Schema for the Environments API. Unified Environment resource
 | `name` | `string` | No | - | Human-readable name for the environment |
 | `scope` | `string` | No | - | The visibility scope for this environment. 'organization' makes the environment visible to all accounts. 'account' restricts visibility to the owning account only. API organizations support only 'organization'; 'account' is rejected. If not specified, defaults based on organization type. Available values: "organization", "account". |
 | `updatedAt` | `string` | No | - | RFC 3339 timestamp when environment was last updated |
+
+## Memory
+
+Memory is the Schema for the Memorys API. A text document at a path inside a memory store. content is null when the response uses view=basic. content_size_bytes and content_sha256 are always set, so you can detect changes without fetching the content. To retrieve, update, or delete a memory, pass its ID, which stays the same when its path changes. See the memory guide https://platform.claude.com/docs/en/managed-agents/memory#view-and-edit-memories to learn more about working with memories.
+
+- **GVK:** `managedagents.anthropic.m.agentkourier.dev/v1alpha1`, Kind `Memory`
+- **Resource:** `memories.managedagents.anthropic.m.agentkourier.dev` (singular `memory`)
+- **Scope:** Namespaced
+- **Categories:** `crossplane`, `managed`, `anthropic`
+- **Validation rules:** `spec.forProvider.content is a required parameter`; `spec.forProvider.path is a required parameter`
+
+### Spec
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `forProvider` | `object` | Yes | - | - |
+| `initProvider` | `object` | No | - | THIS IS A BETA FIELD. It will be honored unless the Management Policies feature flag is disabled. InitProvider holds the same fields as ForProvider, with the exception of Identifier and other resource reference fields. The fields that are in InitProvider are merged into ForProvider when the resource is created. The same fields are also added to the terraform ignore_changes hook, to avoid updating them after creation. This is useful for fields that are required on creation, but we do not desire to update them after creation, for example because of an external controller is managing them, like an autoscaler. |
+| `managementPolicies` | `[]string` | No | `["*"]` | THIS IS A BETA FIELD. It is on by default but can be opted out through a Crossplane feature flag. ManagementPolicies specify the array of actions Crossplane is allowed to take on the managed and external resources. See the design doc for more information: https://github.com/crossplane/crossplane/blob/499895a25d1a1a0ba1604944ef98ac7a1a71f197/design/design-doc-observe-only-resources.md?plain=1#L223 and this one: https://github.com/crossplane/crossplane/blob/444267e84783136daa93568b364a5f01228cacbe/design/one-pager-ignore-changes.md |
+| `providerConfigRef` | `object` | No | `{"kind":"ClusterProviderConfig","name":"default"}` | ProviderConfigReference specifies how the provider that will be used to create, observe, update, and delete this managed resource should be configured. |
+| `providerConfigRef.kind` | `string` | Yes | - | Kind of the referenced object. |
+| `providerConfigRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `writeConnectionSecretToRef` | `object` | No | - | WriteConnectionSecretToReference specifies the namespace and name of a Secret to which any connection details for this managed resource should be written. Connection details frequently include the endpoint, username, and password required to connect to the managed resource. |
+| `writeConnectionSecretToRef.name` | `string` | Yes | - | Name of the secret. |
+
+### Spec: forProvider
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `betas` | `[]string` | No | - | Values to send in the `anthropic-beta` header, in addition to `agent-memory-2026-07-22` (always sent) and the provider's `betas`. Changing only this list updates the resource in place. |
+| `content` | `string` | Yes* | - | The UTF-8 text content of the new memory. Pass `""` to create an empty memory. The maximum size is 100 kB (102,400 bytes). |
+| `memoryStoreId` | `string` | No | - | The ID of the memory store to create the memory in (`memstore_...`). Cannot be updated in place: changing it replaces (destroys and re-creates) the resource. |
+| `memoryStoreIdRef` | `object` | No | - | Reference to a MemoryStore in managedagents to populate memoryStoreId. |
+| `memoryStoreIdRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `memoryStoreIdRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `memoryStoreIdRef.policy` | `object` | No | - | Policies for referencing. |
+| `memoryStoreIdRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `memoryStoreIdRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `memoryStoreIdSelector` | `object` | No | - | Selector for a MemoryStore in managedagents to populate memoryStoreId. |
+| `memoryStoreIdSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `memoryStoreIdSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `memoryStoreIdSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `memoryStoreIdSelector.policy` | `object` | No | - | Policies for selection. |
+| `memoryStoreIdSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `memoryStoreIdSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `path` | `string` | Yes* | - | The path of the new memory, such as `/projects/foo/notes.md`. Paths are case-sensitive. A path starts with `/` and has 1 to 20 segments. A segment can't be empty and can't be `.` or `..`. A path can't contain control characters, format characters, or the line and paragraph separators U+2028 and U+2029. It must be in Unicode Normalization Form C and at most 1,024 bytes long. |
+| `precondition` | `object` | No | - | The condition that the memory must meet for the update to apply. Omit it to update unconditionally. |
+| `precondition.contentSha256` | `object` | No | - | 256 digest of the UTF-8 content bytes (64 characters). The server applies no normalization, so clients can compute the same hash locally for staleness checks and as the value for a content_sha256 precondition on update. Always populated, regardless of view. |
+| `precondition.contentSha256.contentSha256` | `string` | No | - | 256 digest of the UTF-8 content bytes (64 characters). The server applies no normalization, so clients can compute the same hash locally for staleness checks and as the value for a content_sha256 precondition on update. Always populated, regardless of view. Expected `content_sha256` of the stored memory (64 lowercase hexadecimal characters). Typically the `content_sha256` returned by a prior read or list call. Because the server applies no content normalization, clients can also compute this locally as the SHA-256 of the UTF-8 content bytes. |
+
+### Spec: initProvider
+
+`spec.initProvider` accepts the same fields as `spec.forProvider`, merged on creation and ignored on subsequent updates.
+
+### Status
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `atProvider` | `object` | No | - | - |
+| `conditions` | `[]object` | No | - | Conditions of the resource. |
+| `conditions[].lastTransitionTime` | `string (date-time)` | Yes | - | LastTransitionTime is the last time this condition transitioned from one status to another. |
+| `conditions[].message` | `string` | No | - | A Message containing details about this condition's last transition from one status to another, if any. |
+| `conditions[].observedGeneration` | `integer (int64)` | No | - | ObservedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance. |
+| `conditions[].reason` | `string` | Yes | - | A Reason for this condition's last transition from one status to another. |
+| `conditions[].status` | `string` | Yes | - | Status of this condition; is it currently True, False, or Unknown? |
+| `conditions[].type` | `string` | Yes | - | Type of this condition. At most one of each condition type may apply to a resource at any point in time. |
+| `lastHandledReconcileAt` | `string` | No | - | LastHandledReconcileAt holds the value of the most recent reconcile-requested-at annotation token that the controller has processed. Users can compare this to the annotation to determine whether a reconcile request has been handled. |
+| `observedGeneration` | `integer (int64)` | No | - | ObservedGeneration is the latest metadata.generation which resulted in either a ready state, or stalled due to error it can not recover from without human intervention. |
+
+### Status: atProvider
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `betas` | `[]string` | No | - | Values to send in the `anthropic-beta` header, in addition to `agent-memory-2026-07-22` (always sent) and the provider's `betas`. Changing only this list updates the resource in place. |
+| `content` | `string` | No | - | The UTF-8 text content of the new memory. Pass `""` to create an empty memory. The maximum size is 100 kB (102,400 bytes). |
+| `contentSha256` | `string` | No | - | Lowercase hex SHA-256 digest of the UTF-8 `content` bytes (64 characters). The server applies no normalization, so clients can compute the same hash locally for staleness checks and as the value for a `content_sha256` precondition on update. Always populated, regardless of `view`. |
+| `contentSizeBytes` | `number` | No | - | The size of the memory's `content` in UTF-8 bytes. It is set regardless of `view`. |
+| `createdAt` | `string` | No | - | When this memory was created, in RFC 3339 format. |
+| `id` | `string` | No | - | The unique ID of the memory (mem_...). It stays the same when the memory's path changes. |
+| `memoryStoreId` | `string` | No | - | The ID of the memory store to create the memory in (`memstore_...`). Cannot be updated in place: changing it replaces (destroys and re-creates) the resource. |
+| `memoryVersionId` | `string` | No | - | The ID of the memory version that holds the memory's current content (`memver_...`). Memory versions don't have a flag that marks the latest one. Compare their IDs with this field instead. See the [memory guide](https://platform.claude.com/docs/en/managed-agents/memory#audit-memory-changes) to learn more about memory versions. |
+| `path` | `string` | No | - | The path of the new memory, such as `/projects/foo/notes.md`. Paths are case-sensitive. A path starts with `/` and has 1 to 20 segments. A segment can't be empty and can't be `.` or `..`. A path can't contain control characters, format characters, or the line and paragraph separators U+2028 and U+2029. It must be in Unicode Normalization Form C and at most 1,024 bytes long. |
+| `precondition` | `object` | No | - | The condition that the memory must meet for the update to apply. Omit it to update unconditionally. |
+| `precondition.contentSha256` | `object` | No | - | 256 digest of the UTF-8 content bytes (64 characters). The server applies no normalization, so clients can compute the same hash locally for staleness checks and as the value for a content_sha256 precondition on update. Always populated, regardless of view. |
+| `precondition.contentSha256.contentSha256` | `string` | No | - | 256 digest of the UTF-8 content bytes (64 characters). The server applies no normalization, so clients can compute the same hash locally for staleness checks and as the value for a content_sha256 precondition on update. Always populated, regardless of view. Expected `content_sha256` of the stored memory (64 lowercase hexadecimal characters). Typically the `content_sha256` returned by a prior read or list call. Because the server applies no content normalization, clients can also compute this locally as the SHA-256 of the UTF-8 content bytes. |
+| `updatedAt` | `string` | No | - | When the memory was last changed, in RFC 3339. To find out who made the change, look at `created_by` on the memory version that `memory_version_id` references. |
 
 ## MemoryStore
 

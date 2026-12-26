@@ -37,6 +37,7 @@ body:
         - VaultCredential
         - Skill
         - MemoryStore
+        - Memory
         - ProviderConfig or ClusterProviderConfig
   - type: textarea
     id: what-happened

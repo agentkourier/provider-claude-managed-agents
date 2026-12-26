@@ -28,6 +28,7 @@ const (
 	kCredential  kind = "vaultcredential"
 	kSkill       kind = "skill"
 	kMemoryStore kind = "memorystore"
+	kMemory      kind = "memory"
 )
 
 // errGone is what get returns for an object the API answers 404 for.
@@ -151,6 +152,8 @@ func (w *workspace) get(ctx context.Context, k kind, parent, id string) (map[str
 		raw, err = rawJSON(w.client.Beta.Skills.Get(ctx, id, anthropic.BetaSkillGetParams{}))
 	case kMemoryStore:
 		raw, err = rawJSON(w.client.Beta.MemoryStores.Get(ctx, id, anthropic.BetaMemoryStoreGetParams{}))
+	case kMemory:
+		raw, err = rawJSON(w.client.Beta.MemoryStores.Memories.Get(ctx, id, anthropic.BetaMemoryStoreMemoryGetParams{MemoryStoreID: parent}))
 	default:
 		return nil, fmt.Errorf("no such kind %q", k)
 	}
@@ -168,9 +171,9 @@ func (w *workspace) get(ctx context.Context, k kind, parent, id string) (map[str
 }
 
 // fingerprint is what changes when the API writes the object: its
-// updated_at, an agent's version, a skill's latest version, and whether it is
-// archived or gone. Two reads with the same fingerprint saw no write between
-// them.
+// updated_at, an agent's version, a skill's latest version, a memory's
+// version ID, and whether it is archived or gone. Two reads with the same
+// fingerprint saw no write between them.
 func (w *workspace) fingerprint(ctx context.Context, k kind, parent, id string) (string, error) {
 	obj, err := w.get(ctx, k, parent, id)
 	if errors.Is(err, errGone) {
@@ -179,8 +182,8 @@ func (w *workspace) fingerprint(ctx context.Context, k kind, parent, id string) 
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("updated_at=%v version=%v latest_version_id=%v archived_at=%v",
-		obj["updated_at"], obj["version"], obj["latest_version_id"], obj["archived_at"]), nil
+	return fmt.Sprintf("updated_at=%v version=%v latest_version_id=%v memory_version_id=%v archived_at=%v",
+		obj["updated_at"], obj["version"], obj["latest_version_id"], obj["memory_version_id"], obj["archived_at"]), nil
 }
 
 // mcpAgent is an agent made outside the provider with one URL MCP server, and
@@ -296,12 +299,23 @@ func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
 	}
 	stores := w.client.Beta.MemoryStores.ListAutoPaging(ctx, anthropic.BetaMemoryStoreListParams{IncludeArchived: anthropic.Bool(true)})
 	for _, m := range collect(stores.Next, stores.Current, stores.Err, &errs, "memory stores") {
-		if strings.HasPrefix(m.Name, prefix) {
-			remove(kMemoryStore, m.ID, m.Name, func() error {
-				_, err := w.client.Beta.MemoryStores.Delete(ctx, m.ID, anthropic.BetaMemoryStoreDeleteParams{})
-				return err
-			})
+		if !strings.HasPrefix(m.Name, prefix) {
+			continue
 		}
+		memories := w.client.Beta.MemoryStores.Memories.ListAutoPaging(ctx, m.ID, anthropic.BetaMemoryStoreMemoryListParams{})
+		for _, item := range collect(memories.Next, memories.Current, memories.Err, &errs, "memories of memory store "+m.ID) {
+			if item.Type == "memory" {
+				mem := item.AsMemory()
+				remove(kMemory, mem.ID, mem.Path, func() error {
+					_, err := w.client.Beta.MemoryStores.Memories.Delete(ctx, mem.ID, anthropic.BetaMemoryStoreMemoryDeleteParams{MemoryStoreID: m.ID})
+					return err
+				})
+			}
+		}
+		remove(kMemoryStore, m.ID, m.Name, func() error {
+			_, err := w.client.Beta.MemoryStores.Delete(ctx, m.ID, anthropic.BetaMemoryStoreDeleteParams{})
+			return err
+		})
 	}
 	return done, errors.Join(errs...)
 }

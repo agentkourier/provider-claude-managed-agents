@@ -10,6 +10,7 @@ import (
 
 	agent "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/agent"
 	environment "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/environment"
+	memory "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/memory"
 	memorystore "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/memorystore"
 	skill "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/skill"
 	vault "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/vault"
@@ -23,6 +24,7 @@ func Setup(mgr ctrl.Manager, o controller.Options) error {
 	for _, setup := range []func(ctrl.Manager, controller.Options) error{
 		agent.Setup,
 		environment.Setup,
+		memory.Setup,
 		memorystore.Setup,
 		skill.Setup,
 		vault.Setup,
@@ -42,6 +44,7 @@ func SetupGated(mgr ctrl.Manager, o controller.Options) error {
 	for _, setup := range []func(ctrl.Manager, controller.Options) error{
 		agent.SetupGated,
 		environment.SetupGated,
+		memory.SetupGated,
 		memorystore.SetupGated,
 		skill.SetupGated,
 		vault.SetupGated,
@@ -60,6 +63,7 @@ func SetupWebhookWithManager(mgr ctrl.Manager) error {
 	for _, setup := range []func(ctrl.Manager) error{
 		agent.SetupWebhookWithManager,
 		environment.SetupWebhookWithManager,
+		memory.SetupWebhookWithManager,
 		memorystore.SetupWebhookWithManager,
 		skill.SetupWebhookWithManager,
 		vault.SetupWebhookWithManager,

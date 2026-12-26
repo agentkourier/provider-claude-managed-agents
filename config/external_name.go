@@ -21,6 +21,7 @@ var idParameters = map[string]string{
 	"anthropic_beta_vault_credential": "credential_id",
 	"anthropic_beta_skill":            "skill_id",
 	"anthropic_beta_memory_store":     "memory_store_id",
+	"anthropic_beta_memory":           "memory_id",
 }
 
 // fromProvider is IdentifierFromProvider, plus: before the first create the
@@ -52,9 +53,10 @@ func missingID(idParam string) func([]*tfprotov6.Diagnostic) bool {
 }
 
 // ExternalNameConfigs contains all external name configurations for this
-// provider. Every ID is assigned by the API. The vault credential's external
-// name is the credential ID alone: Upjet's framework client never calls
-// ImportResourceState, and vault_id comes from spec.forProvider.
+// provider. Every ID is assigned by the API. A nested resource's external name
+// is its own ID alone (credential_id for VaultCredential, memory_id for
+// Memory): Upjet's framework client never calls ImportResourceState, and the
+// parent ID comes from spec.forProvider.
 var ExternalNameConfigs = externalNameConfigs()
 
 func externalNameConfigs() map[string]config.ExternalName {

@@ -12,6 +12,50 @@ import (
 	client "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// ResolveReferences of this Memory.
+func (mg *Memory) ResolveReferences(ctx context.Context, c client.Reader) error {
+	r := reference.NewAPINamespacedResolver(c, mg)
+
+	var rsp reference.NamespacedResolutionResponse
+	var err error
+
+	rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+		CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.MemoryStoreID),
+		Extract:      reference.ExternalName(),
+		Namespace:    mg.GetNamespace(),
+		Reference:    mg.Spec.ForProvider.MemoryStoreIDRef,
+		Selector:     mg.Spec.ForProvider.MemoryStoreIDSelector,
+		To: reference.To{
+			List:    &MemoryStoreList{},
+			Managed: &MemoryStore{},
+		},
+	})
+	if err != nil {
+		return errors.Wrap(err, "mg.Spec.ForProvider.MemoryStoreID")
+	}
+	mg.Spec.ForProvider.MemoryStoreID = reference.ToPtrValue(rsp.ResolvedValue)
+	mg.Spec.ForProvider.MemoryStoreIDRef = rsp.ResolvedReference
+
+	rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+		CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.MemoryStoreID),
+		Extract:      reference.ExternalName(),
+		Namespace:    mg.GetNamespace(),
+		Reference:    mg.Spec.InitProvider.MemoryStoreIDRef,
+		Selector:     mg.Spec.InitProvider.MemoryStoreIDSelector,
+		To: reference.To{
+			List:    &MemoryStoreList{},
+			Managed: &MemoryStore{},
+		},
+	})
+	if err != nil {
+		return errors.Wrap(err, "mg.Spec.InitProvider.MemoryStoreID")
+	}
+	mg.Spec.InitProvider.MemoryStoreID = reference.ToPtrValue(rsp.ResolvedValue)
+	mg.Spec.InitProvider.MemoryStoreIDRef = rsp.ResolvedReference
+
+	return nil
+}
+
 // ResolveReferences of this VaultCredential.
 func (mg *VaultCredential) ResolveReferences(ctx context.Context, c client.Reader) error {
 	r := reference.NewAPINamespacedResolver(c, mg)

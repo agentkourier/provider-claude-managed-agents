@@ -40,7 +40,7 @@ func TestAPIReferenceIsUpToDate(t *testing.T) {
 		t.Fatalf("%s is out of date with package/crds/*.yaml; run `go run ./cmd/apidocs`", docPath)
 	}
 
-	// Verify all 9 CRDs are documented.
+	// Verify all 10 CRDs are documented.
 	text := string(got)
 	for _, kind := range []string{
 		"ClusterProviderConfig",
@@ -48,6 +48,7 @@ func TestAPIReferenceIsUpToDate(t *testing.T) {
 		"ProviderConfigUsage",
 		"Agent",
 		"Environment",
+		"Memory",
 		"MemoryStore",
 		"Skill",
 		"Vault",
