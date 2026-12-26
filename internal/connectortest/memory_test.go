@@ -122,3 +122,56 @@ func TestMemoryAdoptThenDelete(t *testing.T) {
 		t.Errorf("memory %s was not deleted", id)
 	}
 }
+
+// TestMemoryPreconditionConflictAndRecovery exercises a Memory update with a
+// matching precondition.content_sha256 (succeeds), a follow-up content edit
+// with the now-stale precondition (refused with 409), and recovery after
+// updating the precondition to the new hash.
+func TestMemoryPreconditionConflictAndRecovery(t *testing.T) {
+	api, url := newFakeAPI(t)
+	storeID, err := api.Seed(fakeapi.MemoryStores, "", map[string]any{"name": "runbooks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const v1, v2, v3 = "v1", "v2", "v3"
+	m := newMemory("guarded", storeID, "/runbooks/guarded.md", v1)
+	h := newMemoryHarness(t, m, url)
+	if got := h.poll(); got != "create" {
+		t.Fatalf("first poll: %s, want create", got)
+	}
+	h.settle(apiWrites{api})
+
+	// Matching precondition succeeds.
+	m.Spec.ForProvider.Content = new(v2)
+	m.Spec.ForProvider.Precondition = &v1alpha1.PreconditionParameters{
+		ContentSha256: &v1alpha1.ContentSha256Parameters{ContentSha256: new(sha256Hex(v1))},
+	}
+	if got := h.poll(); got != "update" {
+		t.Fatalf("poll with matching precondition: %s, want update", got)
+	}
+	h.settle(apiWrites{api})
+
+	// A second content edit while the stale v1 precondition stays set fails with 409.
+	m.Spec.ForProvider.Content = new(v3)
+	ec := h.connect()
+	obs, err := ec.Observe(t.Context(), m)
+	if err != nil {
+		t.Fatalf("Observe() error = %v", err)
+	}
+	if obs.ResourceUpToDate {
+		t.Fatal("Observe() reported up to date after content edit")
+	}
+	if _, err := ec.Update(t.Context(), m); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Fatalf("Update() with stale precondition = %v, want 409 conflict", err)
+	}
+
+	// Updating precondition to sha256(v2) recovers and settles.
+	m.Spec.ForProvider.Precondition.ContentSha256.ContentSha256 = new(sha256Hex(v2))
+	if got := h.poll(); got != "update" {
+		t.Fatalf("poll after refreshing precondition: %s, want update", got)
+	}
+	h.settle(apiWrites{api})
+	if m.Status.AtProvider.ContentSha256 == nil || *m.Status.AtProvider.ContentSha256 != sha256Hex(v3) {
+		t.Errorf("atProvider.contentSha256 = %v, want %s", m.Status.AtProvider.ContentSha256, sha256Hex(v3))
+	}
+}

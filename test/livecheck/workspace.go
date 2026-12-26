@@ -233,12 +233,12 @@ type swept struct {
 }
 
 // sweep archives every live agent, and deletes every environment, vault (and
-// each credential in it), skill and memory store, whose name or display name
-// starts with prefix and a hyphen, archived ones included where the API lists
-// them only on request. It lists first and removes after, kind by kind, so a
-// page is never read while it changes; it goes on past a failure and returns
-// every error joined. It catches what the provider made and never recorded as
-// well as what a check left.
+// each credential in it), skill and memory store (and each memory in it),
+// whose name or display name starts with prefix and a hyphen, archived ones
+// included where the API lists them only on request. It lists first and
+// removes after, kind by kind, so a page is never read while it changes; it
+// goes on past a failure and returns every error joined. It catches what the
+// provider made and never recorded as well as what a check left.
 func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
 	// The run's names are prefix-<what>: the hyphen keeps livecheck-1234abcd
 	// from matching another run's livecheck-1234abcd0.

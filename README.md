@@ -158,8 +158,10 @@ Vault with `kubectl -n default delete vault.managedagents.anthropic.m.agentkouri
 
 On 2026-12-06 the livecheck ([test/livecheck](test/livecheck/README.md)) passed all 49 of its checks against the real
 API, with the `anthropic-beta: managed-agents-2026-04-01` header that Go SDK v2.17.0 sends. The provider ran on the host,
-polling every 15 seconds, against a kind v0.33.0 cluster (Kubernetes v1.37.0) that held the CRDs. For each of the six
-kinds the run created an object and saw no write across three polls, changed one field and saw exactly one update,
+polling every 15 seconds, against a kind v0.33.0 cluster (Kubernetes v1.37.0) that held the CRDs. For each of the
+original six kinds (`Agent`, `Environment`, `Vault`, `VaultCredential`, `Skill`, and `MemoryStore`; `Memory` was added
+later and has not yet been live-checked against the real API) the run created an object and saw no write across three
+polls, changed one field and saw exactly one update,
 adopted the object by its external name, orphaned it and deleted it. It also covered MCP server URLs from a Secret,
 the refusal of undeclared MCP servers, the three credential auth types and their networking, deletion protection, a
 refused forced replacement, and a scan of the resources, events and provider log for the run's secrets. The beta API
@@ -422,7 +424,10 @@ Each resource reports Crossplane's `Ready` and `Synced` conditions; the object's
 
 The provider checks each resource every poll interval (5 minutes by default) and puts back a change made outside it,
 in the Console for example. A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or `vaultIdSelector`, and a
-Memory names its MemoryStore by `memoryStoreId`, `memoryStoreIdRef` or `memoryStoreIdSelector`.
+Memory names its MemoryStore by `memoryStoreId`, `memoryStoreIdRef` or `memoryStoreIdSelector`. Avoid keeping a
+standing `precondition` on a `Memory` resource: upstream resends `precondition` on every update, so once an edit
+succeeds and changes `content_sha256`, the next content edit or drift reconciliation fails with `409 Conflict` until
+the spec updates or removes `precondition`.
 
 ### Exploring CRD fields
 

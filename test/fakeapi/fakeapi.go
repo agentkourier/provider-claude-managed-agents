@@ -567,7 +567,7 @@ func (s *Server) update(rt route, in map[string]any) (map[string]any, error) {
 		if pre, ok := in["precondition"].(map[string]any); ok {
 			if want, ok := pre["content_sha256"].(string); ok && want != "" {
 				if got, _ := o.data["content_sha256"].(string); got != want {
-					return nil, &apiError{http.StatusConflict, "conflict_error",
+					return nil, &apiError{http.StatusConflict, "memory_precondition_failed_error",
 						fmt.Sprintf("memory %s content_sha256 is %s, not %s", rt.id, got, want)}
 				}
 			}
