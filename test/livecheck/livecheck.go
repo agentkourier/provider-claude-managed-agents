@@ -42,6 +42,9 @@ type livecheck struct {
 	// parentVaultMR names the Vault the credential checks put their
 	// credentials in; parentVaultID is its object's ID.
 	parentVaultMR, parentVaultID string
+	// parentAgentMR and parentEnvMR name the Agent and Environment the
+	// deployment checks reference.
+	parentAgentMR, parentEnvMR string
 }
 
 // check is one named check; group is the kind it belongs to, or its own name.
@@ -85,6 +88,11 @@ func (l *livecheck) run(ctx context.Context) (err error) {
 	if l.needsParentVault(checks) {
 		if err := l.makeParentVault(ctx); err != nil {
 			return fmt.Errorf("the credentials' vault: %w", err)
+		}
+	}
+	if l.needsParentAgentAndEnv(checks) {
+		if err := l.makeParentAgentAndEnv(ctx); err != nil {
+			return fmt.Errorf("the deployment's parent resources: %w", err)
 		}
 	}
 	var wg sync.WaitGroup
@@ -192,6 +200,35 @@ func (l *livecheck) makeParentVault(ctx context.Context) error {
 	}
 	id, _, err := l.ready(ctx, mg, kVault, "")
 	l.parentVaultID = id
+	return err
+}
+
+// needsParentAgentAndEnv reports whether a check makes deployments.
+func (l *livecheck) needsParentAgentAndEnv(checks []check) bool {
+	for _, c := range checks {
+		if c.group == string(kDeployment) {
+			return true
+		}
+	}
+	return false
+}
+
+// makeParentAgentAndEnv makes the Agent and Environment the deployment checks use.
+func (l *livecheck) makeParentAgentAndEnv(ctx context.Context) error {
+	l.parentAgentMR = l.prefix + "-parent-agent"
+	agent := l.newAgent(l.parentAgentMR, l.parentAgentMR)
+	if err := l.kube.Create(ctx, agent); err != nil {
+		return fmt.Errorf("create %s: %w", agent.Name, err)
+	}
+	if _, _, err := l.ready(ctx, agent, kAgent, ""); err != nil {
+		return err
+	}
+	l.parentEnvMR = l.prefix + "-parent-environment"
+	env := l.newEnvironment(l.parentEnvMR, l.parentEnvMR)
+	if err := l.kube.Create(ctx, env); err != nil {
+		return fmt.Errorf("create %s: %w", env.Name, err)
+	}
+	_, _, err := l.ready(ctx, env, kEnvironment, "")
 	return err
 }
 

@@ -21,6 +21,7 @@ var idParameters = map[string]string{
 	"anthropic_beta_vault_credential": "credential_id",
 	"anthropic_beta_skill":            "skill_id",
 	"anthropic_beta_memory_store":     "memory_store_id",
+	"anthropic_beta_deployment":       "deployment_id",
 }
 
 // fromProvider is IdentifierFromProvider, plus: before the first create the

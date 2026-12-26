@@ -76,6 +76,10 @@ func TestE2E(t *testing.T) {
 	if kindSelected(fakeapi.Credentials) {
 		parentVaultID = ready(t, create(t, vaultCase.newMR(credentialParent)))
 	}
+	if kindSelected(fakeapi.Deployments) {
+		parentAgentID = ready(t, create(t, agentCase.newMR(deploymentParentAgent)))
+		parentEnvID = ready(t, create(t, environmentCase.newMR(deploymentParentEnv)))
+	}
 	t.Run("parallel", func(t *testing.T) {
 		for _, kc := range kinds {
 			t.Run(kc.name, func(t *testing.T) {

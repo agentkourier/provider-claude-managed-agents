@@ -14,6 +14,7 @@ In the Required column, `Yes*` marks fields enforced on Create and Update by a C
 | [ProviderConfig](#providerconfig) | `anthropic.m.agentkourier.dev/v1beta1` | Namespaced | `providerconfigs` | `crossplane`, `provider`, `anthropic` |
 | [ProviderConfigUsage](#providerconfigusage) | `anthropic.m.agentkourier.dev/v1beta1` | Namespaced | `providerconfigusages` | `crossplane`, `provider`, `anthropic` |
 | [Agent](#agent) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `agents` | `crossplane`, `managed`, `anthropic` |
+| [Deployment](#deployment) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `deployments` | `crossplane`, `managed`, `anthropic` |
 | [Environment](#environment) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `environments` | `crossplane`, `managed`, `anthropic` |
 | [MemoryStore](#memorystore) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `memorystores` | `crossplane`, `managed`, `anthropic` |
 | [Skill](#skill) | `managedagents.anthropic.m.agentkourier.dev/v1alpha1` | Namespaced | `skills` | `crossplane`, `managed`, `anthropic` |
@@ -435,6 +436,274 @@ Agent is the Schema for the Agents API. A Managed Agents agent.
 | `tools[].mcpToolset.mcpServerName` | `string` | No | - | Name of the MCP server. Must match a server name from the mcp_servers array. 1-255 characters. |
 | `updatedAt` | `string` | No | - | A timestamp in RFC 3339 format |
 | `version` | `number` | No | - | The agent's current version. Starts at 1 and increments when the agent is modified. |
+
+## Deployment
+
+Deployment is the Schema for the Deployments API. A deployment is a configured instance of an agent — it binds the agent to everything needed to run it autonomously: an environment, credentials, initial events, and an optional schedule.11 or later.
+
+- **GVK:** `managedagents.anthropic.m.agentkourier.dev/v1alpha1`, Kind `Deployment`
+- **Resource:** `deployments.managedagents.anthropic.m.agentkourier.dev` (singular `deployment`)
+- **Scope:** Namespaced
+- **Categories:** `crossplane`, `managed`, `anthropic`
+- **Validation rules:** `spec.forProvider.agent is a required parameter`; `spec.forProvider.initialEvents is a required parameter`; `spec.forProvider.name is a required parameter`
+
+### Spec
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `forProvider` | `object` | Yes | - | - |
+| `initProvider` | `object` | No | - | THIS IS A BETA FIELD. It will be honored unless the Management Policies feature flag is disabled. InitProvider holds the same fields as ForProvider, with the exception of Identifier and other resource reference fields. The fields that are in InitProvider are merged into ForProvider when the resource is created. The same fields are also added to the terraform ignore_changes hook, to avoid updating them after creation. This is useful for fields that are required on creation, but we do not desire to update them after creation, for example because of an external controller is managing them, like an autoscaler. |
+| `managementPolicies` | `[]string` | No | `["*"]` | THIS IS A BETA FIELD. It is on by default but can be opted out through a Crossplane feature flag. ManagementPolicies specify the array of actions Crossplane is allowed to take on the managed and external resources. See the design doc for more information: https://github.com/crossplane/crossplane/blob/499895a25d1a1a0ba1604944ef98ac7a1a71f197/design/design-doc-observe-only-resources.md?plain=1#L223 and this one: https://github.com/crossplane/crossplane/blob/444267e84783136daa93568b364a5f01228cacbe/design/one-pager-ignore-changes.md |
+| `providerConfigRef` | `object` | No | `{"kind":"ClusterProviderConfig","name":"default"}` | ProviderConfigReference specifies how the provider that will be used to create, observe, update, and delete this managed resource should be configured. |
+| `providerConfigRef.kind` | `string` | Yes | - | Kind of the referenced object. |
+| `providerConfigRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `writeConnectionSecretToRef` | `object` | No | - | WriteConnectionSecretToReference specifies the namespace and name of a Secret to which any connection details for this managed resource should be written. Connection details frequently include the endpoint, username, and password required to connect to the managed resource. |
+| `writeConnectionSecretToRef.name` | `string` | Yes | - | Name of the secret. |
+
+### Spec: forProvider
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `agent` | `object` | Yes* | - | Agent to deploy, given as an agent object with the agent's id and an optional version. The agent must exist and not be archived. |
+| `agent.agent` | `object` | No | - | Agent to deploy, given as an agent object with the agent's id and an optional version. The agent must exist and not be archived. |
+| `agent.agent.id` | `string` | No | - | Unique identifier for this deployment. The `agent` ID. |
+| `agent.agent.idRef` | `object` | No | - | Reference to a Agent in managedagents to populate id. |
+| `agent.agent.idRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `agent.agent.idRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `agent.agent.idRef.policy` | `object` | No | - | Policies for referencing. |
+| `agent.agent.idRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `agent.agent.idRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `agent.agent.idSelector` | `object` | No | - | Selector for a Agent in managedagents to populate id. |
+| `agent.agent.idSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `agent.agent.idSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `agent.agent.idSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `agent.agent.idSelector.policy` | `object` | No | - | Policies for selection. |
+| `agent.agent.idSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `agent.agent.idSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `agent.agent.version` | `number` | No | - | The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or `id` changes. |
+| `betas` | `[]string` | No | - | Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place. |
+| `budget` | `object` | No | - | creation time. Omit to leave sessions uncapped. The deployment agent's model must have a public list price, or the request is rejected; a multiagent roster is re-validated in full when each fire copies the cap, which fails closed the same way. |
+| `budget.limit` | `object` | No | - | - |
+| `budget.limit.maxListCost` | `object` | No | - | Maximum list cost the session may accrue. List price is used regardless of any negotiated discount, so the cap fires at or before the actual charge. |
+| `budget.limit.maxListCost.amount` | `string` | No | - | Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied. |
+| `budget.limit.maxListCost.currency` | `string` | No | - | Uppercase ISO-4217 currency code. `USD` is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced. Available values: "USD". |
+| `description` | `string` | No | - | Description of what the deployment does. |
+| `environmentId` | `string` | No | - | ID of the `environment` defining the container configuration for sessions created from this deployment. |
+| `environmentIdRef` | `object` | No | - | Reference to a Environment in managedagents to populate environmentId. |
+| `environmentIdRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `environmentIdRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `environmentIdRef.policy` | `object` | No | - | Policies for referencing. |
+| `environmentIdRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `environmentIdRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `environmentIdSelector` | `object` | No | - | Selector for a Environment in managedagents to populate environmentId. |
+| `environmentIdSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `environmentIdSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `environmentIdSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `environmentIdSelector.policy` | `object` | No | - | Policies for selection. |
+| `environmentIdSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `environmentIdSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `initialEvents` | `[]object` | Yes* | - | Events to send to each session immediately after creation. At least 1, maximum 50. |
+| `initialEvents[].systemMessage` | `object` | No | - | - |
+| `initialEvents[].systemMessage.content` | `[]object` | No | - | only. |
+| `initialEvents[].systemMessage.content[].text` | `object` | No | - | - |
+| `initialEvents[].systemMessage.content[].text.text` | `string` | No | - | The text content. |
+| `initialEvents[].userDefineOutcome` | `object` | No | - | - |
+| `initialEvents[].userDefineOutcome.description` | `string` | No | - | Description of what the deployment does. What the agent should produce. This is the task specification. |
+| `initialEvents[].userDefineOutcome.maxIterations` | `number` | No | - | Eval→revision cycles before giving up. Default 3, max 20. |
+| `initialEvents[].userDefineOutcome.rubric` | `object` | No | - | How to grade the outcome. Text or file reference. |
+| `initialEvents[].userDefineOutcome.rubric.file` | `object` | No | - | - |
+| `initialEvents[].userDefineOutcome.rubric.file.fileId` | `string` | No | - | ID of the rubric file. |
+| `initialEvents[].userDefineOutcome.rubric.text` | `object` | No | - | - |
+| `initialEvents[].userDefineOutcome.rubric.text.content` | `string` | No | - | only. Rubric content. Plain text or markdown — the grader treats it as freeform text. Maximum 262144 characters. |
+| `initialEvents[].userMessage` | `object` | No | - | - |
+| `initialEvents[].userMessage.content` | `[]object` | No | - | only. |
+| `initialEvents[].userMessage.content[].document` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.context` | `string` | No | - | Additional context about the document for the model. |
+| `initialEvents[].userMessage.content[].document.source` | `object` | No | - | The source of the document data. |
+| `initialEvents[].userMessage.content[].document.source.base64` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.base64.data` | `string` | No | - | Base64-encoded document data. |
+| `initialEvents[].userMessage.content[].document.source.base64.mediaType` | `string` | No | - | MIME type of the document (e.g., "application/pdf"). |
+| `initialEvents[].userMessage.content[].document.source.file` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.file.fileId` | `string` | No | - | ID of the rubric file. ID of a previously uploaded file. |
+| `initialEvents[].userMessage.content[].document.source.text` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.text.data` | `string` | No | - | encoded document data. The plain text content. |
+| `initialEvents[].userMessage.content[].document.source.url` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.url.url` | `string` | No | - | URL of the document to fetch. |
+| `initialEvents[].userMessage.content[].document.title` | `string` | No | - | The title of the document. |
+| `initialEvents[].userMessage.content[].image` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source` | `object` | No | - | The source of the document data. |
+| `initialEvents[].userMessage.content[].image.source.base64` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source.base64.data` | `string` | No | - | encoded document data. Base64-encoded image data. |
+| `initialEvents[].userMessage.content[].image.source.base64.mediaType` | `string` | No | - | MIME type of the document (e.g., "application/pdf"). MIME type of the image (e.g., "image/png", "image/jpeg", "image/gif", "image/webp"). |
+| `initialEvents[].userMessage.content[].image.source.file` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source.file.fileId` | `string` | No | - | ID of the rubric file. ID of a previously uploaded file. |
+| `initialEvents[].userMessage.content[].image.source.url` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source.url.url` | `string` | No | - | URL of the image to fetch. |
+| `initialEvents[].userMessage.content[].text` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].text.text` | `string` | No | - | The text content. |
+| `metadata` | `map[string]string` | No | - | Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars. |
+| `name` | `string` | Yes* | - | Human-readable name for the deployment. |
+| `resources` | `[]object` | No | - | Resources (e.g. repositories, files) to mount into each session's container. Maximum 500. |
+| `resources[].file` | `object` | No | - | - |
+| `resources[].file.fileId` | `string` | No | - | ID of the rubric file. ID of a previously uploaded file. |
+| `resources[].file.mountPath` | `string` | No | - | Mount path in the container. Defaults to `/mnt/session/uploads/<file_id>`. |
+| `resources[].githubRepository` | `object` | No | - | - |
+| `resources[].githubRepository.authorizationTokenWoSecretRef` | `object` | No | - | GitHub authorization token used to clone the repository. Required for private repositories; optional for public ones. |
+| `resources[].githubRepository.authorizationTokenWoSecretRef.key` | `string` | Yes | - | - |
+| `resources[].githubRepository.authorizationTokenWoSecretRef.name` | `string` | Yes | - | Name of the secret. |
+| `resources[].githubRepository.authorizationTokenWoVersion` | `number` | No | - | Set this to any number and change it whenever `authorization_token_wo` changes: a change sends the configured `authorization_token_wo` to the API in place. It is not sent to the API itself. |
+| `resources[].githubRepository.checkout` | `object` | No | - | Branch or commit to check out. Defaults to the repository's default branch. |
+| `resources[].githubRepository.checkout.branch` | `object` | No | - | - |
+| `resources[].githubRepository.checkout.branch.name` | `string` | No | - | readable name for the deployment. Branch name to check out. |
+| `resources[].githubRepository.checkout.commit` | `object` | No | - | - |
+| `resources[].githubRepository.checkout.commit.sha` | `string` | No | - | Full commit SHA to check out. |
+| `resources[].githubRepository.mountPath` | `string` | No | - | Mount path in the container. Defaults to /mnt/session/uploads/<file_id>. Mount path in the container. Defaults to `/workspace/<repo-name>`. |
+| `resources[].githubRepository.url` | `string` | No | - | Github URL of the repository |
+| `resources[].memoryStore` | `object` | No | - | - |
+| `resources[].memoryStore.access` | `string` | No | - | Access mode for the mounted store. Defaults to read_write. read_only mounts the store as a read-only filesystem. Available values: "read_write", "read_only". |
+| `resources[].memoryStore.instructions` | `string` | No | - | Per-attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars. |
+| `resources[].memoryStore.memoryStoreId` | `string` | No | - | The memory store ID (memstore_...). Must belong to the caller's organization and workspace. |
+| `resources[].memoryStore.memoryStoreIdRef` | `object` | No | - | Reference to a MemoryStore in managedagents to populate memoryStoreId. |
+| `resources[].memoryStore.memoryStoreIdRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `resources[].memoryStore.memoryStoreIdRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `resources[].memoryStore.memoryStoreIdRef.policy` | `object` | No | - | Policies for referencing. |
+| `resources[].memoryStore.memoryStoreIdRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `resources[].memoryStore.memoryStoreIdRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `resources[].memoryStore.memoryStoreIdSelector` | `object` | No | - | Selector for a MemoryStore in managedagents to populate memoryStoreId. |
+| `resources[].memoryStore.memoryStoreIdSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `resources[].memoryStore.memoryStoreIdSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `resources[].memoryStore.memoryStoreIdSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `resources[].memoryStore.memoryStoreIdSelector.policy` | `object` | No | - | Policies for selection. |
+| `resources[].memoryStore.memoryStoreIdSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `resources[].memoryStore.memoryStoreIdSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `schedule` | `object` | No | - | Optional recurring cron schedule. When present, the deployment fires automatically. Both expression and timezone are required when schedule is set. |
+| `schedule.cron` | `object` | No | - | - |
+| `schedule.cron.expression` | `string` | No | - | 5-field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily). |
+| `schedule.cron.timezone` | `string` | No | - | Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database. |
+| `vaultIds` | `[]string` | No | - | Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50. |
+| `vaultIdsRefs` | `[]object` | No | - | References to Vault in managedagents to populate vaultIds. |
+| `vaultIdsRefs[].name` | `string` | Yes | - | Name of the referenced object. |
+| `vaultIdsRefs[].namespace` | `string` | No | - | Namespace of the referenced object |
+| `vaultIdsRefs[].policy` | `object` | No | - | Policies for referencing. |
+| `vaultIdsRefs[].policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `vaultIdsRefs[].policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `vaultIdsSelector` | `object` | No | - | Selector for a list of Vault in managedagents to populate vaultIds. |
+| `vaultIdsSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `vaultIdsSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `vaultIdsSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `vaultIdsSelector.policy` | `object` | No | - | Policies for selection. |
+| `vaultIdsSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `vaultIdsSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+
+### Spec: initProvider
+
+`spec.initProvider` accepts the same fields as `spec.forProvider`, merged on creation and ignored on subsequent updates.
+
+### Status
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `atProvider` | `object` | No | - | - |
+| `conditions` | `[]object` | No | - | Conditions of the resource. |
+| `conditions[].lastTransitionTime` | `string (date-time)` | Yes | - | LastTransitionTime is the last time this condition transitioned from one status to another. |
+| `conditions[].message` | `string` | No | - | A Message containing details about this condition's last transition from one status to another, if any. |
+| `conditions[].observedGeneration` | `integer (int64)` | No | - | ObservedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance. |
+| `conditions[].reason` | `string` | Yes | - | A Reason for this condition's last transition from one status to another. |
+| `conditions[].status` | `string` | Yes | - | Status of this condition; is it currently True, False, or Unknown? |
+| `conditions[].type` | `string` | Yes | - | Type of this condition. At most one of each condition type may apply to a resource at any point in time. |
+| `lastHandledReconcileAt` | `string` | No | - | LastHandledReconcileAt holds the value of the most recent reconcile-requested-at annotation token that the controller has processed. Users can compare this to the annotation to determine whether a reconcile request has been handled. |
+| `observedGeneration` | `integer (int64)` | No | - | ObservedGeneration is the latest metadata.generation which resulted in either a ready state, or stalled due to error it can not recover from without human intervention. |
+
+### Status: atProvider
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `agent` | `object` | No | - | Agent to deploy, given as an agent object with the agent's id and an optional version. The agent must exist and not be archived. |
+| `agent.agent` | `object` | No | - | Agent to deploy, given as an agent object with the agent's id and an optional version. The agent must exist and not be archived. |
+| `agent.agent.id` | `string` | No | - | Unique identifier for this deployment. The `agent` ID. |
+| `agent.agent.version` | `number` | No | - | The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or `id` changes. |
+| `archivedAt` | `string` | No | - | Time the deployment was archived. Null if not archived. |
+| `betas` | `[]string` | No | - | Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place. |
+| `budget` | `object` | No | - | creation time. Omit to leave sessions uncapped. The deployment agent's model must have a public list price, or the request is rejected; a multiagent roster is re-validated in full when each fire copies the cap, which fails closed the same way. |
+| `budget.limit` | `object` | No | - | - |
+| `budget.limit.maxListCost` | `object` | No | - | Maximum list cost the session may accrue. List price is used regardless of any negotiated discount, so the cap fires at or before the actual charge. |
+| `budget.limit.maxListCost.amount` | `string` | No | - | Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied. |
+| `budget.limit.maxListCost.currency` | `string` | No | - | Uppercase ISO-4217 currency code. `USD` is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced. Available values: "USD". |
+| `createdAt` | `string` | No | - | Time the deployment was created. |
+| `description` | `string` | No | - | Description of what the deployment does. |
+| `environmentId` | `string` | No | - | ID of the `environment` defining the container configuration for sessions created from this deployment. |
+| `id` | `string` | No | - | Unique identifier for this deployment. |
+| `initialEvents` | `[]object` | No | - | Events to send to each session immediately after creation. At least 1, maximum 50. |
+| `initialEvents[].systemMessage` | `object` | No | - | - |
+| `initialEvents[].systemMessage.content` | `[]object` | No | - | only. |
+| `initialEvents[].systemMessage.content[].text` | `object` | No | - | - |
+| `initialEvents[].systemMessage.content[].text.text` | `string` | No | - | The text content. |
+| `initialEvents[].userDefineOutcome` | `object` | No | - | - |
+| `initialEvents[].userDefineOutcome.description` | `string` | No | - | Description of what the deployment does. What the agent should produce. This is the task specification. |
+| `initialEvents[].userDefineOutcome.maxIterations` | `number` | No | - | Eval→revision cycles before giving up. Default 3, max 20. |
+| `initialEvents[].userDefineOutcome.rubric` | `object` | No | - | How to grade the outcome. Text or file reference. |
+| `initialEvents[].userDefineOutcome.rubric.file` | `object` | No | - | - |
+| `initialEvents[].userDefineOutcome.rubric.file.fileId` | `string` | No | - | ID of the rubric file. |
+| `initialEvents[].userDefineOutcome.rubric.text` | `object` | No | - | - |
+| `initialEvents[].userDefineOutcome.rubric.text.content` | `string` | No | - | only. Rubric content. Plain text or markdown — the grader treats it as freeform text. Maximum 262144 characters. |
+| `initialEvents[].userMessage` | `object` | No | - | - |
+| `initialEvents[].userMessage.content` | `[]object` | No | - | only. |
+| `initialEvents[].userMessage.content[].document` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.context` | `string` | No | - | Additional context about the document for the model. |
+| `initialEvents[].userMessage.content[].document.source` | `object` | No | - | The source of the document data. |
+| `initialEvents[].userMessage.content[].document.source.base64` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.base64.data` | `string` | No | - | Base64-encoded document data. |
+| `initialEvents[].userMessage.content[].document.source.base64.mediaType` | `string` | No | - | MIME type of the document (e.g., "application/pdf"). |
+| `initialEvents[].userMessage.content[].document.source.file` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.file.fileId` | `string` | No | - | ID of the rubric file. ID of a previously uploaded file. |
+| `initialEvents[].userMessage.content[].document.source.text` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.text.data` | `string` | No | - | encoded document data. The plain text content. |
+| `initialEvents[].userMessage.content[].document.source.url` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].document.source.url.url` | `string` | No | - | URL of the document to fetch. |
+| `initialEvents[].userMessage.content[].document.title` | `string` | No | - | The title of the document. |
+| `initialEvents[].userMessage.content[].image` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source` | `object` | No | - | The source of the document data. |
+| `initialEvents[].userMessage.content[].image.source.base64` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source.base64.data` | `string` | No | - | encoded document data. Base64-encoded image data. |
+| `initialEvents[].userMessage.content[].image.source.base64.mediaType` | `string` | No | - | MIME type of the document (e.g., "application/pdf"). MIME type of the image (e.g., "image/png", "image/jpeg", "image/gif", "image/webp"). |
+| `initialEvents[].userMessage.content[].image.source.file` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source.file.fileId` | `string` | No | - | ID of the rubric file. ID of a previously uploaded file. |
+| `initialEvents[].userMessage.content[].image.source.url` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].image.source.url.url` | `string` | No | - | URL of the image to fetch. |
+| `initialEvents[].userMessage.content[].text` | `object` | No | - | - |
+| `initialEvents[].userMessage.content[].text.text` | `string` | No | - | The text content. |
+| `metadata` | `map[string]string` | No | - | Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars. |
+| `name` | `string` | No | - | Human-readable name for the deployment. |
+| `pausedReason` | `object` | No | - | null exactly when status is paused; null otherwise. |
+| `pausedReason.error` | `object` | No | - | - |
+| `pausedReason.error.error` | `string` | No | - | The failed run's error. Available values: "environment_archived_error", "agent_archived_error", "environment_not_found_error", "vault_not_found_error", "file_not_found_error", "session_resource_not_found_error", "workspace_archived_error", "organization_disabled_error", "memory_store_archived_error", "skill_not_found_error", "vault_archived_error", "unknown_error", "self_hosted_resources_unsupported_error", "mcp_egress_blocked_error". |
+| `pausedReason.manual` | `object` | No | - | - |
+| `resources` | `[]object` | No | - | Resources (e.g. repositories, files) to mount into each session's container. Maximum 500. |
+| `resources[].file` | `object` | No | - | - |
+| `resources[].file.fileId` | `string` | No | - | ID of the rubric file. ID of a previously uploaded file. |
+| `resources[].file.mountPath` | `string` | No | - | Mount path in the container. Defaults to `/mnt/session/uploads/<file_id>`. |
+| `resources[].githubRepository` | `object` | No | - | - |
+| `resources[].githubRepository.authorizationTokenWoVersion` | `number` | No | - | Set this to any number and change it whenever `authorization_token_wo` changes: a change sends the configured `authorization_token_wo` to the API in place. It is not sent to the API itself. |
+| `resources[].githubRepository.checkout` | `object` | No | - | Branch or commit to check out. Defaults to the repository's default branch. |
+| `resources[].githubRepository.checkout.branch` | `object` | No | - | - |
+| `resources[].githubRepository.checkout.branch.name` | `string` | No | - | readable name for the deployment. Branch name to check out. |
+| `resources[].githubRepository.checkout.commit` | `object` | No | - | - |
+| `resources[].githubRepository.checkout.commit.sha` | `string` | No | - | Full commit SHA to check out. |
+| `resources[].githubRepository.mountPath` | `string` | No | - | Mount path in the container. Defaults to /mnt/session/uploads/<file_id>. Mount path in the container. Defaults to `/workspace/<repo-name>`. |
+| `resources[].githubRepository.url` | `string` | No | - | Github URL of the repository |
+| `resources[].memoryStore` | `object` | No | - | - |
+| `resources[].memoryStore.access` | `string` | No | - | Access mode for the mounted store. Defaults to read_write. read_only mounts the store as a read-only filesystem. Available values: "read_write", "read_only". |
+| `resources[].memoryStore.instructions` | `string` | No | - | Per-attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars. |
+| `resources[].memoryStore.memoryStoreId` | `string` | No | - | The memory store ID (memstore_...). Must belong to the caller's organization and workspace. |
+| `schedule` | `object` | No | - | Optional recurring cron schedule. When present, the deployment fires automatically. Both expression and timezone are required when schedule is set. |
+| `schedule.cron` | `object` | No | - | - |
+| `schedule.cron.expression` | `string` | No | - | 5-field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily). |
+| `schedule.cron.lastRunAt` | `string` | No | - | Time the most recent scheduled run actually started. Null until one completes; preserved after the deployment is archived. Manual runs do not update this. |
+| `schedule.cron.timezone` | `string` | No | - | Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database. |
+| `schedule.cron.upcomingRunsAt` | `[]string` | No | - | Up to 5 timestamps of upcoming cron occurrences. Non-empty for active and paused deployments (reflects what the schedule would do if unpaused); empty once the deployment is archived (`archived_at` set). Each fire is offset by a small per-schedule jitter, so a run will actually start at or shortly after its listed time. |
+| `status` | `string` | No | - | Computed status of the deployment: `active` or `paused`. Archived deployments report `active` with `archived_at` set. Available values: "active", "paused". |
+| `updatedAt` | `string` | No | - | Time the deployment was last updated. |
+| `vaultIds` | `[]string` | No | - | Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50. |
 
 ## Environment
 

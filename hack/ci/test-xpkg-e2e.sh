@@ -109,7 +109,7 @@ expect pass "install_crossplane installs when chart sha256 matches" "helm upgrad
 expect fail "install_crossplane fails closed on chart sha256 mismatch" "nothing installed" \
   run_chart_check "tampered-chart-bytes" "${BAD_SHA}"
 
-# package_crd_names lists all 9 CRDs from package/crds.
+# package_crd_names lists all 10 CRDs from package/crds.
 count_package_crds() (
   set -euo pipefail
   source_target
@@ -117,7 +117,7 @@ count_package_crds() (
   n=$(package_crd_names | wc -l | tr -d ' ')
   echo "count=${n}"
 )
-expect pass "package_crd_names finds all 9 package CRDs" "count=9" count_package_crds
+expect pass "package_crd_names finds all 10 package CRDs" "count=10" count_package_crds
 
 # Fake kubectl helper for verify_provider_runtime and verify_mr_lifecycle tests.
 run_verify_runtime() (

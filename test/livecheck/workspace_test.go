@@ -62,6 +62,23 @@ func TestSweepRemovesWhatTheRunMade(t *testing.T) {
 
 	add(mine, seed(t, api, fakeapi.Agents, "", map[string]any{"name": prefix + "-agent", "model": "m"}))
 	add(others, seed(t, api, fakeapi.Agents, "", map[string]any{"name": "livecheck-11111111-agent", "model": "m"}))
+	deployFields := func(name string) map[string]any {
+		return map[string]any{
+			"name":           name,
+			"environment_id": "env_fake1",
+			"agent":          map[string]any{"type": "agent", "id": "agent_fake1"},
+			"initial_events": []any{map[string]any{
+				"type":    "user.message",
+				"content": []any{map[string]any{"type": "text", "text": "hello"}},
+			}},
+		}
+	}
+	add(mine, seed(t, api, fakeapi.Deployments, "", deployFields(prefix+"-deployment")))
+	add(others, seed(t, api, fakeapi.Deployments, "", deployFields("livecheck-11111111-deployment")))
+	archivedDeploy := seed(t, api, fakeapi.Deployments, "", deployFields(prefix+"-archived-deployment"))
+	if err := api.Archive(archivedDeploy); err != nil {
+		t.Fatal(err)
+	}
 	add(mine, seed(t, api, fakeapi.Environments, "", map[string]any{"name": prefix + "-environment"}))
 	add(others, seed(t, api, fakeapi.Environments, "", map[string]any{"name": "production"}))
 	add(others, seed(t, api, fakeapi.Environments, "", map[string]any{"name": prefix + "0-environment"}))
@@ -99,7 +116,7 @@ func TestSweepRemovesWhatTheRunMade(t *testing.T) {
 	}
 	// One page per object and one empty page per list at most; more than one
 	// list per kind proves the cursor was followed.
-	if lists <= 6 {
+	if lists <= 7 {
 		t.Errorf("the sweep made %d list requests; with a page size of 1 it must follow next_page", lists)
 	}
 	for id := range mine {
@@ -121,8 +138,12 @@ func TestSweepRemovesWhatTheRunMade(t *testing.T) {
 	if slices.Contains(ids, archived) {
 		t.Error("sweep archived an agent already archived")
 	}
+	if slices.Contains(ids, archivedDeploy) {
+		t.Error("sweep archived a deployment already archived")
+	}
 	for _, r := range api.Requests() {
-		if r.Method == http.MethodPost && r.ID != "" && strings.HasSuffix(r.Path, "/archive") && r.Kind != fakeapi.Agents {
+		if r.Method == http.MethodPost && r.ID != "" && strings.HasSuffix(r.Path, "/archive") &&
+			r.Kind != fakeapi.Agents && r.Kind != fakeapi.Deployments {
 			t.Errorf("sweep archived a %s instead of deleting it: %s", r.Kind, r)
 		}
 	}

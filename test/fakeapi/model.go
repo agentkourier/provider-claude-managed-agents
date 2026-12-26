@@ -9,9 +9,10 @@ import (
 )
 
 // writeOnlyKeys are the body fields the API takes and never returns: a
-// credential's secrets.
+// credential's secrets and a deployment GitHub repository's authorization token.
 var writeOnlyKeys = map[string]bool{
 	"token": true, "access_token": true, "refresh_token": true, "client_secret": true, "secret_value": true,
+	"authorization_token": true,
 }
 
 // sensitiveKeys are the body fields that are returned but must never be
@@ -64,6 +65,19 @@ func applyBody(o *object, in map[string]any, create bool) error {
 		case Agents, Environments, MemoryStores:
 			if s, _ := in["name"].(string); s == "" {
 				return invalid("name: field required")
+			}
+		case Deployments:
+			if s, _ := in["name"].(string); s == "" {
+				return invalid("name: field required")
+			}
+			if s, _ := in["environment_id"].(string); s == "" {
+				return invalid("environment_id: field required")
+			}
+			if in["agent"] == nil {
+				return invalid("agent: field required")
+			}
+			if evs, ok := in["initial_events"].([]any); !ok || len(evs) == 0 {
+				return invalid("initial_events: field required")
 			}
 		case Vaults:
 			if s, _ := in["display_name"].(string); s == "" {
@@ -179,6 +193,31 @@ func fillDefaults(o *object) {
 		credentialDefaults(d["auth"])
 	case MemoryStores:
 		setDefault(d, "description", nil)
+	case Deployments:
+		setDefault(d, "status", "active")
+		setDefault(d, "paused_reason", nil)
+		if d["description"] == nil {
+			d["description"] = ""
+		}
+		for _, k := range []string{"vault_ids", "resources"} {
+			if d[k] == nil {
+				d[k] = []any{}
+			}
+		}
+		for _, k := range []string{"schedule", "budget"} {
+			setDefault(d, k, nil)
+		}
+		if ag, ok := d["agent"].(map[string]any); ok {
+			if ag["version"] == nil {
+				ag["version"] = int64(1)
+			}
+		}
+		if sched, ok := d["schedule"].(map[string]any); ok && sched["type"] == "cron" {
+			setDefault(sched, "last_run_at", nil)
+			if sched["upcoming_runs_at"] == nil {
+				sched["upcoming_runs_at"] = []any{}
+			}
+		}
 	}
 	if d["metadata"] == nil {
 		d["metadata"] = map[string]any{}

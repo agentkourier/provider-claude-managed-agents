@@ -1,0 +1,29 @@
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Deployment
+metadata:
+  annotations:
+    meta.upbound.io/example-id: managedagents/v1alpha1/deployment
+  labels:
+    testing.upbound.io/example-name: example_beta_deployment
+  name: example-beta-deployment
+  namespace: default
+spec:
+  forProvider:
+    agent:
+      agent:
+        idSelector:
+          matchLabels:
+            testing.upbound.io/example-name: example
+    environmentIdSelector:
+      matchLabels:
+        testing.upbound.io/example-name: example
+    initialEvents:
+    - userMessage:
+        content:
+        - text:
+            text: Compile yesterday's orders into report.md.
+    name: Daily order report
+    schedule:
+      cron:
+        expression: 0 9 * * 1-5
+        timezone: America/Los_Angeles

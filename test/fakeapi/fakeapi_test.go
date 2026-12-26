@@ -780,3 +780,127 @@ func TestCredentialEnvironmentVariableNeedsNetworking(t *testing.T) {
 	c.okJSON("POST", path, map[string]any{"auth": map[string]any{"type": "environment_variable", "secret_name": "E",
 		"secret_value": "sv-one", "networking": map[string]any{"type": "unrestricted"}}})
 }
+
+func TestDeploymentLifecycle(t *testing.T) {
+	s, c := newClient(t)
+	body := map[string]any{
+		"name":           "nightly-triage",
+		"environment_id": "env_fake1",
+		"agent":          map[string]any{"type": "agent", "id": "agent_fake1"},
+		"initial_events": []any{
+			map[string]any{
+				"type":    "user.message",
+				"content": []any{map[string]any{"type": "text", "text": "Run triage."}},
+			},
+		},
+	}
+	d := c.okJSON("POST", "/v1/deployments", body)
+	id := d["id"].(string)
+	if !strings.HasPrefix(id, "dpl_fake") || d["type"] != "deployment" {
+		t.Fatalf("new deployment id/type = %v / %v", id, d["type"])
+	}
+	if d["status"] != "active" || d["paused_reason"] != nil || d["archived_at"] != nil || d["description"] != "" {
+		t.Errorf("deployment defaults = %v", d)
+	}
+	if ag := d["agent"].(map[string]any); ag["version"] != 1.0 {
+		t.Errorf("agent.version = %v, want 1", ag["version"])
+	}
+	if v, ok := d["vault_ids"].([]any); !ok || len(v) != 0 {
+		t.Errorf("vault_ids = %v, want []", d["vault_ids"])
+	}
+	if r, ok := d["resources"].([]any); !ok || len(r) != 0 {
+		t.Errorf("resources = %v, want []", d["resources"])
+	}
+	if d["schedule"] != nil || d["budget"] != nil {
+		t.Errorf("schedule/budget = %v / %v, want nil", d["schedule"], d["budget"])
+	}
+
+	u := c.okJSON("POST", "/v1/deployments/"+id, map[string]any{
+		"description": "Nightly triage run",
+		"schedule":    map[string]any{"type": "cron", "expression": "0 9 * * 1-5", "timezone": "UTC"},
+	})
+	if u["description"] != "Nightly triage run" {
+		t.Errorf("updated description = %v", u["description"])
+	}
+	sched := u["schedule"].(map[string]any)
+	if sched["last_run_at"] != nil {
+		t.Errorf("schedule.last_run_at = %v, want nil", sched["last_run_at"])
+	}
+	if runs, ok := sched["upcoming_runs_at"].([]any); !ok || len(runs) != 0 {
+		t.Errorf("schedule.upcoming_runs_at = %v, want []", sched["upcoming_runs_at"])
+	}
+
+	if code, _ := c.json("DELETE", "/v1/deployments/"+id, nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE deployment: status %d, want 405", code)
+	}
+
+	c.okJSON("POST", "/v1/deployments/"+id+"/archive", nil)
+	g := c.okJSON("GET", "/v1/deployments/"+id, nil)
+	if g["archived_at"] == nil {
+		t.Errorf("archived deployment's GET = %v, want archived_at set", g)
+	}
+	if !s.Archived(id) {
+		t.Error("Archived() = false")
+	}
+	listed := c.okJSON("GET", "/v1/deployments", nil)
+	if data := listed["data"].([]any); len(data) != 0 {
+		t.Errorf("list without include_archived = %v, want empty", data)
+	}
+	listedAll := c.okJSON("GET", "/v1/deployments?include_archived=true", nil)
+	if data := listedAll["data"].([]any); len(data) != 1 {
+		t.Errorf("list with include_archived=true = %v, want 1", data)
+	}
+}
+
+func TestDeploymentWriteOnlyAuthorizationToken(t *testing.T) {
+	var logged []string
+	s, c := newClient(t, WithRequestHook(func(r Request) { logged = append(logged, r.String()) }))
+	const tok1, tok2 = "ghp-fake-token-1", "ghp-fake-token-2"
+	d := c.okJSON("POST", "/v1/deployments", map[string]any{
+		"name":           "repo-runner",
+		"environment_id": "env_fake1",
+		"agent":          map[string]any{"type": "agent", "id": "agent_fake1"},
+		"initial_events": []any{
+			map[string]any{
+				"type":    "user.message",
+				"content": []any{map[string]any{"type": "text", "text": "Inspect repo."}},
+			},
+		},
+		"resources": []any{
+			map[string]any{
+				"type":                "github_repository",
+				"url":                 "https://github.com/example/repo",
+				"authorization_token": tok1,
+			},
+		},
+	})
+	id := d["id"].(string)
+	res := d["resources"].([]any)[0].(map[string]any)
+	if res["authorization_token"] != nil {
+		t.Errorf("create response returned authorization_token: %v", res)
+	}
+	if !s.WriteOnlyEquals(id, "resources[0].authorization_token", tok1) {
+		t.Error("WriteOnlyEquals(resources[0].authorization_token) = false after create")
+	}
+	c.okJSON("POST", "/v1/deployments/"+id, map[string]any{
+		"resources": []any{
+			map[string]any{
+				"type":                "github_repository",
+				"url":                 "https://github.com/example/repo",
+				"authorization_token": tok2,
+			},
+		},
+	})
+	if !s.WriteOnlyEquals(id, "resources[0].authorization_token", tok2) {
+		t.Error("WriteOnlyEquals(resources[0].authorization_token) = false after update")
+	}
+	reqs := s.Requests()
+	if reqs[0].Fields["resources[0].authorization_token"] != Set {
+		t.Errorf("create fields = %v, want resources[0].authorization_token <set>", reqs[0].Fields)
+	}
+	for _, l := range logged {
+		if strings.Contains(l, "ghp-fake-token") {
+			t.Errorf("log line holds authorization token: %s", l)
+		}
+	}
+}

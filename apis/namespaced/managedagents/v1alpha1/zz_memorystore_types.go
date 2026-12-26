@@ -12,7 +12,7 @@ import (
 	v2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 )
 
-type MemoryStoreInitParameters struct {
+type MemoryStoreInitParameters_2 struct {
 
 	// beta header, in addition to agent-memory-2026-07-22 (always sent) and the provider's betas. Changing only this list updates the resource in place.
 	// Values to send in the `anthropic-beta` header, in addition to `agent-memory-2026-07-22` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
@@ -41,7 +41,7 @@ type MemoryStoreInitParameters struct {
 	Name *string `json:"name,omitempty" tf:"name,omitempty"`
 }
 
-type MemoryStoreObservation struct {
+type MemoryStoreObservation_2 struct {
 
 	// (String) When the memory store was archived, in RFC 3339, or null if it hasn't been.
 	// When the memory store was archived, in RFC 3339, or `null` if it hasn't been.
@@ -91,7 +91,7 @@ type MemoryStoreObservation struct {
 	UpdatedAt *string `json:"updatedAt,omitempty" tf:"updated_at,omitempty"`
 }
 
-type MemoryStoreParameters struct {
+type MemoryStoreParameters_2 struct {
 
 	// beta header, in addition to agent-memory-2026-07-22 (always sent) and the provider's betas. Changing only this list updates the resource in place.
 	// Values to send in the `anthropic-beta` header, in addition to `agent-memory-2026-07-22` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
@@ -128,7 +128,7 @@ type MemoryStoreParameters struct {
 // MemoryStoreSpec defines the desired state of MemoryStore
 type MemoryStoreSpec struct {
 	v2.ManagedResourceSpec `json:",inline"`
-	ForProvider            MemoryStoreParameters `json:"forProvider"`
+	ForProvider            MemoryStoreParameters_2 `json:"forProvider"`
 	// THIS IS A BETA FIELD. It will be honored
 	// unless the Management Policies feature flag is disabled.
 	// InitProvider holds the same fields as ForProvider, with the exception
@@ -139,13 +139,13 @@ type MemoryStoreSpec struct {
 	// required on creation, but we do not desire to update them after creation,
 	// for example because of an external controller is managing them, like an
 	// autoscaler.
-	InitProvider MemoryStoreInitParameters `json:"initProvider,omitempty"`
+	InitProvider MemoryStoreInitParameters_2 `json:"initProvider,omitempty"`
 }
 
 // MemoryStoreStatus defines the observed state of MemoryStore.
 type MemoryStoreStatus struct {
 	v2.ManagedResourceStatus `json:",inline"`
-	AtProvider               MemoryStoreObservation `json:"atProvider,omitempty"`
+	AtProvider               MemoryStoreObservation_2 `json:"atProvider,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -9,6 +9,9 @@ package v1alpha1
 func (tr *Agent) Hub() {}
 
 // Hub marks this type as a conversion hub.
+func (tr *Deployment) Hub() {}
+
+// Hub marks this type as a conversion hub.
 func (tr *Environment) Hub() {}
 
 // Hub marks this type as a conversion hub.

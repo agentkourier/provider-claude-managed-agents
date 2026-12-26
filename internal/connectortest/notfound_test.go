@@ -68,7 +68,7 @@ func TestEmptyIDReadsAsNotFound(t *testing.T) {
 	// Observe plans after Read, and upstream refuses a plan for a skill with
 	// no SKILL.md.
 	skill := named(&v1alpha1.Skill{})
-	skill.Spec.ForProvider.File = []v1alpha1.FileParameters{{Path: new("triage/SKILL.md"), Content: new("---\nname: triage\ndescription: Triage.\n---\n")}}
+	skill.Spec.ForProvider.File = []v1alpha1.SkillFileParameters{{Path: new("triage/SKILL.md"), Content: new("---\nname: triage\ndescription: Triage.\n---\n")}}
 
 	for _, tc := range []struct {
 		tfName string
@@ -76,6 +76,7 @@ func TestEmptyIDReadsAsNotFound(t *testing.T) {
 		want   string
 	}{
 		{"anthropic_beta_agent", named(&v1alpha1.Agent{}), "missing required agent_id parameter"},
+		{"anthropic_beta_deployment", named(&v1alpha1.Deployment{}), "missing required deployment_id parameter"},
 		{"anthropic_beta_environment", named(&v1alpha1.Environment{}), "missing required environment_id parameter"},
 		{"anthropic_beta_vault", named(&v1alpha1.Vault{}), "missing required vault_id parameter"},
 		{"anthropic_beta_vault_credential", vc, "missing required credential_id parameter"},
