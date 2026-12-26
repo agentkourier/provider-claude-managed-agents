@@ -158,8 +158,10 @@ Vault with `kubectl -n default delete vault.managedagents.anthropic.m.agentkouri
 
 On 2026-12-06 the livecheck ([test/livecheck](test/livecheck/README.md)) passed all 49 of its checks against the real
 API, with the `anthropic-beta: managed-agents-2026-04-01` header that Go SDK v2.17.0 sends. The provider ran on the host,
-polling every 15 seconds, against a kind v0.33.0 cluster (Kubernetes v1.37.0) that held the CRDs. For each of the six
-kinds the run created an object and saw no write across three polls, changed one field and saw exactly one update,
+polling every 15 seconds, against a kind v0.33.0 cluster (Kubernetes v1.37.0) that held the CRDs. For each of the
+original six kinds (`Agent`, `Environment`, `Vault`, `VaultCredential`, `Skill`, and `MemoryStore`; `Deployment` was
+added later and has not yet been live-checked against the real API) the run created an object and saw no write across
+three polls, changed one field and saw exactly one update,
 adopted the object by its external name, orphaned it and deleted it. It also covered MCP server URLs from a Secret,
 the refusal of undeclared MCP servers, the three credential auth types and their networking, deletion protection, a
 refused forced replacement, and a scan of the resources, events and provider log for the run's secrets. The beta API
@@ -421,10 +423,14 @@ Each resource reports Crossplane's `Ready` and `Synced` conditions; the object's
 `Synced=False`.
 
 The provider checks each resource every poll interval (5 minutes by default) and puts back a change made outside it,
-in the Console for example. A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or `vaultIdSelector`. A
-Deployment names its Agent (`agent.agent.id`, `idRef` or `idSelector`), Environment (`environmentId`, `environmentIdRef`
-or `environmentIdSelector`), Vaults (`vaultIds`, `vaultIdsRefs` or `vaultIdsSelector`), and mounted MemoryStores
-(`resources[].memoryStore.memoryStoreId`, `memoryStoreIdRef` or `memoryStoreIdSelector`).
+in the Console for example (computed fields such as a Deployment's `status`—`active` or `paused`—are observed only, so
+pausing a Deployment in the Console is not reverted). A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or
+`vaultIdSelector`. A Deployment names its Agent (`agent.agent.id`, `idRef` or `idSelector`), Environment
+(`environmentId`, `environmentIdRef` or `environmentIdSelector`), Vaults (`vaultIds`, `vaultIdsRefs` or
+`vaultIdsSelector`), and mounted MemoryStores (`resources[].memoryStore.memoryStoreId`, `memoryStoreIdRef` or
+`memoryStoreIdSelector`). When `agent.agent.version` is omitted on a Deployment, upstream pins the agent's latest
+version at create time or when `agent.agent.id` changes; later edits to the `Agent` resource do not advance the pinned
+version automatically.
 
 ### Exploring CRD fields
 
@@ -473,7 +479,8 @@ authorization token) is sent to the API but never read back,
 so the provider cannot see when it changes. Changing the Secret alone sends nothing. To rotate, put the new value in
 the Secret and change the field's version companion: `tokenWoVersion`, `accessTokenWoVersion`,
 `refreshTokenWoVersion`, `clientSecretWoVersion`, `secretValueWoVersion` or `authorizationTokenWoVersion`. The next
-reconcile makes one update that carries the Secret's current value.
+reconcile makes one update that carries the Secret's current value (for a Deployment, any update to another field also
+replaces `resources` whole and sends the Secret's current GitHub token).
 
 ### Adopting an existing object
 
@@ -485,6 +492,12 @@ creating one.
   out of the spec are kept. Values the spec declares differently from the object are written on the next reconcile,
   as any change would be. A VaultCredential whose `auth` is in `spec.forProvider` makes one update on adoption even
   when nothing differs: its write-only values cannot be read, so the update sends the Secret's values.
+- **Deployment `resources`.** Upstream replaces a Deployment's `resources` list whole on every update, and a
+  `githubRepository` entry can carry a write-only `authorizationTokenWoSecretRef` that late initialization cannot
+  populate. Late initialization therefore skips `resources`: adopting a Deployment that already holds `resources`
+  without declaring them in `spec.forProvider` is refused with `Synced=False` (`refusing to late-initialize`) before
+  any write, and declaring a `githubRepository` `authorizationTokenWoSecretRef` in `spec.initProvider.resources` is
+  refused so a later update cannot drop the token.
 - **VaultCredential.** Its external name is the credential's ID alone; its vault comes from the spec (`vaultId`,
   `vaultIdRef` or `vaultIdSelector`).
 - **Skill.** An adopted skill is taken over at its live version: its declared files are not published on adoption,

@@ -426,6 +426,7 @@ func notSentOnUpdate(t *testing.T, s fwschema.Schema, path []string) string {
 	t.Helper()
 	attrs := s.Attributes
 	var a fwschema.Attribute
+	underList := false
 	for i, name := range path {
 		var ok bool
 		if a, ok = attrs[name]; !ok {
@@ -435,14 +436,20 @@ func notSentOnUpdate(t *testing.T, s fwschema.Schema, path []string) string {
 		case fwschema.SingleNestedAttribute:
 			attrs = n.Attributes
 		case fwschema.ListNestedAttribute:
+			underList = true
 			attrs = n.NestedObject.Attributes
 		case fwschema.SetNestedAttribute:
+			underList = true
 			attrs = n.NestedObject.Attributes
 		case fwschema.MapNestedAttribute:
 			attrs = n.NestedObject.Attributes
 		}
 	}
-	if a.IsWriteOnly() {
+	// A write-only attribute inside a list (such as Deployment's
+	// resources[].github_repository.authorization_token_wo) is resent whenever
+	// the parent list is replaced on update, so it is NOT exempt from late-init
+	// protection.
+	if a.IsWriteOnly() && !underList {
 		return "write-only"
 	}
 	sa, ok := a.(fwschema.StringAttribute)

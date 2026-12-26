@@ -826,8 +826,8 @@ func TestDeploymentLifecycle(t *testing.T) {
 	if sched["last_run_at"] != nil {
 		t.Errorf("schedule.last_run_at = %v, want nil", sched["last_run_at"])
 	}
-	if runs, ok := sched["upcoming_runs_at"].([]any); !ok || len(runs) != 0 {
-		t.Errorf("schedule.upcoming_runs_at = %v, want []", sched["upcoming_runs_at"])
+	if runs, ok := sched["upcoming_runs_at"].([]any); !ok || len(runs) == 0 {
+		t.Errorf("schedule.upcoming_runs_at = %v, want non-empty list", sched["upcoming_runs_at"])
 	}
 
 	if code, _ := c.json("DELETE", "/v1/deployments/"+id, nil); code != http.StatusMethodNotAllowed {

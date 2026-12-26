@@ -1,5 +1,6 @@
 # A scheduled deployment that binds example-agent, example-environment, and example-vault together with an initial user
 # message and a cron schedule. Cross-resource references resolve each object's API ID once those resources are ready.
+# Note: schedule.cron starts recurring billable sessions automatically; omit schedule for a manual-only deployment.
 apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
 kind: Deployment
 metadata:

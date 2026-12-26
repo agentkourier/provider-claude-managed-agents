@@ -195,7 +195,7 @@ func TestLateInitIgnores(t *testing.T) {
 		"anthropic_beta_skill":            {"deletion_protection"},
 		"anthropic_beta_memory_store":     {"deletion_protection"},
 		"anthropic_beta_vault_credential": {"auth"},
-		"anthropic_beta_deployment":       {},
+		"anthropic_beta_deployment":       {"resources"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := slices.Sorted(slices.Values(pc.Resources[name].LateInitializer.IgnoredFields))

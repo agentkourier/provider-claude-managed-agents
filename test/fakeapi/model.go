@@ -6,6 +6,7 @@ package fakeapi
 import (
 	"fmt"
 	"maps"
+	"strings"
 )
 
 // writeOnlyKeys are the body fields the API takes and never returns: a
@@ -55,6 +56,18 @@ func join(path, k string) string {
 // stored ones, as the API keeps what an update leaves out: config one level
 // deep, auth at every level (see mergeVariant).
 func applyBody(o *object, in map[string]any, create bool) error {
+	// Deployments replace the resources list whole on update: clear any
+	// stored write-only resource tokens whenever a body sets resources so an
+	// update that omits a token clears it instead of silently preserving it.
+	if o.kind == Deployments {
+		if _, hasResources := in["resources"]; hasResources {
+			for k := range o.writeOnly {
+				if strings.HasPrefix(k, "resources[") {
+					delete(o.writeOnly, k)
+				}
+			}
+		}
+	}
 	wo := map[string]string{}
 	stripWriteOnly(in, "", wo)
 	for k, v := range wo {
@@ -214,8 +227,13 @@ func fillDefaults(o *object) {
 		}
 		if sched, ok := d["schedule"].(map[string]any); ok && sched["type"] == "cron" {
 			setDefault(sched, "last_run_at", nil)
-			if sched["upcoming_runs_at"] == nil {
+			if d["archived_at"] != nil {
 				sched["upcoming_runs_at"] = []any{}
+			} else if sched["upcoming_runs_at"] == nil {
+				sched["upcoming_runs_at"] = []any{
+					"2027-01-01T09:00:00Z",
+					"2027-01-02T09:00:00Z",
+				}
 			}
 		}
 	}
