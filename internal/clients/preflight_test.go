@@ -471,6 +471,17 @@ func TestCheckCredentialAuth(t *testing.T) {
 			}},
 		},
 		{
+			name: "environmentVariable secretName in forProvider and secretValueWoSecretRef only in initProvider: allowed before create, refused after",
+			forAuth: &v1alpha1.AuthParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableParameters{
+				SecretName: new("API_KEY"),
+				Networking: unrestrictedFor,
+			}},
+			initAuth: &v1alpha1.AuthInitParameters{EnvironmentVariable: &v1alpha1.EnvironmentVariableInitParameters{
+				SecretValueWoSecretRef: valRef,
+			}},
+			after: "spec.forProvider.auth.environmentVariable omits secretValueWoSecretRef",
+		},
+		{
 			name: "skipped when being deleted",
 			forAuth: &v1alpha1.AuthParameters{
 				StaticBearer: &v1alpha1.StaticBearerParameters{},

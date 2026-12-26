@@ -217,6 +217,9 @@ func checkAgentWebTools(a *v1alpha1.Agent) error {
 			}
 		}
 	}
+	// Check initProvider tools on their own too (including elements past the
+	// end of spec.forProvider.tools, which err on the safe side if the list
+	// later shrinks or is recreated from initProvider).
 	for i, tool := range a.Spec.InitProvider.Tools {
 		if tool.AgentToolset20260401 == nil {
 			continue
@@ -269,10 +272,10 @@ func checkAgentWebTools(a *v1alpha1.Agent) error {
 
 func checkWebDomains(prefix, path string, allowed, blocked []*string) error {
 	if allowed != nil && len(allowed) == 0 {
-		return fmt.Errorf("%s%s.allowedDomains is an empty list; omit the field instead of setting an empty list", prefix, path)
+		return fmt.Errorf("%s%s.allowedDomains is an empty list, which is omitted on serialization and would leave no domain restriction; list at least one domain or remove the field intentionally", prefix, path)
 	}
 	if blocked != nil && len(blocked) == 0 {
-		return fmt.Errorf("%s%s.blockedDomains is an empty list; omit the field instead of setting an empty list", prefix, path)
+		return fmt.Errorf("%s%s.blockedDomains is an empty list, which is omitted on serialization and would leave no domain restriction; list at least one domain or remove the field intentionally", prefix, path)
 	}
 	if allowed != nil && blocked != nil {
 		return fmt.Errorf("%s%s sets both allowedDomains and blockedDomains; nothing is sent until at most one is set", prefix, path)
@@ -333,11 +336,11 @@ func checkCredentialAuth(mg resource.Managed) error {
 		}
 	}
 	if len(forVariants) > 1 {
-		return fmt.Errorf("%s%s sets more than one auth variant (%s); nothing is sent until exactly one is set",
+		return fmt.Errorf("%s%s sets more than one auth variant (%s); nothing is sent until at most one is set",
 			prefix, forField, strings.Join(forVariants, ", "))
 	}
 	if len(initVariants) > 1 {
-		return fmt.Errorf("%s%s sets more than one auth variant (%s); nothing is sent until exactly one is set",
+		return fmt.Errorf("%s%s sets more than one auth variant (%s); nothing is sent until at most one is set",
 			prefix, initField, strings.Join(initVariants, ", "))
 	}
 	if len(forVariants) == 1 && len(initVariants) == 1 && forVariants[0] != initVariants[0] {
@@ -362,8 +365,12 @@ func checkCredentialAuth(mg resource.Managed) error {
 
 	hasName := (forEnv != nil && forEnv.SecretName != nil && *forEnv.SecretName != "") ||
 		(initEnv != nil && initEnv.SecretName != nil && *initEnv.SecretName != "")
+	// After the object exists, Upjet takes initProvider-only paths from state
+	// and never sends initProvider's write-only secret reference (matching
+	// secretRefs). Require secretValueWoSecretRef in spec.forProvider once
+	// created when spec.forProvider declares environmentVariable.
 	hasValue := (forEnv != nil && forEnv.SecretValueWoSecretRef != nil) ||
-		(initEnv != nil && initEnv.SecretValueWoSecretRef != nil)
+		(!created(c) && initEnv != nil && initEnv.SecretValueWoSecretRef != nil)
 	if hasName && hasValue {
 		return nil
 	}

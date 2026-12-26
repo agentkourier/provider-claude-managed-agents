@@ -368,6 +368,63 @@ func TestAgentGovernancePolicyCEL(t *testing.T) {
 			wantAllowed: true,
 		},
 		{
+			name: "update-late-init-empty-multiagent20261001-with-disabled-initProvider-allowed",
+			ns:   makeNS(nil),
+			// Real provider late-init shape: multiagent20261001 switches are
+			// ignored by late-init, so forProvider gets an empty
+			// multiagent20261001: {} while initProvider holds the disabled switches.
+			object: makeAgent(m26(map[string]any{}), m26(map[string]any{
+				"subagents": map[string]any{"disabled": map[string]any{}},
+				"workflows": map[string]any{"disabled": map[string]any{}},
+			}), ""),
+			oldObject: makeAgent(map[string]any{}, m26(map[string]any{
+				"subagents": map[string]any{"disabled": map[string]any{}},
+				"workflows": map[string]any{"disabled": map[string]any{}},
+			}), ""),
+			wantAllowed: true,
+		},
+		{
+			name: "update-adoption-late-init-empty-multiagent20261001-with-disabled-atProvider-allowed",
+			ns:   makeNS(nil),
+			object: func() map[string]any {
+				a := makeAgent(m26(map[string]any{}), nil, "")
+				a["status"] = map[string]any{
+					"atProvider": m26(map[string]any{
+						"subagents": map[string]any{"disabled": map[string]any{}},
+						"workflows": map[string]any{"enabled": map[string]any{"inlineAgents": "disabled"}},
+					}),
+				}
+				return a
+			}(),
+			oldObject:   makeAgent(map[string]any{}, nil, ""),
+			wantAllowed: true,
+		},
+		{
+			name: "update-adoption-late-init-empty-multiagent20261001-with-inline-enabled-atProvider-denied",
+			ns:   makeNS(nil),
+			object: func() map[string]any {
+				a := makeAgent(m26(map[string]any{}), nil, "")
+				a["status"] = map[string]any{
+					"atProvider": m26(map[string]any{
+						"subagents": map[string]any{"enabled": map[string]any{"inlineAgents": "enabled"}},
+						"workflows": map[string]any{"disabled": map[string]any{}},
+					}),
+				}
+				return a
+			}(),
+			oldObject:   makeAgent(map[string]any{}, nil, ""),
+			wantAllowed: false,
+			wantMsgSub:  []string{"subagents"},
+		},
+		{
+			name:        "update-adding-empty-multiagent20261001-without-atProvider-denied",
+			ns:          makeNS(nil),
+			object:      makeAgent(m26(map[string]any{}), nil, ""),
+			oldObject:   makeAgent(map[string]any{}, nil, ""),
+			wantAllowed: false,
+			wantMsgSub:  []string{"subagents", "workflows"},
+		},
+		{
 			name: "update-late-init-copying-initProvider-inline-to-forProvider-allowed",
 			ns:   makeNS(nil),
 			object: makeAgent(m26(map[string]any{
@@ -481,6 +538,13 @@ func TestAgentGovernancePolicyCEL(t *testing.T) {
 			ns:          makeNS(nil),
 			object:      makeAgent(map[string]any{"model": map[string]any{"speed": "fast"}}, map[string]any{"model": map[string]any{"speed": "fast"}}, ""),
 			oldObject:   makeAgent(map[string]any{}, map[string]any{"model": map[string]any{"speed": "fast"}}, ""),
+			wantAllowed: true,
+		},
+		{
+			name:        "update-late-init-filling-standard-speed-when-namespace-allows-only-fast-allowed",
+			ns:          makeNS(map[string]any{"managedagents.agentkourier.dev/allowed-model-speeds": "fast"}),
+			object:      makeAgent(map[string]any{"model": map[string]any{"id": "claude-sonnet-4-5", "speed": "standard"}}, nil, ""),
+			oldObject:   makeAgent(map[string]any{"model": map[string]any{"id": "claude-sonnet-4-5"}}, nil, ""),
 			wantAllowed: true,
 		},
 	}

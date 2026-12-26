@@ -254,10 +254,17 @@ func (l *livecheck) agentMultiagent(ctx context.Context) {
 			if err != nil {
 				return err
 			}
-			if obj["multiagent"] == nil {
+			ma, ok := obj["multiagent"].(map[string]any)
+			if !ok || ma == nil {
 				return errors.New("the API returned no multiagent block")
 			}
-			l.rep.note("agent multiagent_20261001, as returned", "%s", l.shape(obj["multiagent"]))
+			for _, sw := range []string{"subagents", "workflows"} {
+				m, _ := ma[sw].(map[string]any)
+				if m == nil || m["inline_agents"] != "disabled" {
+					return fmt.Errorf("multiagent.%s = %s, want inline_agents=disabled", sw, l.shape(ma[sw]))
+				}
+			}
+			l.rep.note("agent multiagent_20261001, as returned", "%s", l.shape(ma))
 			return nil
 		}},
 		{"delete", func(ctx context.Context) error {
