@@ -53,7 +53,7 @@ jobs_json() {
     jq -s '{jobs: .}'
 }
 
-CI_OK=(lint=success generate-check=success test=success build=success e2e=success xpkg-e2e=success)
+CI_OK=(lint=success generate-check=success test=success build=success e2e=success 'xpkg-e2e (2.0.8)=success' 'xpkg-e2e (2.5.0)=success')
 SECURITY_OK=(govulncheck=success gitleaks=success 'trivy (linux-amd64)=success' 'trivy (linux-arm64)=success')
 
 # fixture NAME: a directory with both workflows green; the caller then breaks one thing in it.
@@ -93,8 +93,12 @@ d=$(fixture success)
 expect pass "both workflows green" "ok: security.yml run 200" ci "${d}"
 
 d=$(fixture missing-job)
-jobs_json lint=success generate-check=success test=success build=success xpkg-e2e=success >"${d}/jobs-100.json"
+jobs_json lint=success generate-check=success test=success build=success 'xpkg-e2e (2.0.8)=success' 'xpkg-e2e (2.5.0)=success' >"${d}/jobs-100.json"
 expect fail "a required job is missing" "required job 'e2e' is missing" ci "${d}"
+
+d=$(fixture missing-xpkg-floor)
+jobs_json lint=success generate-check=success test=success build=success e2e=success 'xpkg-e2e (2.5.0)=success' >"${d}/jobs-100.json"
+expect fail "a required xpkg-e2e matrix leg is missing" "required job 'xpkg-e2e (2.0.8)' is missing" ci "${d}"
 
 d=$(fixture failed-job)
 jobs_json "${SECURITY_OK[@]:0:3}" 'trivy (linux-arm64)=failure' >"${d}/jobs-200.json"

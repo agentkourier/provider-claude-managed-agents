@@ -25,9 +25,9 @@ This provider is unofficial, wraps Anthropic's public beta Managed Agents API, a
 
 ### Prerequisites
 
-- A Kubernetes cluster with Crossplane `>=v2.0.0` installed (package metadata declares `>=v2.0.0`, and full package
-  installation has been tested on Crossplane `2.5.0`; Kubernetes 1.30 or later is required if you also use the optional
-  [model admission policy](#bounding-an-agents-model-at-admission)).
+- A Kubernetes cluster with Crossplane `>=v2.0.0` installed (package metadata declares `>=v2.0.0`, and CI tests full
+  package installation on Crossplane `2.0.8` and `2.5.0`; Kubernetes 1.30 or later is required if you also use the
+  optional [model admission policy](#bounding-an-agents-model-at-admission)).
 - `kubectl` configured for your cluster (and optionally `crane` if you want to cross-check a release digest from the
   command line).
 - An Anthropic workspace API key (`sk-ant-api...`) from the Anthropic Console. Admin keys (`sk-ant-admin...`) and
@@ -776,19 +776,18 @@ Before `v1.0.0`, regenerating against a newer upstream Terraform provider can in
 Review the [GitHub Releases](https://github.com/agentkourier/provider-claude-managed-agents/releases) notes (which group
 `breaking-change` pull requests) before updating `spec.package`, and install by digest so rolling back is a single edit
 to the previous release digest (see [RELEASING.md](RELEASING.md#roll-back)). The package metadata declares Crossplane
-`>=v2.0.0`; full package installation has been exercised on Crossplane `2.5.0`.
+`>=v2.0.0`, and CI tests full package installation on Crossplane `2.0.8` and `2.5.0`.
 
-`go.mod` carries three non-release or fork pins, each with an explicit exit criterion:
+`crossplane-runtime/v2` uses the stable `v2.5.1` release. `go.mod` carries two remaining non-release or fork pins, each
+with an exit criterion:
 
-- **`crossplane-runtime/v2`** (`v2.5.0-rc.0.0.20260908074656-9b2fb6b1d1ff`): verify commit `9b2fb6b` is included in a
-  tagged release (such as `v2.5.0` or newer) and move to that tag.
 - **`upjet/v2`** (`main` commit `458b2e0`, pinned for the `pkg/controller/nofork_store.go` fix that protects tracker
   state from being overwritten during state reconstruction): move to the first tagged `upjet/v2` release that includes
   commit `458b2e0`.
-- **`agentkourier/terraform-provider-anthropic`** (`v0.1.0-xp.1` `replace` fork, needed only because upstream keeps its
-  provider constructor in an `internal` package): drop the fork and `replace` directive once upstream exports its
-  constructor. Until then, each upstream release or security fix requires cutting a matching `vX.Y.Z-xp.N` fork tag and
-  running `make generate`.
+- **`agentkourier/terraform-provider-anthropic`** (`v0.1.0-xp.1` `replace` fork, needed only because upstream still keeps
+  its provider constructor under `internal/`, including in `v0.5.1`): drop the fork and `replace` directive once
+  upstream exports its constructor. Until then, each upstream release or security fix requires cutting a matching
+  `vX.Y.Z-xp.N` fork tag and running `make generate`.
 
 ## Known gaps
 
