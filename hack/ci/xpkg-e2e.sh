@@ -17,9 +17,10 @@
 #     duplicate resources created.
 #
 # Tested Crossplane version: by default this reads the pinned Crossplane chart version, chart sha256, Crossplane image
-# digest, kind node image digest, and registry image digest from hack/demo.sh (currently Crossplane v2.5.0; note that
-# package/crossplane.yaml declares >=v2.0.0) and the distroless base image digest from Dockerfile, so pins cannot drift.
-# Set CROSSPLANE_CHART_VERSION, CROSSPLANE_CHART_SHA256, and CROSSPLANE_IMAGE together to test another pinned release.
+# digest, kind node image digest, and registry image digest from hack/demo.sh (currently Crossplane v2.5.0) and the
+# distroless base image digest from Dockerfile, so pins cannot drift. Set CROSSPLANE_CHART_VERSION,
+# CROSSPLANE_CHART_SHA256, and CROSSPLANE_IMAGE together to test another pinned release (CI runs a matrix over both the
+# declared >=v2.0.0 floor at 2.0.8 and latest 2.5.0).
 #
 # Usage: hack/ci/xpkg-e2e.sh [--down]   (make xpkg-e2e, make xpkg-e2e-down)
 # Needs docker (running), kind, kubectl, helm (v3 or v4), curl, and go; the crossplane CLI comes from tools/go.mod.
@@ -112,8 +113,11 @@ read_distroless_image() {
 
 # load_pins populates and validates all chart and image pins (reading defaults from hack/demo.sh and Dockerfile).
 load_pins() {
-  CROSSPLANE_CHART_VERSION=${CROSSPLANE_CHART_VERSION:-$(read_demo_pin CROSSPLANE_CHART_VERSION)}
-  CROSSPLANE_CHART_SHA256=${CROSSPLANE_CHART_SHA256:-$(read_demo_pin CROSSPLANE_CHART_SHA256)}
+  local demo_chart_version demo_chart_sha256
+  demo_chart_version=$(read_demo_pin CROSSPLANE_CHART_VERSION)
+  demo_chart_sha256=$(read_demo_pin CROSSPLANE_CHART_SHA256)
+  CROSSPLANE_CHART_VERSION=${CROSSPLANE_CHART_VERSION:-${demo_chart_version}}
+  CROSSPLANE_CHART_SHA256=${CROSSPLANE_CHART_SHA256:-${demo_chart_sha256}}
   CROSSPLANE_IMAGE=${CROSSPLANE_IMAGE:-$(read_demo_pin CROSSPLANE_IMAGE)}
   KIND_NODE_IMAGE=${KIND_NODE_IMAGE:-$(read_demo_pin KIND_NODE_IMAGE)}
   REGISTRY_IMAGE=${REGISTRY_IMAGE:-$(read_demo_pin REGISTRY_IMAGE)}
@@ -126,6 +130,10 @@ load_pins() {
   local image_tag=${CROSSPLANE_IMAGE#*:}
   [[ "${image_tag}" == "v${CROSSPLANE_CHART_VERSION}@sha256:"* ]] ||
     die "CROSSPLANE_IMAGE is ${image_tag}, not v${CROSSPLANE_CHART_VERSION}@sha256:...; move it with CROSSPLANE_CHART_VERSION"
+  if [ "${CROSSPLANE_CHART_VERSION}" != "${demo_chart_version}" ] &&
+    [ "${CROSSPLANE_CHART_SHA256}" = "${demo_chart_sha256}" ]; then
+    die "CROSSPLANE_CHART_SHA256 matches hack/demo.sh (${demo_chart_version}) while CROSSPLANE_CHART_VERSION is ${CROSSPLANE_CHART_VERSION}; set CROSSPLANE_CHART_SHA256 for ${CROSSPLANE_CHART_VERSION}"
+  fi
   local var ref
   for var in CROSSPLANE_IMAGE KIND_NODE_IMAGE REGISTRY_IMAGE DISTROLESS_IMAGE; do
     ref=${!var}
@@ -675,14 +683,41 @@ verify_mr_lifecycle() {
   delete_test_mrs
 }
 
+# revision_health_conditions CONDITION_TYPES prints the ProviderRevision health condition types to wait on, one per
+# line, matching what the running Crossplane release reports on ProviderRevision:
+#   - Crossplane v2.4+: RevisionHealthy, RuntimeHealthy, RuntimeActive
+#   - Crossplane v2.0-v2.3 (split revision/runtime health, no RuntimeActive): RevisionHealthy, RuntimeHealthy
+#   - Single-condition ProviderRevision: Healthy (plus RuntimeHealthy/RuntimeActive if reported)
+# Fails closed if neither RevisionHealthy nor Healthy is reported.
+revision_health_conditions() {
+  local reported=$1
+  local -a conds=()
+  if grep -qwF -- RevisionHealthy <<<"${reported}"; then
+    conds+=(RevisionHealthy RuntimeHealthy)
+  elif grep -qwF -- Healthy <<<"${reported}"; then
+    conds+=(Healthy)
+    if grep -qwF -- RuntimeHealthy <<<"${reported}"; then
+      conds+=(RuntimeHealthy)
+    fi
+  else
+    die "ProviderRevision reported no recognized health condition types: '${reported}'"
+  fi
+  if grep -qwF -- RuntimeActive <<<"${reported}"; then
+    conds+=(RuntimeActive)
+  fi
+  printf '%s\n' "${conds[@]}"
+}
+
 verify_revision_upgrade() {
-  local old_revision registry_ip upgrade_pkg new_revision
+  local old_revision old_conditions rev_conditions cond registry_ip upgrade_pkg new_revision
   local vault_ext_before agent_ext_before vault_ext_after agent_ext_after
   local writes_before writes_after vault_writes_before agent_writes_before vault_writes_after agent_writes_after
   local vaults_list agents_list vault_count agent_count obj
 
   old_revision=${CURRENT_REVISION:-$(k get "providers.pkg.crossplane.io/${PROVIDER}" -o jsonpath='{.status.currentRevision}')}
   [ -n "${old_revision}" ] || die "cannot determine pre-upgrade ProviderRevision for ${PROVIDER}"
+  old_conditions=$(k get "providerrevisions.pkg.crossplane.io/${old_revision}" -o jsonpath='{.status.conditions[*].type}')
+  rev_conditions=$(revision_health_conditions "${old_conditions}")
 
   registry_ip=${REGISTRY_IP:-$(k -n "${REGISTRY_NAMESPACE}" get service registry -o jsonpath='{.spec.clusterIP}')}
   [ -n "${registry_ip}" ] || die "registry Service has no cluster IP"
@@ -711,9 +746,10 @@ verify_revision_upgrade() {
 
   k wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Installed --timeout "${WAIT}"
   k wait "providers.pkg.crossplane.io/${PROVIDER}" --for condition=Healthy --timeout "${WAIT}"
-  k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for condition=RevisionHealthy --timeout "${WAIT}"
-  k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for condition=RuntimeHealthy --timeout "${WAIT}"
-  k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for condition=RuntimeActive --timeout "${WAIT}"
+  while IFS= read -r cond; do
+    [ -n "${cond}" ] || continue
+    k wait "providerrevisions.pkg.crossplane.io/${new_revision}" --for "condition=${cond}" --timeout "${WAIT}"
+  done <<<"${rev_conditions}"
   wait_revision_desired_state "${new_revision}" Active
   wait_revision_desired_state "${old_revision}" Inactive
 

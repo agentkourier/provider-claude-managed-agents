@@ -186,9 +186,10 @@ applies them (Settings):
    - Require a pull request before merging, with 0 approvals; squash is the only merge method.
    - Require signed commits.
    - Require these status checks, with the branch up to date before merging: `lint`, `generate-check`, `test`,
-     `build`, `e2e` and `xpkg-e2e` from `ci`; `govulncheck`, `gitleaks`, `trivy (linux-amd64)` and `trivy (linux-arm64)` from
-     `security`. These are `CI_REQUIRED_JOBS` and `SECURITY_REQUIRED_JOBS` in `hack/release/check-ci.sh`; a change to
-     either list belongs with a change to the other.
+     `build`, `e2e`, `xpkg-e2e (2.0.8)` and `xpkg-e2e (2.5.0)` from `ci`; `govulncheck`, `gitleaks`,
+     `trivy (linux-amd64)` and `trivy (linux-arm64)` from `security`. These are `CI_REQUIRED_JOBS` and
+     `SECURITY_REQUIRED_JOBS` in `hack/release/check-ci.sh`; a change to either list belongs with a change to the
+     other.
    - Block force pushes and restrict deletions.
 2. The `release tags` ruleset (target: tags matching `refs/tags/v*`): restrict creations, updates and deletions, and
    block force pushes, with repository admins on the bypass list. Only an admin can create a release tag, and a

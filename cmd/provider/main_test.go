@@ -4,13 +4,18 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
+	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // clearProviderEnvs unsets environment variables read by provider flags for the
@@ -425,4 +430,150 @@ func TestOutOfClusterHostArgs(t *testing.T) {
 	if opts.metricsBindAddress != "0" {
 		t.Errorf("metricsBindAddress = %q, want %q", opts.metricsBindAddress, "0")
 	}
+}
+
+type fakeSARClient struct {
+	client.Writer
+	respond func(ctx context.Context, sar *authv1.SelfSubjectAccessReview) error
+}
+
+func (f *fakeSARClient) Create(ctx context.Context, obj client.Object, _ ...client.CreateOption) error {
+	sar, ok := obj.(*authv1.SelfSubjectAccessReview)
+	if !ok {
+		return errors.New("unexpected object type; expected *authv1.SelfSubjectAccessReview")
+	}
+	return f.respond(ctx, sar)
+}
+
+func TestWaitForCanWatchCRD(t *testing.T) {
+	t.Run("immediate allow performs one check without sleeping", func(t *testing.T) {
+		var verbs []string
+		fc := &fakeSARClient{
+			respond: func(_ context.Context, sar *authv1.SelfSubjectAccessReview) error {
+				attrs := sar.Spec.ResourceAttributes
+				if attrs == nil || attrs.Group != "apiextensions.k8s.io" || attrs.Resource != "customresourcedefinitions" {
+					t.Fatalf("unexpected ResourceAttributes: %+v", attrs)
+				}
+				verbs = append(verbs, attrs.Verb)
+				sar.Status.Allowed = true
+				return nil
+			},
+		}
+
+		// Large interval/timeout proves no sleep occurred.
+		allowed, err := waitForCanWatchCRD(context.Background(), fc, time.Hour, time.Hour)
+		if err != nil {
+			t.Fatalf("waitForCanWatchCRD() error = %v, want nil", err)
+		}
+		if !allowed {
+			t.Fatalf("waitForCanWatchCRD() = false, want true")
+		}
+		wantVerbs := []string{"get", "list", "watch"}
+		if !reflect.DeepEqual(verbs, wantVerbs) {
+			t.Errorf("checked verbs = %v, want %v", verbs, wantVerbs)
+		}
+	})
+
+	t.Run("transient deny then allow on retry", func(t *testing.T) {
+		// Simulate crossplane-rbac-manager creating the ClusterRole after two
+		// denied checks (first denies "get", second denies "watch", third allows all).
+		attempts := 0
+		fc := &fakeSARClient{
+			respond: func(_ context.Context, sar *authv1.SelfSubjectAccessReview) error {
+				verb := sar.Spec.ResourceAttributes.Verb
+				if verb == "get" {
+					attempts++
+				}
+				switch attempts {
+				case 1:
+					sar.Status.Allowed = false
+				case 2:
+					sar.Status.Allowed = verb != "watch"
+				default:
+					sar.Status.Allowed = true
+				}
+				return nil
+			},
+		}
+
+		allowed, err := waitForCanWatchCRD(context.Background(), fc, 5*time.Second, time.Millisecond)
+		if err != nil {
+			t.Fatalf("waitForCanWatchCRD() error = %v, want nil", err)
+		}
+		if !allowed {
+			t.Fatalf("waitForCanWatchCRD() = false, want true")
+		}
+		if attempts != 3 {
+			t.Errorf("attempts = %d, want 3", attempts)
+		}
+	})
+
+	t.Run("persistent deny returns false nil after timeout", func(t *testing.T) {
+		calls := 0
+		fc := &fakeSARClient{
+			respond: func(_ context.Context, sar *authv1.SelfSubjectAccessReview) error {
+				calls++
+				sar.Status.Allowed = false
+				return nil
+			},
+		}
+
+		allowed, err := waitForCanWatchCRD(context.Background(), fc, 30*time.Millisecond, time.Millisecond)
+		if err != nil {
+			t.Fatalf("waitForCanWatchCRD() error = %v, want nil", err)
+		}
+		if allowed {
+			t.Fatalf("waitForCanWatchCRD() = true, want false")
+		}
+		if calls < 2 {
+			t.Errorf("calls = %d, want >= 2 (initial check plus at least one retry)", calls)
+		}
+	})
+
+	t.Run("API error returns immediately without retrying", func(t *testing.T) {
+		wantErr := errors.New("apiserver unreachable")
+		calls := 0
+		fc := &fakeSARClient{
+			respond: func(_ context.Context, _ *authv1.SelfSubjectAccessReview) error {
+				calls++
+				return wantErr
+			},
+		}
+
+		// Large interval/timeout proves no retry wait occurred.
+		allowed, err := waitForCanWatchCRD(context.Background(), fc, time.Hour, time.Hour)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("waitForCanWatchCRD() error = %v, want wrapping %v", err, wantErr)
+		}
+		if allowed {
+			t.Fatalf("waitForCanWatchCRD() = true, want false")
+		}
+		if calls != 1 {
+			t.Errorf("calls = %d, want 1", calls)
+		}
+	})
+
+	t.Run("canceled context stops retrying", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		fc := &fakeSARClient{
+			respond: func(_ context.Context, sar *authv1.SelfSubjectAccessReview) error {
+				calls++
+				sar.Status.Allowed = false
+				cancel()
+				return nil
+			},
+		}
+
+		allowed, err := waitForCanWatchCRD(ctx, fc, time.Hour, time.Hour)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("waitForCanWatchCRD() error = %v, want %v", err, context.Canceled)
+		}
+		if allowed {
+			t.Fatalf("waitForCanWatchCRD() = true, want false")
+		}
+		if calls != 1 {
+			t.Errorf("calls = %d, want 1", calls)
+		}
+	})
 }

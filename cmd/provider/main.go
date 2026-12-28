@@ -36,7 +36,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -60,6 +59,9 @@ const (
 	leaderElectionID = "crossplane-leader-election-provider-claude-managed-agents"
 	leaseDuration    = 60 * time.Second
 	renewDeadline    = 50 * time.Second
+
+	safeStartRBACTimeout      = 15 * time.Second
+	safeStartRBACPollInterval = 500 * time.Millisecond
 )
 
 type providerOptions struct {
@@ -286,7 +288,13 @@ func main() {
 		}
 	}
 
-	canSafeStart, err := canWatchCRD(context.TODO(), mgr)
+	ctx := ctrl.SetupSignalHandler()
+
+	// Crossplane's crossplane-rbac-manager reconciles the provider revision's
+	// ClusterRole asynchronously with pod startup, so the initial CRD watch
+	// precheck can transiently report Allowed=false for a few seconds. Retry
+	// briefly before permanently disabling SafeStart.
+	canSafeStart, err := waitForCanWatchCRD(ctx, mgr.GetClient(), safeStartRBACTimeout, safeStartRBACPollInterval)
 	kingpin.FatalIfError(err, "SafeStart precheck failed")
 	if canSafeStart {
 		crdGate := new(gate.Gate[schema.GroupVersionKind])
@@ -302,10 +310,43 @@ func main() {
 		kingpin.FatalIfError(controllerNamespaced.Setup(mgr, o), "Cannot setup controllers")
 	}
 
-	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
+	kingpin.FatalIfError(mgr.Start(ctx), "Cannot start controller manager")
 }
 
-func canWatchCRD(ctx context.Context, mgr manager.Manager) (bool, error) {
+// waitForCanWatchCRD polls canWatchCRD until RBAC allows watching CRDs or
+// timeout elapses. It returns immediately when the first check is allowed or
+// when an API error occurs, and returns (false, nil) if permission is still
+// denied after timeout.
+func waitForCanWatchCRD(ctx context.Context, c client.Writer, timeout, interval time.Duration) (bool, error) {
+	allowed, err := canWatchCRD(ctx, c)
+	if err != nil || allowed {
+		return allowed, err
+	}
+	if timeout <= 0 || interval <= 0 {
+		return false, nil
+	}
+
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-deadline.C:
+			return false, nil
+		case <-ticker.C:
+			allowed, err := canWatchCRD(ctx, c)
+			if err != nil || allowed {
+				return allowed, err
+			}
+		}
+	}
+}
+
+func canWatchCRD(ctx context.Context, c client.Writer) (bool, error) {
 	verbs := []string{"get", "list", "watch"}
 	for _, verb := range verbs {
 		sar := &authv1.SelfSubjectAccessReview{
@@ -317,7 +358,7 @@ func canWatchCRD(ctx context.Context, mgr manager.Manager) (bool, error) {
 				},
 			},
 		}
-		if err := mgr.GetClient().Create(ctx, sar); err != nil {
+		if err := c.Create(ctx, sar); err != nil {
 			return false, errors.Wrapf(err, "unable to perform RBAC check for verb %s on CustomResourceDefinitions", verb)
 		}
 		if !sar.Status.Allowed {

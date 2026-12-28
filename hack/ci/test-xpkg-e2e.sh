@@ -75,6 +75,20 @@ run_load_pins() (
 
 expect pass "load_pins reads verified pins from hack/demo.sh and Dockerfile" "distroless=gcr.io/distroless/" \
   run_load_pins
+expect pass "load_pins accepts pinned Crossplane 2.0.8 override" "version=2.0.8" \
+  run_load_pins \
+  CROSSPLANE_CHART_VERSION=2.0.8 \
+  CROSSPLANE_CHART_SHA256=cc5a7d852d05e51501111b680ff999faead974e237ba5fd37eed7c457e065790 \
+  CROSSPLANE_IMAGE=xpkg.crossplane.io/crossplane/crossplane:v2.0.8@sha256:9ada05a4a8a6e0886ca5c4aa758a972ff3bae55a07d3ec54ccbe79067f56c214
+expect pass "load_pins falls back to hack/demo.sh when sha256 and image overrides are empty" "version=2.5.0" \
+  run_load_pins \
+  CROSSPLANE_CHART_VERSION=2.5.0 \
+  CROSSPLANE_CHART_SHA256= \
+  CROSSPLANE_IMAGE=
+expect fail "load_pins rejects Crossplane override without matching chart sha256" "matches hack/demo.sh" \
+  run_load_pins \
+  CROSSPLANE_CHART_VERSION=2.0.8 \
+  CROSSPLANE_IMAGE=xpkg.crossplane.io/crossplane/crossplane:v2.0.8@sha256:9ada05a4a8a6e0886ca5c4aa758a972ff3bae55a07d3ec54ccbe79067f56c214
 expect fail "load_pins rejects mismatched CROSSPLANE_IMAGE tag" "not v2.4.0@sha256:" \
   run_load_pins CROSSPLANE_CHART_VERSION=2.4.0
 expect fail "load_pins rejects unpinned REGISTRY_IMAGE" "REGISTRY_IMAGE must be pinned by sha256 digest" \
@@ -310,6 +324,31 @@ expect pass "prepare_upgrade_package_dir stamps crossplane.yaml for a distinct d
   "upgrade package stamped" \
   run_prepare_upgrade_pkg
 
+# revision_health_conditions maps reported ProviderRevision condition types across Crossplane v2.x releases.
+run_revision_health_conditions() (
+  set -euo pipefail
+  source_target
+  local out
+  out=$(revision_health_conditions "$1" | tr '\n' ',' | sed 's/,$//')
+  echo "conds=${out}"
+)
+
+expect pass "revision_health_conditions requires RevisionHealthy, RuntimeHealthy, RuntimeActive on v2.4+" \
+  "conds=RevisionHealthy,RuntimeHealthy,RuntimeActive" \
+  run_revision_health_conditions "RevisionHealthy RuntimeHealthy RuntimeActive"
+expect pass "revision_health_conditions requires RevisionHealthy, RuntimeHealthy on v2.0-v2.3 without RuntimeActive" \
+  "conds=RevisionHealthy,RuntimeHealthy" \
+  run_revision_health_conditions "RevisionHealthy RuntimeHealthy"
+expect pass "revision_health_conditions supports single-condition Healthy ProviderRevision" \
+  "conds=Healthy" \
+  run_revision_health_conditions "Healthy"
+expect fail "revision_health_conditions fails closed on unrecognized condition types" \
+  "no recognized health condition types" \
+  run_revision_health_conditions "Installed"
+expect fail "revision_health_conditions fails closed on empty condition types" \
+  "no recognized health condition types" \
+  run_revision_health_conditions ""
+
 # verify_revision_upgrade against fake kubectl and mocked package build/push.
 run_revision_upgrade() (
   set -euo pipefail
@@ -321,6 +360,8 @@ run_revision_upgrade() (
   POLL_INTERVAL_SECONDS=0
 
   local fake_new_rev="provider-claude-managed-agents-rev2"
+  local fake_old_conditions="RevisionHealthy RuntimeHealthy RuntimeActive"
+  local fake_expect_waits="RevisionHealthy RuntimeHealthy RuntimeActive"
   local fake_rev_wait_fail=""
   local fake_new_state="Active"
   local fake_old_state="Inactive"
@@ -337,6 +378,8 @@ run_revision_upgrade() (
   for arg in "$@"; do
     case "${arg}" in
       FAKE_NEW_REV=*) fake_new_rev=${arg#*=} ;;
+      FAKE_OLD_CONDITIONS=*) fake_old_conditions=${arg#*=} ;;
+      FAKE_EXPECT_WAITS=*) fake_expect_waits=${arg#*=} ;;
       FAKE_REV_WAIT_FAIL=*) fake_rev_wait_fail=${arg#*=} ;;
       FAKE_NEW_STATE=*) fake_new_state=${arg#*=} ;;
       FAKE_OLD_STATE=*) fake_old_state=${arg#*=} ;;
@@ -370,11 +413,14 @@ run_revision_upgrade() (
         else
           echo "provider-claude-managed-agents-rev1"
         fi ;;
+      "get providerrevisions.pkg.crossplane.io/provider-claude-managed-agents-rev1 -o jsonpath={.status.conditions[*].type}")
+        echo "${fake_old_conditions}" ;;
       "wait providers.pkg.crossplane.io/"*)
         return 0 ;;
       "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=RevisionHealthy --timeout "* | \
       "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=RuntimeHealthy --timeout "* | \
-      "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=RuntimeActive --timeout "*)
+      "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=RuntimeActive --timeout "* | \
+      "wait providerrevisions.pkg.crossplane.io/${fake_new_rev} --for condition=Healthy --timeout "*)
         local cond=${4#condition=}
         if [ -n "${fake_rev_wait_fail}" ] && [ "${cond}" = "${fake_rev_wait_fail}" ]; then
           echo "error: timed out waiting for the condition on providerrevisions/${fake_new_rev} (${cond})" >&2
@@ -445,13 +491,12 @@ run_revision_upgrade() (
 
   : >"${state_dir}/rev_waits"
   verify_revision_upgrade
-  local cond
-  for cond in RevisionHealthy RuntimeHealthy RuntimeActive; do
-    grep -qxF -- "${cond}" "${state_dir}/rev_waits" || {
-      echo "expected wait for ProviderRevision condition ${cond}" >&2
-      return 1
-    }
-  done
+  local got_waits
+  got_waits=$(tr '\n' ' ' <"${state_dir}/rev_waits" | sed 's/ $//')
+  [ "${got_waits}" = "${fake_expect_waits}" ] || {
+    echo "expected ProviderRevision waits '${fake_expect_waits}', got '${got_waits}'" >&2
+    return 1
+  }
   [ "$(cat "${state_dir}/pushed_tag")" = "v0.0.0-e2e-2" ] || {
     echo "expected pushed tag v0.0.0-e2e-2" >&2
     return 1
@@ -461,6 +506,19 @@ run_revision_upgrade() (
 expect pass "verify_revision_upgrade rolls over revision, verifies lease and reconciles with zero duplicates" \
   "verified ProviderRevision upgrade rollover (provider-claude-managed-agents-rev1 -> provider-claude-managed-agents-rev2)" \
   run_revision_upgrade
+expect pass "verify_revision_upgrade works on Crossplane v2.0-v2.3 without RuntimeActive condition" \
+  "verified ProviderRevision upgrade rollover (provider-claude-managed-agents-rev1 -> provider-claude-managed-agents-rev2)" \
+  run_revision_upgrade \
+  'FAKE_OLD_CONDITIONS=RevisionHealthy RuntimeHealthy' \
+  'FAKE_EXPECT_WAITS=RevisionHealthy RuntimeHealthy'
+expect pass "verify_revision_upgrade works on single-condition Healthy ProviderRevision" \
+  "verified ProviderRevision upgrade rollover (provider-claude-managed-agents-rev1 -> provider-claude-managed-agents-rev2)" \
+  run_revision_upgrade \
+  'FAKE_OLD_CONDITIONS=Healthy' \
+  'FAKE_EXPECT_WAITS=Healthy'
+expect fail "verify_revision_upgrade fails closed when pre-upgrade ProviderRevision has no recognized health conditions" \
+  "no recognized health condition types" \
+  run_revision_upgrade 'FAKE_OLD_CONDITIONS='
 expect fail "verify_revision_upgrade fails when Provider stays on the old revision" \
   "did not roll over from revision" \
   run_revision_upgrade 'FAKE_NEW_REV=provider-claude-managed-agents-rev1'
