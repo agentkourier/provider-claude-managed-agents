@@ -1,6 +1,6 @@
 module github.com/agentkourier/provider-claude-managed-agents/tools
 
-go 1.27.4
+go 1.27.5
 
 tool (
 	github.com/crossplane/cli/v2/cmd/crossplane

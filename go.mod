@@ -1,6 +1,6 @@
 module github.com/agentkourier/provider-claude-managed-agents
 
-go 1.27.4
+go 1.27.5
 
 tool (
 	github.com/crossplane/upjet/v2/cmd/scraper

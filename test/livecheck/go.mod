@@ -1,6 +1,6 @@
 module github.com/agentkourier/provider-claude-managed-agents/test/livecheck
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/agentkourier/provider-claude-managed-agents v0.0.0
