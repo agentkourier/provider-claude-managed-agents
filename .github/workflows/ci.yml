@@ -272,13 +272,13 @@ jobs:
             ${{ steps.go-env.outputs.gocache }}
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
-  # Package-install end-to-end test: installs Crossplane into a dedicated kind cluster (both the declared >=v2.0.0 floor
-  # at 2.0.8 and the latest release pinned in hack/demo.sh, currently 2.5.0), pushes the built .xpkg to an in-cluster
-  # registry, installs the Provider with a DeploymentRuntimeConfig, verifies SafeStart MRDs/CRDs and RBAC-manager
-  # grants, reconciles and deletes Vault and Agent MRs against an in-cluster test/fakeapi via a ClusterProviderConfig,
-  # and exercises a ProviderRevision upgrade rollover with leader-election handoff.
+  # Package-install end-to-end test: installs Crossplane into a dedicated kind cluster (both the 2.0.x floor leg at
+  # 2.0.8 against the >=v2.0.0 constraint and the latest release pinned in hack/demo.sh), pushes the built .xpkg to an
+  # in-cluster registry, installs the Provider with a DeploymentRuntimeConfig, verifies SafeStart MRDs/CRDs and
+  # RBAC-manager grants, reconciles and deletes Vault and Agent MRs against an in-cluster test/fakeapi via a
+  # ClusterProviderConfig, and exercises a ProviderRevision upgrade rollover with leader-election handoff.
   xpkg-e2e:
-    name: xpkg-e2e (${{ matrix.crossplane }})
+    name: xpkg-e2e (${{ matrix.label }})
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -287,16 +287,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Declared compatibility floor (package/crossplane.yaml: >=v2.0.0), pinned explicitly so CI verifies the floor
-          # alongside latest Crossplane.
-          - crossplane: "2.0.8"
+          # Tests the 2.0.x line (at 2.0.8) against the >=v2.0.0 constraint in package/crossplane.yaml (2.0.0-2.0.7 are
+          # not tested); pinned explicitly so CI verifies the compatibility floor alongside latest Crossplane.
+          - label: "floor"
+            crossplane: "2.0.8"
             chart_sha256: "cc5a7d852d05e51501111b680ff999faead974e237ba5fd37eed7c457e065790"
             image: "xpkg.crossplane.io/crossplane/crossplane:v2.0.8@sha256:9ada05a4a8a6e0886ca5c4aa758a972ff3bae55a07d3ec54ccbe79067f56c214"
             save_cache: false
-          # Latest Crossplane release: empty chart_sha256 and image fall through to hack/demo.sh, where Renovate tracks
-          # them in one place; load_pins fails closed if hack/demo.sh moves without updating this leg's version and
-          # CI_REQUIRED_JOBS (hack/release/check-ci.sh).
-          - crossplane: "2.5.0"
+          # Latest Crossplane release: empty overrides fall through to hack/demo.sh (CROSSPLANE_CHART_VERSION,
+          # CROSSPLANE_CHART_SHA256, and CROSSPLANE_IMAGE), where Renovate tracks them in one place with zero ruleset
+          # or workflow churn on Crossplane bumps.
+          - label: "latest"
+            crossplane: ""
             chart_sha256: ""
             image: ""
             save_cache: true
@@ -332,7 +334,7 @@ jobs:
       - if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: xpkg-e2e-logs-${{ matrix.crossplane }}
+          name: xpkg-e2e-logs-${{ matrix.label }}
           path: .cache/xpkg-e2e/*.log
           include-hidden-files: true
           if-no-files-found: warn

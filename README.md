@@ -44,7 +44,7 @@ the controller `Image` digest.
 ```sh
 DIGEST=sha256:<package index digest from GitHub Releases>
 # Optional cross-check if crane is installed (compare the output against the GitHub Release; never install by tag):
-# crane digest ghcr.io/agentkourier/provider-claude-managed-agents:v0.1.0
+# crane digest ghcr.io/agentkourier/provider-claude-managed-agents:v0.2.0
 ```
 
 If you pull from a private mirror, apply the mirror `ImageConfig` resources before applying the `Provider` (see

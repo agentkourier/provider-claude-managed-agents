@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"github.com/alecthomas/kingpin/v2"
 	changelogsv1alpha1 "github.com/crossplane/crossplane-runtime/v2/apis/changelogs/proto/v1alpha1"
 	xpcontroller "github.com/crossplane/crossplane-runtime/v2/pkg/controller"
-	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/feature"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/gate"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
@@ -169,7 +169,7 @@ func newManagerOptions(scheme *runtime.Scheme, opts *providerOptions) ctrl.Optio
 		// ProviderRevision rollout takes over immediately instead of waiting up
 		// to leaseDuration (60s). Safe because controller-runtime stops all
 		// runnables before canceling the leader elector, and main exits
-		// immediately once mgr.Start(ctrl.SetupSignalHandler()) returns.
+		// immediately once mgr.Start(ctx) returns.
 		LeaderElectionReleaseOnCancel: opts.leaderElection,
 		Cache: cache.Options{
 			SyncPeriod: &opts.syncPeriod,
@@ -295,7 +295,13 @@ func main() {
 	// precheck can transiently report Allowed=false for a few seconds. Retry
 	// briefly before permanently disabling SafeStart.
 	canSafeStart, err := waitForCanWatchCRD(ctx, mgr.GetClient(), safeStartRBACTimeout, safeStartRBACPollInterval)
-	kingpin.FatalIfError(err, "SafeStart precheck failed")
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			log.Info("Shutdown signal received during SafeStart precheck")
+			return
+		}
+		kingpin.FatalIfError(err, "SafeStart precheck failed")
+	}
 	if canSafeStart {
 		crdGate := new(gate.Gate[schema.GroupVersionKind])
 		o.Gate = crdGate
@@ -314,33 +320,60 @@ func main() {
 }
 
 // waitForCanWatchCRD polls canWatchCRD until RBAC allows watching CRDs or
-// timeout elapses. It returns immediately when the first check is allowed or
-// when an API error occurs, and returns (false, nil) if permission is still
-// denied after timeout.
+// timeout elapses. The entire precheck (including any in-flight SAR Create) is
+// bounded by timeout. Transient API errors are retried within the timeout
+// window. It returns immediately when RBAC allows watching CRDs or when the
+// parent ctx is canceled; after timeout elapses it returns the latest API error
+// (if the last check failed) or (false, nil) if permission remained denied.
 func waitForCanWatchCRD(ctx context.Context, c client.Writer, timeout, interval time.Duration) (bool, error) {
-	allowed, err := canWatchCRD(ctx, c)
-	if err != nil || allowed {
-		return allowed, err
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
-	if timeout <= 0 || interval <= 0 {
-		return false, nil
+	if timeout <= 0 {
+		return canWatchCRD(ctx, c)
 	}
 
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	allowed, lastErr := canWatchCRD(waitCtx, c)
+	if allowed {
+		return true, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if waitCtx.Err() != nil || interval <= 0 {
+		return false, lastErr
+	}
+
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-deadline.C:
-			return false, nil
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return false, lastErr
 		case <-ticker.C:
-			allowed, err := canWatchCRD(ctx, c)
-			if err != nil || allowed {
-				return allowed, err
+			if waitCtx.Err() != nil {
+				if ctx.Err() != nil {
+					return false, ctx.Err()
+				}
+				return false, lastErr
+			}
+			allowed, err := canWatchCRD(waitCtx, c)
+			if allowed {
+				return true, nil
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			if waitCtx.Err() != nil {
+				return false, lastErr
 			}
 		}
 	}
@@ -359,7 +392,7 @@ func canWatchCRD(ctx context.Context, c client.Writer) (bool, error) {
 			},
 		}
 		if err := c.Create(ctx, sar); err != nil {
-			return false, errors.Wrapf(err, "unable to perform RBAC check for verb %s on CustomResourceDefinitions", verb)
+			return false, fmt.Errorf("unable to perform RBAC check for verb %s on CustomResourceDefinitions: %w", verb, err)
 		}
 		if !sar.Status.Allowed {
 			return false, nil

@@ -16,11 +16,11 @@
 #     ProviderRevision, hands off the leader-election Lease cleanly, and reconciles against fakeapi with zero
 #     duplicate resources created.
 #
-# Tested Crossplane version: by default this reads the pinned Crossplane chart version, chart sha256, Crossplane image
-# digest, kind node image digest, and registry image digest from hack/demo.sh (currently Crossplane v2.5.0) and the
-# distroless base image digest from Dockerfile, so pins cannot drift. Set CROSSPLANE_CHART_VERSION,
-# CROSSPLANE_CHART_SHA256, and CROSSPLANE_IMAGE together to test another pinned release (CI runs a matrix over both the
-# declared >=v2.0.0 floor at 2.0.8 and latest 2.5.0).
+# Tested Crossplane version: by default (and when CROSSPLANE_* overrides are empty) this reads the pinned Crossplane
+# chart version, chart sha256, Crossplane image digest, kind node image digest, and registry image digest from
+# hack/demo.sh and the distroless base image digest from Dockerfile, so pins cannot drift. Set
+# CROSSPLANE_CHART_VERSION, CROSSPLANE_CHART_SHA256, and CROSSPLANE_IMAGE together to test another pinned release (CI
+# runs a matrix over the 2.0.x floor leg at 2.0.8 and the latest leg from hack/demo.sh).
 #
 # Usage: hack/ci/xpkg-e2e.sh [--down]   (make xpkg-e2e, make xpkg-e2e-down)
 # Needs docker (running), kind, kubectl, helm (v3 or v4), curl, and go; the crossplane CLI comes from tools/go.mod.
