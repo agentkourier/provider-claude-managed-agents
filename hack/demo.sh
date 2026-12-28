@@ -51,8 +51,10 @@ NAMESPACE=managed-agents-demo
 EXAMPLES=${ROOT}/examples/demo/managed-agents.yaml
 PROVIDER=provider-claude-managed-agents
 GROUP=managedagents.anthropic.m.agentkourier.dev
-# The Crossplane chart. A bump changes both lines: the sha256 is the chart archive's, as the repository's index.yaml
-# lists it under the version's digest.
+# The Crossplane chart. CI's xpkg-e2e (latest) leg reads CROSSPLANE_CHART_VERSION, CROSSPLANE_CHART_SHA256 and
+# CROSSPLANE_IMAGE directly from here (while xpkg-e2e (floor) stays pinned in .github/workflows/ci.yml). A bump changes
+# both lines below: the sha256 is the chart archive's, as the repository's index.yaml lists it under the version's
+# digest.
 # renovate: datasource=helm depName=crossplane registryUrl=https://charts.crossplane.io/stable
 CROSSPLANE_CHART_VERSION=2.5.0
 CROSSPLANE_CHART_SHA256=bba8762b21d33c766fb32f23a18c4af34fabeeb59e90a8e7f2a3f3c55ca1e882

@@ -106,7 +106,7 @@
     },
     {
       "customType": "regex",
-      "description": "The Crossplane chart hack/demo.sh installs. Only the version moves: the chart's sha256 pin on the line below it, CROSSPLANE_IMAGE (Crossplane's image by tag and digest, which the script refuses unless its tag is the chart's version), and the latest xpkg-e2e matrix leg version in .github/workflows/ci.yml, hack/release/check-ci.sh, hack/release/test.sh and RELEASING.md are updated by hand in the same pull request (the comments beside them say so). KIND_NODE_IMAGE has no manager: it moves by hand with the kind release",
+      "description": "The Crossplane chart hack/demo.sh installs (also read by CI's xpkg-e2e (latest) leg). Only the version moves: the chart's sha256 pin on the line below it and CROSSPLANE_IMAGE (Crossplane's image by tag and digest, which the script refuses unless its tag is the chart's version) are updated by hand in the same pull request (the comments beside them say so). The xpkg-e2e (floor) leg stays pinned in .github/workflows/ci.yml. KIND_NODE_IMAGE has no manager: it moves by hand with the kind release",
       "managerFilePatterns": [
         "/^hack/demo\\.sh$/"
       ],

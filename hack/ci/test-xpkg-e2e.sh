@@ -73,6 +73,9 @@ run_load_pins() (
     "${CROSSPLANE_CHART_VERSION}" "${CROSSPLANE_IMAGE}" "${DISTROLESS_IMAGE}"
 )
 
+DEMO_CROSSPLANE_VERSION=$(sed -n 's/^CROSSPLANE_CHART_VERSION=//p' "${HERE}/../demo.sh" | head -n 1)
+[ -n "${DEMO_CROSSPLANE_VERSION}" ] || { echo "FAIL: could not read CROSSPLANE_CHART_VERSION from hack/demo.sh" >&2; exit 1; }
+
 expect pass "load_pins reads verified pins from hack/demo.sh and Dockerfile" "distroless=gcr.io/distroless/" \
   run_load_pins
 expect pass "load_pins accepts pinned Crossplane 2.0.8 override" "version=2.0.8" \
@@ -80,9 +83,14 @@ expect pass "load_pins accepts pinned Crossplane 2.0.8 override" "version=2.0.8"
   CROSSPLANE_CHART_VERSION=2.0.8 \
   CROSSPLANE_CHART_SHA256=cc5a7d852d05e51501111b680ff999faead974e237ba5fd37eed7c457e065790 \
   CROSSPLANE_IMAGE=xpkg.crossplane.io/crossplane/crossplane:v2.0.8@sha256:9ada05a4a8a6e0886ca5c4aa758a972ff3bae55a07d3ec54ccbe79067f56c214
-expect pass "load_pins falls back to hack/demo.sh when sha256 and image overrides are empty" "version=2.5.0" \
+expect pass "load_pins falls back to hack/demo.sh when all CROSSPLANE_* overrides are empty" "version=${DEMO_CROSSPLANE_VERSION}" \
   run_load_pins \
-  CROSSPLANE_CHART_VERSION=2.5.0 \
+  CROSSPLANE_CHART_VERSION= \
+  CROSSPLANE_CHART_SHA256= \
+  CROSSPLANE_IMAGE=
+expect pass "load_pins falls back to hack/demo.sh when sha256 and image overrides are empty" "version=${DEMO_CROSSPLANE_VERSION}" \
+  run_load_pins \
+  "CROSSPLANE_CHART_VERSION=${DEMO_CROSSPLANE_VERSION}" \
   CROSSPLANE_CHART_SHA256= \
   CROSSPLANE_IMAGE=
 expect fail "load_pins rejects Crossplane override without matching chart sha256" "matches hack/demo.sh" \
