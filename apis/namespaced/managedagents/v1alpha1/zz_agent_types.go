@@ -233,7 +233,16 @@ type AgentsAgentInitParameters struct {
 
 	// (String) The ID of this resource.
 	// The `agent` ID.
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Agent
 	ID *string `json:"id,omitempty" tf:"id,omitempty"`
+
+	// Reference to a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDRef *v2.NamespacedReference `json:"idRef,omitempty" tf:"-"`
+
+	// Selector for a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDSelector *v2.NamespacedSelector `json:"idSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
@@ -255,8 +264,17 @@ type AgentsAgentParameters struct {
 
 	// (String) The ID of this resource.
 	// The `agent` ID.
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Agent
 	// +kubebuilder:validation:Optional
 	ID *string `json:"id,omitempty" tf:"id,omitempty"`
+
+	// Reference to a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDRef *v2.NamespacedReference `json:"idRef,omitempty" tf:"-"`
+
+	// Selector for a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDSelector *v2.NamespacedSelector `json:"idSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
@@ -571,7 +589,16 @@ type CustomInitParameters struct {
 
 	// (String) Identifier of the Anthropic skill (e.g., "xlsx").
 	// Tagged ID of the custom skill (e.g., "skill_01XJ5...").
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Skill
 	SkillID *string `json:"skillId,omitempty" tf:"skill_id,omitempty"`
+
+	// Reference to a Skill in managedagents to populate skillId.
+	// +kubebuilder:validation:Optional
+	SkillIDRef *v2.NamespacedReference `json:"skillIdRef,omitempty" tf:"-"`
+
+	// Selector for a Skill in managedagents to populate skillId.
+	// +kubebuilder:validation:Optional
+	SkillIDSelector *v2.NamespacedSelector `json:"skillIdSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// Version to pin. Defaults to latest if omitted.
@@ -593,8 +620,17 @@ type CustomParameters struct {
 
 	// (String) Identifier of the Anthropic skill (e.g., "xlsx").
 	// Tagged ID of the custom skill (e.g., "skill_01XJ5...").
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Skill
 	// +kubebuilder:validation:Optional
 	SkillID *string `json:"skillId,omitempty" tf:"skill_id,omitempty"`
+
+	// Reference to a Skill in managedagents to populate skillId.
+	// +kubebuilder:validation:Optional
+	SkillIDRef *v2.NamespacedReference `json:"skillIdRef,omitempty" tf:"-"`
+
+	// Selector for a Skill in managedagents to populate skillId.
+	// +kubebuilder:validation:Optional
+	SkillIDSelector *v2.NamespacedSelector `json:"skillIdSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// Version to pin. Defaults to latest if omitted.
@@ -719,7 +755,16 @@ type EnabledPredefinedAgentsAgentInitParameters struct {
 
 	// (String) The ID of this resource.
 	// The `agent` ID.
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Agent
 	ID *string `json:"id,omitempty" tf:"id,omitempty"`
+
+	// Reference to a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDRef *v2.NamespacedReference `json:"idRef,omitempty" tf:"-"`
+
+	// Selector for a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDSelector *v2.NamespacedSelector `json:"idSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
@@ -741,8 +786,17 @@ type EnabledPredefinedAgentsAgentParameters struct {
 
 	// (String) The ID of this resource.
 	// The `agent` ID.
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Agent
 	// +kubebuilder:validation:Optional
 	ID *string `json:"id,omitempty" tf:"id,omitempty"`
+
+	// Reference to a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDRef *v2.NamespacedReference `json:"idRef,omitempty" tf:"-"`
+
+	// Selector for a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDSelector *v2.NamespacedSelector `json:"idSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
@@ -1326,7 +1380,16 @@ type PredefinedAgentsAgentInitParameters struct {
 
 	// (String) The ID of this resource.
 	// The `agent` ID.
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Agent
 	ID *string `json:"id,omitempty" tf:"id,omitempty"`
+
+	// Reference to a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDRef *v2.NamespacedReference `json:"idRef,omitempty" tf:"-"`
+
+	// Selector for a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDSelector *v2.NamespacedSelector `json:"idSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
@@ -1348,8 +1411,17 @@ type PredefinedAgentsAgentParameters struct {
 
 	// (String) The ID of this resource.
 	// The `agent` ID.
+	// +crossplane:generate:reference:type=github.com/agentkourier/provider-claude-managed-agents/apis/namespaced/managedagents/v1alpha1.Agent
 	// +kubebuilder:validation:Optional
 	ID *string `json:"id,omitempty" tf:"id,omitempty"`
+
+	// Reference to a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDRef *v2.NamespacedReference `json:"idRef,omitempty" tf:"-"`
+
+	// Selector for a Agent in managedagents to populate id.
+	// +kubebuilder:validation:Optional
+	IDSelector *v2.NamespacedSelector `json:"idSelector,omitempty" tf:"-"`
 
 	// (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
 	// The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.

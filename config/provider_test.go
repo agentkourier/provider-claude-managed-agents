@@ -215,6 +215,29 @@ func TestVaultCredentialReferencesVault(t *testing.T) {
 	}
 }
 
+func TestAgentReferences(t *testing.T) {
+	r := GetProviderNamespaced().Resources["anthropic_beta_agent"]
+	want := map[string]string{
+		"skills.custom.skill_id":                 "anthropic_beta_skill",
+		"multiagent.coordinator.agents.agent.id": "anthropic_beta_agent",
+		"multiagent.multiagent_20261001.subagents.enabled.predefined_agents.agent.id": "anthropic_beta_agent",
+		"multiagent.multiagent_20261001.workflows.enabled.predefined_agents.agent.id": "anthropic_beta_agent",
+	}
+	if len(r.References) != len(want) {
+		t.Fatalf("Agent has %d references (%v), want %d", len(r.References), r.References, len(want))
+	}
+	for field, wantTarget := range want {
+		ref, ok := r.References[field]
+		if !ok {
+			t.Errorf("Agent %s has no reference", field)
+			continue
+		}
+		if ref.TerraformName != wantTarget {
+			t.Errorf("Agent %s references %q, want %q", field, ref.TerraformName, wantTarget)
+		}
+	}
+}
+
 // TestTerraformProviderVersionMatchesGoMod keeps the version the provider
 // reports in line with the upstream release go.mod requires and the fork's
 // tag replaces it with.

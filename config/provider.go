@@ -138,6 +138,24 @@ func configure(p *ujconfig.Provider) {
 		// refuses before any write, under management policies that
 		// late-initialize and update.
 		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "mcp_servers")
+
+		// Cross-resource references for custom skills and multiagent rosters
+		// so declarative manifests can bind to Kubernetes Skill and Agent
+		// objects via ...Ref / ...Selector instead of hardcoding Anthropic IDs.
+		// Recursive self-invocation uses upstream's `self: {}` variant rather
+		// than a reference.
+		r.References["skills.custom.skill_id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_skill",
+		}
+		r.References["multiagent.coordinator.agents.agent.id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_agent",
+		}
+		r.References["multiagent.multiagent_20261001.subagents.enabled.predefined_agents.agent.id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_agent",
+		}
+		r.References["multiagent.multiagent_20261001.workflows.enabled.predefined_agents.agent.id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_agent",
+		}
 	})
 
 	// Environment: config is computed, and one of its variants, self_hosted,

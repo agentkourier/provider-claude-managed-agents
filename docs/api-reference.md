@@ -169,6 +169,19 @@ Agent is the Schema for the Agents API. A Managed Agents agent.
 | `multiagent.coordinator.agents[].advisor.model` | `string` | No | - | opus-5-5, or a model_config object for additional configuration control A Claude model id. The model must be permitted as an advisor for this agent's model. |
 | `multiagent.coordinator.agents[].agent` | `object` | No | - | - |
 | `multiagent.coordinator.agents[].agent.id` | `string` | No | - | The ID of this resource. The `agent` ID. |
+| `multiagent.coordinator.agents[].agent.idRef` | `object` | No | - | Reference to a Agent in managedagents to populate id. |
+| `multiagent.coordinator.agents[].agent.idRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `multiagent.coordinator.agents[].agent.idRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `multiagent.coordinator.agents[].agent.idRef.policy` | `object` | No | - | Policies for referencing. |
+| `multiagent.coordinator.agents[].agent.idRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `multiagent.coordinator.agents[].agent.idRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `multiagent.coordinator.agents[].agent.idSelector` | `object` | No | - | Selector for a Agent in managedagents to populate id. |
+| `multiagent.coordinator.agents[].agent.idSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `multiagent.coordinator.agents[].agent.idSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `multiagent.coordinator.agents[].agent.idSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `multiagent.coordinator.agents[].agent.idSelector.policy` | `object` | No | - | Policies for selection. |
+| `multiagent.coordinator.agents[].agent.idSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `multiagent.coordinator.agents[].agent.idSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
 | `multiagent.coordinator.agents[].agent.version` | `number` | No | - | The agent's current version. Starts at 1 and increments when the agent is modified. The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified. |
 | `multiagent.coordinator.agents[].self` | `object` | No | - | - |
 | `multiagent.multiagent20261001` | `object` | No | - | - |
@@ -183,6 +196,19 @@ Agent is the Schema for the Agents API. A Managed Agents agent.
 | `multiagent.multiagent20261001.subagents.enabled.predefinedAgents` | `[]object` | No | - | Predefined agents that this agent can spawn as session threads. At most 20. Defaults to null. Null and an empty list both mean no predefined agents. This list is separate from workflows.predefined_agents, and an agent in one list is not added to the other. |
 | `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent` | `object` | No | - | - |
 | `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.id` | `string` | No | - | The ID of this resource. The `agent` ID. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idRef` | `object` | No | - | Reference to a Agent in managedagents to populate id. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idRef.policy` | `object` | No | - | Policies for referencing. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idSelector` | `object` | No | - | Selector for a Agent in managedagents to populate id. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idSelector.policy` | `object` | No | - | Policies for selection. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.idSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
 | `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent.version` | `number` | No | - | The agent's current version. Starts at 1 and increments when the agent is modified. The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified. |
 | `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].self` | `object` | No | - | - |
 | `multiagent.multiagent20261001.workflows` | `object` | No | - | Whether the agent can start workflow runs. Defaults to enabled. |
@@ -192,6 +218,19 @@ Agent is the Schema for the Agents API. A Managed Agents agent.
 | `multiagent.multiagent20261001.workflows.enabled.predefinedAgents` | `[]object` | No | - | Predefined agents that this agent can spawn as session threads. At most 20. Defaults to null. Null and an empty list both mean no predefined agents. This list is separate from workflows.predefined_agents, and an agent in one list is not added to the other. |
 | `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent` | `object` | No | - | - |
 | `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.id` | `string` | No | - | The ID of this resource. The `agent` ID. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idRef` | `object` | No | - | Reference to a Agent in managedagents to populate id. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idRef.policy` | `object` | No | - | Policies for referencing. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idSelector` | `object` | No | - | Selector for a Agent in managedagents to populate id. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idSelector.policy` | `object` | No | - | Policies for selection. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.idSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
 | `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent.version` | `number` | No | - | The agent's current version. Starts at 1 and increments when the agent is modified. The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified. |
 | `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].self` | `object` | No | - | - |
 | `name` | `string` | Yes* | - | Human-readable name for the agent. |
@@ -201,6 +240,19 @@ Agent is the Schema for the Agents API. A Managed Agents agent.
 | `skills[].anthropic.version` | `string` | No | - | The agent's current version. Starts at 1 and increments when the agent is modified. Version to pin. Defaults to latest if omitted. |
 | `skills[].custom` | `object` | No | - | - |
 | `skills[].custom.skillId` | `string` | No | - | Identifier of the Anthropic skill (e.g., "xlsx"). Tagged ID of the custom skill (e.g., "skill_01XJ5..."). |
+| `skills[].custom.skillIdRef` | `object` | No | - | Reference to a Skill in managedagents to populate skillId. |
+| `skills[].custom.skillIdRef.name` | `string` | Yes | - | Name of the referenced object. |
+| `skills[].custom.skillIdRef.namespace` | `string` | No | - | Namespace of the referenced object |
+| `skills[].custom.skillIdRef.policy` | `object` | No | - | Policies for referencing. |
+| `skills[].custom.skillIdRef.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `skills[].custom.skillIdRef.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
+| `skills[].custom.skillIdSelector` | `object` | No | - | Selector for a Skill in managedagents to populate skillId. |
+| `skills[].custom.skillIdSelector.matchControllerRef` | `boolean` | No | - | MatchControllerRef ensures an object with the same controller reference as the selecting object is selected. |
+| `skills[].custom.skillIdSelector.matchLabels` | `map[string]string` | No | - | MatchLabels ensures an object with matching labels is selected. |
+| `skills[].custom.skillIdSelector.namespace` | `string` | No | - | Namespace for the selector |
+| `skills[].custom.skillIdSelector.policy` | `object` | No | - | Policies for selection. |
+| `skills[].custom.skillIdSelector.policy.resolution` | `string` | No | `"Required"` | Resolution specifies whether resolution of this reference is required. The default is 'Required', which means the reconcile will fail if the reference cannot be resolved. 'Optional' means this reference will be a no-op if it cannot be resolved. Allowed values: `Required`, `Optional`. |
+| `skills[].custom.skillIdSelector.policy.resolve` | `string` | No | - | Resolve specifies when this reference should be resolved. The default is 'IfNotPresent', which will attempt to resolve the reference only when the corresponding field is not present. Use 'Always' to resolve the reference on every reconcile. Allowed values: `Always`, `IfNotPresent`. |
 | `skills[].custom.version` | `string` | No | - | The agent's current version. Starts at 1 and increments when the agent is modified. Version to pin. Defaults to latest if omitted. |
 | `system` | `string` | No | - | System prompt for the agent. |
 | `tools` | `[]object` | No | - | Tool configurations available to the agent. Maximum of 256 tools across all toolsets allowed. |

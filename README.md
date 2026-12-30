@@ -420,7 +420,28 @@ Each resource reports Crossplane's `Ready` and `Synced` conditions; the object's
 `Synced=False`.
 
 The provider checks each resource every poll interval (5 minutes by default) and puts back a change made outside it,
-in the Console for example. A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or `vaultIdSelector`.
+in the Console for example. Cross-resource references resolve external IDs from other managed resources:
+
+- A `VaultCredential` names its `Vault` by `vaultId`, `vaultIdRef`, or `vaultIdSelector`.
+- An `Agent` names custom `Skill` resources by `skillId`, `skillIdRef`, or `skillIdSelector` under `skills[].custom`,
+  and names other `Agent` resources in its multiagent roster by `id`, `idRef`, or `idSelector` under
+  `multiagent.coordinator.agents[].agent`, `multiagent.multiagent20261001.subagents.enabled.predefinedAgents[].agent`,
+  and `multiagent.multiagent20261001.workflows.enabled.predefinedAgents[].agent`.
+
+A few Crossplane reference behaviors apply to all of these fields:
+
+- **Namespace scope.** `*Ref` and `*Selector` default to the referencing resource's own namespace when `namespace` is
+  left unset, but Crossplane's `NamespacedReference` and `NamespacedSelector` accept an explicit `namespace` field and
+  the provider's service account can read managed resources cluster-wide. In multi-tenant clusters where namespaces
+  should not discover or bind to another namespace's external IDs, block cross-namespace `namespace` values at
+  admission and pair with `examples/policy/tenant-providerconfig.yaml`.
+- **Single match and self-invocation.** Each `*Selector` entry resolves to a single resource (the first matching
+  resource with a non-empty external name), not a fan-out list. Use the `self: {}` variant rather than a reference or
+  selector for recursive self-invocation; an `idSelector` that matches the agent itself before it is created will
+  deadlock on an empty external name. Prefer `idRef` or `matchControllerRef: true` over broad `matchLabels` selectors
+  for multiagent rosters.
+- **Resolution policy.** Crossplane's default resolution policy (`IfNotPresent`) populates the ID field once and does
+  not overwrite it if you later change the `*Ref` name unless you clear the ID field or set `policy.resolve: Always`.
 
 ### Exploring CRD fields
 
