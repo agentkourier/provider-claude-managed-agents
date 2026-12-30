@@ -97,6 +97,7 @@ func TestProviderResources(t *testing.T) {
 		"anthropic_beta_vault_credential": "VaultCredential",
 		"anthropic_beta_skill":            "Skill",
 		"anthropic_beta_memory_store":     "MemoryStore",
+		"anthropic_beta_deployment":       "Deployment",
 	}
 	if len(pc.Resources) != len(want) {
 		names := make([]string, 0, len(pc.Resources))
@@ -149,7 +150,7 @@ func TestProviderResources(t *testing.T) {
 			if hasProtection != (r.TerraformConfigurationInjector != nil) {
 				t.Errorf("schema has deletion_protection: %t, but injector set: %t", hasProtection, r.TerraformConfigurationInjector != nil)
 			}
-			if wantProtection := name != "anthropic_beta_vault_credential"; hasProtection != wantProtection {
+			if wantProtection := name != "anthropic_beta_vault_credential" && name != "anthropic_beta_deployment"; hasProtection != wantProtection {
 				t.Errorf("schema has deletion_protection: %t, want %t", hasProtection, wantProtection)
 			}
 		})
@@ -194,6 +195,7 @@ func TestLateInitIgnores(t *testing.T) {
 		"anthropic_beta_skill":            {"deletion_protection"},
 		"anthropic_beta_memory_store":     {"deletion_protection"},
 		"anthropic_beta_vault_credential": {"auth"},
+		"anthropic_beta_deployment":       {"resources"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := slices.Sorted(slices.Values(pc.Resources[name].LateInitializer.IgnoredFields))
@@ -212,6 +214,25 @@ func TestVaultCredentialReferencesVault(t *testing.T) {
 	}
 	if ref.TerraformName != "anthropic_beta_vault" {
 		t.Errorf("vault_id references %q, want anthropic_beta_vault", ref.TerraformName)
+	}
+}
+
+func TestDeploymentReferences(t *testing.T) {
+	r := GetProviderNamespaced().Resources["anthropic_beta_deployment"]
+	for field, want := range map[string]string{
+		"environment_id":                         "anthropic_beta_environment",
+		"agent.agent.id":                         "anthropic_beta_agent",
+		"vault_ids":                              "anthropic_beta_vault",
+		"resources.memory_store.memory_store_id": "anthropic_beta_memory_store",
+	} {
+		ref, ok := r.References[field]
+		if !ok {
+			t.Errorf("Deployment %s has no reference", field)
+			continue
+		}
+		if ref.TerraformName != want {
+			t.Errorf("Deployment %s references %q, want %s", field, ref.TerraformName, want)
+		}
 	}
 }
 

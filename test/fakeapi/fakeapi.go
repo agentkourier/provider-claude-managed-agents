@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package fakeapi is a stateful stand-in for the Claude Managed Agents
-// endpoints the provider calls: agents, environments, vaults, vault
-// credentials, skills and memory stores, and the lists of them the livecheck's
-// cleanup reads (test/livecheck). It keeps every object in memory,
+// endpoints the provider calls: agents, deployments, environments, vaults,
+// vault credentials, skills and memory stores, and the lists of them the
+// livecheck's cleanup reads (test/livecheck). It keeps every object in memory,
 // answers with the fields the API computes, never returns a write-only value,
 // and counts and logs every request. The request log records each sensitive
 // body field as <set> or <unset>, never its value.
@@ -36,6 +36,7 @@ type Kind string
 // The kinds the fake serves.
 const (
 	Agents       Kind = "agents"
+	Deployments  Kind = "deployments"
 	Environments Kind = "environments"
 	Vaults       Kind = "vaults"
 	Credentials  Kind = "credentials"
@@ -44,19 +45,20 @@ const (
 )
 
 // Kinds lists every kind the fake serves.
-var Kinds = []Kind{Agents, Environments, Vaults, Credentials, Skills, MemoryStores}
+var Kinds = []Kind{Agents, Deployments, Environments, Vaults, Credentials, Skills, MemoryStores}
 
 // idPrefix is each kind's ID prefix.
 var idPrefix = map[Kind]string{
-	Agents: "agent", Environments: "env", Vaults: "vlt", Credentials: "vcrd", Skills: "skill", MemoryStores: "memstore",
+	Agents: "agent", Deployments: "dpl", Environments: "env", Vaults: "vlt", Credentials: "vcrd", Skills: "skill",
+	MemoryStores: "memstore",
 }
 
 // typeName is each kind's `type` field.
 //
 //nolint:gosec // G101 reads "credential" in a type name as a hard-coded credential
 var typeName = map[Kind]string{
-	Agents: "agent", Environments: "environment", Vaults: "vault", Credentials: "vault_credential", Skills: "skill",
-	MemoryStores: "memory_store",
+	Agents: "agent", Deployments: "deployment", Environments: "environment", Vaults: "vault",
+	Credentials: "vault_credential", Skills: "skill", MemoryStores: "memory_store",
 }
 
 // ErrNotFound is returned by the controls for an ID the fake does not hold.
@@ -567,13 +569,18 @@ func (s *Server) archive(rt route) (map[string]any, error) {
 	if o.data["archived_at"] == nil {
 		now := s.timestamp()
 		o.data["archived_at"], o.data["updated_at"] = now, now
+		if o.kind == Deployments {
+			if sched, ok := o.data["schedule"].(map[string]any); ok && sched["type"] == "cron" {
+				sched["upcoming_runs_at"] = []any{}
+			}
+		}
 	}
 	return deepCopy(o.data), nil
 }
 
 func (s *Server) remove(rt route) (map[string]any, error) {
-	if rt.kind == Agents {
-		return nil, &apiError{http.StatusMethodNotAllowed, "invalid_request_error", "agents are archived, not deleted"}
+	if rt.kind == Agents || rt.kind == Deployments {
+		return nil, &apiError{http.StatusMethodNotAllowed, "invalid_request_error", string(rt.kind) + " are archived, not deleted"}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

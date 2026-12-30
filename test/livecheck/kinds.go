@@ -108,6 +108,12 @@ func (l *livecheck) newAgent(mrName, apiName string) *v1alpha1.Agent {
 		}}}
 }
 
+// newEnvironment returns an environment with promptOne as its description.
+func (l *livecheck) newEnvironment(mrName, apiName string) *v1alpha1.Environment {
+	return &v1alpha1.Environment{ObjectMeta: l.meta(mrName), Spec: v1alpha1.EnvironmentSpec{ManagedResourceSpec: l.spec(),
+		ForProvider: v1alpha1.EnvironmentParameters{Name: str(apiName), Description: str(promptOne)}}}
+}
+
 // newVault returns a vault.
 func (l *livecheck) newVault(mrName, apiName string) *v1alpha1.Vault {
 	return &v1alpha1.Vault{ObjectMeta: l.meta(mrName), Spec: v1alpha1.VaultSpec{ManagedResourceSpec: l.spec(),
@@ -132,8 +138,8 @@ func staticBearer(urlKey string) *v1alpha1.AuthParameters {
 
 // skillFiles is a skill's files: SKILL.md, named after its directory, and
 // notes.md with notes.
-func skillFiles(dir, notes string) []v1alpha1.FileParameters {
-	return []v1alpha1.FileParameters{
+func skillFiles(dir, notes string) []v1alpha1.SkillFileParameters {
+	return []v1alpha1.SkillFileParameters{
 		{Path: str(dir + "/SKILL.md"), Content: str("---\nname: " + dir + "\ndescription: The provider livecheck's skill.\n---\n\nFollow the notes.\n")},
 		{Path: str(dir + "/notes.md"), Content: str(notes)},
 	}
@@ -147,10 +153,34 @@ var kindCases = []kindCase{
 		edited: fieldIs("system", promptTwo),
 	},
 	{
+		kind: kDeployment, archives: true,
+		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
+			return &v1alpha1.Deployment{ObjectMeta: l.meta(mrName), Spec: v1alpha1.DeploymentSpec{ManagedResourceSpec: l.spec(),
+				ForProvider: v1alpha1.DeploymentParameters{
+					Name:             str(apiName),
+					Description:      str(promptOne),
+					EnvironmentIDRef: &xpv2.NamespacedReference{Name: l.parentEnvMR},
+					Agent: &v1alpha1.DeploymentAgentParameters{
+						Agent: &v1alpha1.AgentAgentParameters{
+							IDRef: &xpv2.NamespacedReference{Name: l.parentAgentMR},
+						},
+					},
+					InitialEvents: []v1alpha1.InitialEventsParameters{{
+						UserMessage: &v1alpha1.UserMessageParameters{
+							Content: []v1alpha1.UserMessageContentParameters{{
+								Text: &v1alpha1.ContentTextParameters{Text: str("Reply with one word.")},
+							}},
+						},
+					}},
+				}}}
+		},
+		edit:   func(mg xpresource.Managed) { mg.(*v1alpha1.Deployment).Spec.ForProvider.Description = str(promptTwo) },
+		edited: fieldIs("description", promptTwo),
+	},
+	{
 		kind: kEnvironment,
 		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
-			return &v1alpha1.Environment{ObjectMeta: l.meta(mrName), Spec: v1alpha1.EnvironmentSpec{ManagedResourceSpec: l.spec(),
-				ForProvider: v1alpha1.EnvironmentParameters{Name: str(apiName), Description: str(promptOne)}}}
+			return l.newEnvironment(mrName, apiName)
 		},
 		edit:   func(mg xpresource.Managed) { mg.(*v1alpha1.Environment).Spec.ForProvider.Description = str(promptTwo) },
 		edited: fieldIs("description", promptTwo),
@@ -199,7 +229,7 @@ var kindCases = []kindCase{
 		kind: kMemoryStore,
 		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
 			return &v1alpha1.MemoryStore{ObjectMeta: l.meta(mrName), Spec: v1alpha1.MemoryStoreSpec{ManagedResourceSpec: l.spec(),
-				ForProvider: v1alpha1.MemoryStoreParameters{Name: str(apiName), Description: str(promptOne)}}}
+				ForProvider: v1alpha1.MemoryStoreParameters_2{Name: str(apiName), Description: str(promptOne)}}}
 		},
 		edit:   func(mg xpresource.Managed) { mg.(*v1alpha1.MemoryStore).Spec.ForProvider.Description = str(promptTwo) },
 		edited: fieldIs("description", promptTwo),

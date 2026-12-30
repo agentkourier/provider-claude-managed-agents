@@ -11,8 +11,8 @@ metadata:
     meta.crossplane.io/source: github.com/agentkourier/provider-claude-managed-agents
     meta.crossplane.io/license: Apache-2.0
     meta.crossplane.io/description: |
-      A Crossplane provider for Claude Managed Agents: Agent, Environment, Vault, VaultCredential, Skill and
-      MemoryStore as namespaced managed resources.
+      A Crossplane provider for Claude Managed Agents: Agent, Deployment, Environment, Vault, VaultCredential, Skill
+      and MemoryStore as namespaced managed resources.
     meta.crossplane.io/readme: |
       A Crossplane provider for Claude Managed Agents, generated with Upjet from Anthropic's Terraform provider. It is
       not an Anthropic or Upbound product. See https://github.com/agentkourier/provider-claude-managed-agents.

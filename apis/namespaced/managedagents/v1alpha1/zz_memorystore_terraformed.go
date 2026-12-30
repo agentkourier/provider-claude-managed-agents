@@ -112,7 +112,7 @@ func (tr *MemoryStore) GetMergedParameters(shouldMergeInitProvider bool) (map[st
 // LateInitialize this MemoryStore using its observed tfState.
 // returns True if there are any spec changes for the resource.
 func (tr *MemoryStore) LateInitialize(attrs []byte) (bool, error) {
-	params := &MemoryStoreParameters{}
+	params := &MemoryStoreParameters_2{}
 	if err := json.TFParser.Unmarshal(attrs, params); err != nil {
 		return false, errors.Wrap(err, "failed to unmarshal Terraform state parameters for late-initialization")
 	}

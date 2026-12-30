@@ -49,6 +49,7 @@ var Kinds = map[string]string{
 	"anthropic_beta_vault_credential": "VaultCredential",
 	"anthropic_beta_skill":            "Skill",
 	"anthropic_beta_memory_store":     "MemoryStore",
+	"anthropic_beta_deployment":       "Deployment",
 }
 
 // frameworkIncludeList is the Terraform Plugin Framework include list: every
@@ -166,5 +167,29 @@ func configure(p *ujconfig.Provider) {
 			TerraformName: "anthropic_beta_vault",
 		}
 		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "auth")
+	})
+
+	// Deployment: resources is not late-initialized. Upstream replaces the
+	// entire resources list on every update, and a github_repository entry can
+	// carry a write-only authorization_token_wo from a Secret. Late-init would
+	// copy the repository without authorizationTokenWoSecretRef, so the next
+	// update to any field would send resources without the token and drop it.
+	// Ignoring resources causes lateinit.Connecter to refuse adopting an
+	// object whose resources are undeclared or declared in both forProvider
+	// and initProvider.
+	p.AddResourceConfigurator("anthropic_beta_deployment", func(r *ujconfig.Resource) {
+		r.References["environment_id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_environment",
+		}
+		r.References["agent.agent.id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_agent",
+		}
+		r.References["vault_ids"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_vault",
+		}
+		r.References["resources.memory_store.memory_store_id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_memory_store",
+		}
+		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "resources")
 	})
 }

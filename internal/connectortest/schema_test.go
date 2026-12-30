@@ -180,12 +180,14 @@ type emptyVariantParent struct {
 	computed bool
 }
 
-// emptyVariantParents lists every nested attribute under b that has a nested
-// attribute with no attributes of its own.
+// emptyVariantParents lists every configurable nested attribute under b that
+// has a nested attribute with no attributes of its own. Computed-only
+// (read-only) attributes are skipped because they never appear in
+// spec.forProvider or spec.initProvider and late-init never touches them.
 func emptyVariantParents(b tfBlock, prefix []string) []emptyVariantParent {
 	var out []emptyVariantParent
 	for name, a := range b.Attributes {
-		if a.NestedType == nil {
+		if a.NestedType == nil || (a.Computed && !a.Optional && !a.Required) {
 			continue
 		}
 		path := append(slices.Clone(prefix), name)
@@ -240,7 +242,7 @@ func TestLateInitSensitiveRefused(t *testing.T) {
 	pc := config.GetProviderNamespaced()
 	mappings := map[string]map[string]string{}
 	for _, mg := range []resource.Terraformed{
-		&v1alpha1.Agent{}, &v1alpha1.Environment{}, &v1alpha1.Vault{},
+		&v1alpha1.Agent{}, &v1alpha1.Deployment{}, &v1alpha1.Environment{}, &v1alpha1.Vault{},
 		&v1alpha1.VaultCredential{}, &v1alpha1.Skill{}, &v1alpha1.MemoryStore{},
 	} {
 		mappings[mg.GetTerraformResourceType()] = mg.GetConnectionDetailsMapping()
@@ -352,7 +354,7 @@ func TestLateInitIgnoresAreSafe(t *testing.T) {
 	pc := config.GetProviderNamespaced()
 	mappings := map[string]map[string]string{}
 	for _, mg := range []resource.Terraformed{
-		&v1alpha1.Agent{}, &v1alpha1.Environment{}, &v1alpha1.Vault{},
+		&v1alpha1.Agent{}, &v1alpha1.Deployment{}, &v1alpha1.Environment{}, &v1alpha1.Vault{},
 		&v1alpha1.VaultCredential{}, &v1alpha1.Skill{}, &v1alpha1.MemoryStore{},
 	} {
 		mappings[mg.GetTerraformResourceType()] = mg.GetConnectionDetailsMapping()
@@ -424,6 +426,7 @@ func notSentOnUpdate(t *testing.T, s fwschema.Schema, path []string) string {
 	t.Helper()
 	attrs := s.Attributes
 	var a fwschema.Attribute
+	underList := false
 	for i, name := range path {
 		var ok bool
 		if a, ok = attrs[name]; !ok {
@@ -433,14 +436,20 @@ func notSentOnUpdate(t *testing.T, s fwschema.Schema, path []string) string {
 		case fwschema.SingleNestedAttribute:
 			attrs = n.Attributes
 		case fwschema.ListNestedAttribute:
+			underList = true
 			attrs = n.NestedObject.Attributes
 		case fwschema.SetNestedAttribute:
+			underList = true
 			attrs = n.NestedObject.Attributes
 		case fwschema.MapNestedAttribute:
 			attrs = n.NestedObject.Attributes
 		}
 	}
-	if a.IsWriteOnly() {
+	// A write-only attribute inside a list (such as Deployment's
+	// resources[].github_repository.authorization_token_wo) is resent whenever
+	// the parent list is replaced on update, so it is NOT exempt from late-init
+	// protection.
+	if a.IsWriteOnly() && !underList {
 		return "write-only"
 	}
 	sa, ok := a.(fwschema.StringAttribute)

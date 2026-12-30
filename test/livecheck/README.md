@@ -11,17 +11,17 @@ the Terraform provider, and the provider's tests import it.
 
 ## What it costs
 
-API calls only. It starts no session and runs no model, so it spends no tokens. It makes up to 16 objects (3 agents,
-1 environment, 4 vaults, 6 vault credentials, 1 skill, 1 memory store), changes a few of them, and reads them on every
-poll of the provider and every look of its own (every 2 seconds while it waits). A run takes about 5 to 10 minutes at
-the default 15s poll.
+API calls only. It starts no session and runs no model, so it spends no tokens. It makes up to 19 objects (4 agents,
+2 environments, 4 vaults, 6 vault credentials, 1 skill, 1 memory store, 1 unscheduled deployment), changes a few of
+them, and reads them on every poll of the provider and every look of its own (every 2 seconds while it waits). A run
+takes about 5 to 10 minutes at the default 15s poll.
 
 ## What it does
 
 Every check runs at once, each on resources of its own.
 
-Per kind (`agent`, `environment`, `vault`, `vaultcredential`, `skill`, `memorystore`), in order; a step that fails
-skips the rest of its kind:
+Per kind (`agent`, `environment`, `vault`, `vaultcredential`, `skill`, `memorystore`, `deployment`), in order; a step
+that fails skips the rest of its kind:
 
 | Step | What passes |
 |------|-------------|
@@ -29,7 +29,7 @@ skips the rest of its kind:
 | `change` | One field changed in the spec reaches the API with exactly one update, then it settles. |
 | `adopt` | A second resource with the first one's external name becomes Ready and Synced on the same object, never Synced=False, with no create and no update, and settles. A VaultCredential's adoption makes one update: the API never returns its token, so the provider sends the Secret's once. |
 | `orphan` | Delete is dropped from the second resource's `managementPolicies`, it is deleted, and the object stays. |
-| `delete` | The first resource is deleted and goes; the API archives its agent, or no longer has its other object (404). |
+| `delete` | The first resource is deleted and goes; the API archives its agent or deployment, or no longer has its other object (404). |
 
 "Settles" means: across three of the provider's polls, no UpdatedExternalResource event about the resource, the same
 object in the API (its `updated_at`, an agent's `version`, a skill's `latest_version_id`, `archived_at`), and Synced
@@ -95,14 +95,14 @@ On exit, after a failure, a check's panic or Ctrl-C too, it:
 2. if the run made its ClusterProviderConfig, and it still carries the run's label, deletes it and strips the
    finalizers that hold it, even when step 1 failed or ran out of time;
 3. then, even when step 1 or 2 failed or ran out of time, lists every kind in the API, archived objects included, and
-   archives each live agent, and deletes each environment, vault (each credential in it first), skill and memory store,
-   whose name starts with the prefix and a hyphen. That catches objects the provider made and never recorded as well
-   as those a failed check left.
+   archives each live deployment and agent, and deletes each environment, vault (each credential in it first), skill
+   and memory store, whose name starts with the prefix and a hyphen. That catches objects the provider made and never
+   recorded as well as those a failed check left.
 
 Step 1 has 3 minutes, step 2 has 1 and step 3 has 5 of its own; each request to the cluster has 30 seconds. It prints what it
-removed, and anything it could not remove with the prefix to find it by. The API has no agent delete, so the run's
-agents stay in the workspace, archived. A create already in flight when the cleanup began can land after the sweep;
-look for the prefix if a run was interrupted.
+removed, and anything it could not remove with the prefix to find it by. The API has no agent or deployment delete, so
+the run's agents and deployments stay in the workspace, archived. A create already in flight when the cleanup began can
+land after the sweep; look for the prefix if a run was interrupted.
 
 ## How to run it
 

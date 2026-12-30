@@ -128,7 +128,7 @@ func preflight(ctx context.Context, kube client.Client, cfg config, prefix strin
 // managedLists returns an empty list of each managed resource kind.
 func managedLists() []client.ObjectList {
 	return []client.ObjectList{
-		&v1alpha1.AgentList{}, &v1alpha1.EnvironmentList{}, &v1alpha1.VaultList{},
+		&v1alpha1.AgentList{}, &v1alpha1.DeploymentList{}, &v1alpha1.EnvironmentList{}, &v1alpha1.VaultList{},
 		&v1alpha1.VaultCredentialList{}, &v1alpha1.SkillList{}, &v1alpha1.MemoryStoreList{},
 	}
 }
@@ -138,6 +138,10 @@ func items(l client.ObjectList) []client.Object {
 	var out []client.Object
 	switch l := l.(type) {
 	case *v1alpha1.AgentList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	case *v1alpha1.DeploymentList:
 		for i := range l.Items {
 			out = append(out, &l.Items[i])
 		}

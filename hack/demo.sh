@@ -332,7 +332,7 @@ down() {
   if [ -n "${ns}" ]; then
     say "deleting the workspace's objects through the provider"
     # Credentials and agents first, then the vaults and environments they may refer to.
-    delete_managed agents vaultcredentials skills memorystores
+    delete_managed deployments agents vaultcredentials skills memorystores
     delete_managed vaults environments
   fi
   say "deleting kind cluster ${CLUSTER}"

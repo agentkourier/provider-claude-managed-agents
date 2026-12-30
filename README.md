@@ -1,14 +1,15 @@
 # provider-claude-managed-agents
 
 A Crossplane provider for Claude Managed Agents. It
-keeps agents, environments, vaults, vault credentials, skills and memory stores in a Managed Agents workspace in line
-with namespaced Kubernetes resources, and takes every sensitive value from a Secret.
+keeps agents, deployments, environments, vaults, vault credentials, skills and memory stores in a Managed Agents
+workspace in line with namespaced Kubernetes resources, and takes every sensitive value from a Secret.
 
 It serves these managed resources in `managedagents.anthropic.m.agentkourier.dev/v1alpha1`, all namespaced:
 
 | Kind              | Upstream resource                 |
 | ----------------- | --------------------------------- |
 | `Agent`           | `anthropic_beta_agent`            |
+| `Deployment`      | `anthropic_beta_deployment`       |
 | `Environment`     | `anthropic_beta_environment`      |
 | `Vault`           | `anthropic_beta_vault`            |
 | `VaultCredential` | `anthropic_beta_vault_credential` |
@@ -157,8 +158,10 @@ Vault with `kubectl -n default delete vault.managedagents.anthropic.m.agentkouri
 
 On 2026-12-06 the livecheck ([test/livecheck](test/livecheck/README.md)) passed all 49 of its checks against the real
 API, with the `anthropic-beta: managed-agents-2026-04-01` header that Go SDK v2.17.0 sends. The provider ran on the host,
-polling every 15 seconds, against a kind v0.33.0 cluster (Kubernetes v1.37.0) that held the CRDs. For each of the six
-kinds the run created an object and saw no write across three polls, changed one field and saw exactly one update,
+polling every 15 seconds, against a kind v0.33.0 cluster (Kubernetes v1.37.0) that held the CRDs. For each of the
+original six kinds (`Agent`, `Environment`, `Vault`, `VaultCredential`, `Skill`, and `MemoryStore`; `Deployment` was
+added later and has not yet been live-checked against the real API) the run created an object and saw no write across
+three polls, changed one field and saw exactly one update,
 adopted the object by its external name, orphaned it and deleted it. It also covered MCP server URLs from a Secret,
 the refusal of undeclared MCP servers, the three credential auth types and their networking, deletion protection, a
 refused forced replacement, and a scan of the resources, events and provider log for the run's secrets. The beta API
@@ -393,9 +396,9 @@ from using a `ClusterProviderConfig` (see
 
 - **Every value upstream marks sensitive comes from a Secret** in the managed resource's own namespace, through a
   `...SecretRef` field: credential tokens and secrets (`tokenWoSecretRef`, `accessTokenWoSecretRef`,
-  `refreshTokenWoSecretRef`, `clientSecretWoSecretRef`, `secretValueWoSecretRef`), MCP server URLs
-  (`mcpServerUrlSecretRef`, an Agent's `urlSecretRef`) and OAuth token endpoints (`tokenEndpointSecretRef`). None has
-  a plain field in the CRDs.
+  `refreshTokenWoSecretRef`, `clientSecretWoSecretRef`, `secretValueWoSecretRef`), a Deployment's GitHub repository
+  authorization token (`authorizationTokenWoSecretRef`), MCP server URLs (`mcpServerUrlSecretRef`, an Agent's
+  `urlSecretRef`) and OAuth token endpoints (`tokenEndpointSecretRef`). None has a plain field in the CRDs.
 - **The provider reads Secrets.** Crossplane grants every provider's service account all verbs on Secrets in every
   namespace ([Crossplane v2.5.0](https://github.com/crossplane/crossplane/blob/v2.5.0/internal/controller/rbac/provider/roles/roles.go)).
   By default (`--enable-secret-cache`, env `ENABLE_SECRET_CACHE=true`) the provider reads Secrets through an informer
@@ -420,7 +423,14 @@ Each resource reports Crossplane's `Ready` and `Synced` conditions; the object's
 `Synced=False`.
 
 The provider checks each resource every poll interval (5 minutes by default) and puts back a change made outside it,
-in the Console for example. A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or `vaultIdSelector`.
+in the Console for example (computed fields such as a Deployment's `status`—`active` or `paused`—are observed only, so
+pausing a Deployment in the Console is not reverted). A VaultCredential names its Vault by `vaultId`, `vaultIdRef` or
+`vaultIdSelector`. A Deployment names its Agent (`agent.agent.id`, `idRef` or `idSelector`), Environment
+(`environmentId`, `environmentIdRef` or `environmentIdSelector`), Vaults (`vaultIds`, `vaultIdsRefs` or
+`vaultIdsSelector`), and mounted MemoryStores (`resources[].memoryStore.memoryStoreId`, `memoryStoreIdRef` or
+`memoryStoreIdSelector`). When `agent.agent.version` is omitted on a Deployment, upstream pins the agent's latest
+version at create time or when `agent.agent.id` changes; later edits to the `Agent` resource do not advance the pinned
+version automatically.
 
 ### Exploring CRD fields
 
@@ -440,11 +450,12 @@ Add `--recursive` to list the full field tree under any path.
 ### Delete, protection and orphaning
 
 - **Delete removes the object.** Deleting a resource whose `managementPolicies` include `Delete` (the default, `["*"]`)
-  archives its agent or deletes its other object, and then the resource goes. Upstream archives an agent, and deletes
-  a skill with every version it published
+  archives its agent or deployment, or deletes its other object, and then the resource goes. Upstream archives an agent
+  or deployment, and deletes a skill with every version it published
   ([upstream](https://github.com/anthropics/terraform-provider-anthropic/tree/v0.1.0/docs/resources)).
 - **`deletionProtection` defaults to false here**, unlike upstream, where it defaults to true. Agent, Environment,
-  Vault, Skill and MemoryStore have it; when the spec leaves it out, the provider sends false.
+  Vault, Skill and MemoryStore have it; when the spec leaves it out, the provider sends false. VaultCredential and
+  Deployment have no `deletionProtection` field upstream.
 - **A protected object refuses delete.** If a resource's recorded state has `deletionProtection: true`, deleting the
   resource is refused: the finalizer stays, the object stays, and `Synced=False` carries upstream's message. The
   decision is made on the recorded state, not the spec, and Crossplane makes no update while deleting, so changing the
@@ -463,11 +474,13 @@ Add `--recursive` to list the full field tree under any path.
 
 ### Rotating a credential
 
-A write-only value (a token, an OAuth secret, an environment variable's value) is sent to the API but never read back,
+A write-only value (a token, an OAuth secret, an environment variable's value, or a Deployment's GitHub repository
+authorization token) is sent to the API but never read back,
 so the provider cannot see when it changes. Changing the Secret alone sends nothing. To rotate, put the new value in
 the Secret and change the field's version companion: `tokenWoVersion`, `accessTokenWoVersion`,
-`refreshTokenWoVersion`, `clientSecretWoVersion` or `secretValueWoVersion`. The next reconcile makes one update that
-carries the Secret's current value.
+`refreshTokenWoVersion`, `clientSecretWoVersion`, `secretValueWoVersion` or `authorizationTokenWoVersion`. The next
+reconcile makes one update that carries the Secret's current value (for a Deployment, any update to another field also
+replaces `resources` whole and sends the Secret's current GitHub token).
 
 ### Adopting an existing object
 
@@ -479,6 +492,12 @@ creating one.
   out of the spec are kept. Values the spec declares differently from the object are written on the next reconcile,
   as any change would be. A VaultCredential whose `auth` is in `spec.forProvider` makes one update on adoption even
   when nothing differs: its write-only values cannot be read, so the update sends the Secret's values.
+- **Deployment `resources`.** Upstream replaces a Deployment's `resources` list whole on every update, and a
+  `githubRepository` entry can carry a write-only `authorizationTokenWoSecretRef` that late initialization cannot
+  populate. Late initialization therefore skips `resources`: adopting a Deployment that already holds `resources`
+  without declaring them in `spec.forProvider` is refused with `Synced=False` (`refusing to late-initialize`) before
+  any write, and declaring a `githubRepository` `authorizationTokenWoSecretRef` in `spec.initProvider.resources` is
+  refused so a later update cannot drop the token.
 - **VaultCredential.** Its external name is the credential's ID alone; its vault comes from the spec (`vaultId`,
   `vaultIdRef` or `vaultIdSelector`).
 - **Skill.** An adopted skill is taken over at its live version: its declared files are not published on adoption,
@@ -651,23 +670,24 @@ logs Secret values. See [What the provider refuses](#what-the-provider-refuses) 
 Remove resources in this order so Crossplane finalizers delete (or archive) remote objects cleanly before the provider
 controller and its CRDs are removed:
 
-1. Delete all managed resources first, deleting dependents (agents, vault credentials, skills and memory stores) before
-   vaults and environments. Pass `--wait=false` so a deletion-protected resource does not hang the command. For any
-   resource with `deletionProtection: true`, either set `deletionProtection: false` and wait for
+1. Delete all managed resources first, deleting dependents (deployments, agents, vault credentials, skills and memory
+   stores) before vaults and environments. Pass `--wait=false` so a deletion-protected resource does not hang the
+   command. For any resource with `deletionProtection: true`, either set `deletionProtection: false` and wait for
    `status.atProvider.deletionProtection` to become `false`, or remove `Delete` from `spec.managementPolicies` to orphan
    the remote object.
 
    ```sh
+   kubectl delete deployments.managedagents.anthropic.m.agentkourier.dev --all -A --wait=false
    kubectl delete agents.managedagents.anthropic.m.agentkourier.dev,vaultcredentials.managedagents.anthropic.m.agentkourier.dev,skills.managedagents.anthropic.m.agentkourier.dev,memorystores.managedagents.anthropic.m.agentkourier.dev --all -A --wait=false
    kubectl delete vaults.managedagents.anthropic.m.agentkourier.dev,environments.managedagents.anthropic.m.agentkourier.dev --all -A --wait=false
    ```
 
-2. Wait until every managed resource is gone and its finalizers have cleared (query the six managed resource kinds
+2. Wait until every managed resource is gone and its finalizers have cleared (query the seven managed resource kinds
    directly rather than the `anthropic` category, which also lists `ProviderConfig`, `ClusterProviderConfig`, and
    `ProviderConfigUsage`):
 
    ```sh
-   kubectl get agents.managedagents.anthropic.m.agentkourier.dev,environments.managedagents.anthropic.m.agentkourier.dev,memorystores.managedagents.anthropic.m.agentkourier.dev,skills.managedagents.anthropic.m.agentkourier.dev,vaults.managedagents.anthropic.m.agentkourier.dev,vaultcredentials.managedagents.anthropic.m.agentkourier.dev -A
+   kubectl get agents.managedagents.anthropic.m.agentkourier.dev,deployments.managedagents.anthropic.m.agentkourier.dev,environments.managedagents.anthropic.m.agentkourier.dev,memorystores.managedagents.anthropic.m.agentkourier.dev,skills.managedagents.anthropic.m.agentkourier.dev,vaults.managedagents.anthropic.m.agentkourier.dev,vaultcredentials.managedagents.anthropic.m.agentkourier.dev -A
    ```
 
    Do not proceed while any managed resource remains. Deleting the `Provider` before finalizers clear removes the

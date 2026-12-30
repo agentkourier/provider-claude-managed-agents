@@ -23,6 +23,7 @@ type kind string
 // The kinds the provider serves.
 const (
 	kAgent       kind = "agent"
+	kDeployment  kind = "deployment"
 	kEnvironment kind = "environment"
 	kVault       kind = "vault"
 	kCredential  kind = "vaultcredential"
@@ -141,6 +142,8 @@ func (w *workspace) get(ctx context.Context, k kind, parent, id string) (map[str
 	switch k {
 	case kAgent:
 		raw, err = rawJSON(w.client.Beta.Agents.Get(ctx, id, anthropic.BetaAgentGetParams{}))
+	case kDeployment:
+		raw, err = rawJSON(w.client.Beta.Deployments.Get(ctx, id, anthropic.BetaDeploymentGetParams{}))
 	case kEnvironment:
 		raw, err = rawJSON(w.client.Beta.Environments.Get(ctx, id, anthropic.BetaEnvironmentGetParams{}))
 	case kVault:
@@ -229,13 +232,13 @@ type swept struct {
 	name string
 }
 
-// sweep archives every live agent, and deletes every environment, vault (and
-// each credential in it), skill and memory store, whose name or display name
-// starts with prefix and a hyphen, archived ones included where the API lists
-// them only on request. It lists first and removes after, kind by kind, so a
-// page is never read while it changes; it goes on past a failure and returns
-// every error joined. It catches what the provider made and never recorded as
-// well as what a check left.
+// sweep archives every live deployment and agent, and deletes every
+// environment, vault (and each credential in it), skill and memory store,
+// whose name or display name starts with prefix and a hyphen, archived ones
+// included where the API lists them only on request. It lists first and
+// removes after, kind by kind, so a page is never read while it changes; it
+// goes on past a failure and returns every error joined. It catches what the
+// provider made and never recorded as well as what a check left.
 func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
 	// The run's names are prefix-<what>: the hyphen keeps livecheck-1234abcd
 	// from matching another run's livecheck-1234abcd0.
@@ -250,6 +253,15 @@ func (w *workspace) sweep(ctx context.Context, prefix string) ([]swept, error) {
 		done = append(done, swept{k, id, name})
 	}
 
+	deployments := w.client.Beta.Deployments.ListAutoPaging(ctx, anthropic.BetaDeploymentListParams{})
+	for _, d := range collect(deployments.Next, deployments.Current, deployments.Err, &errs, "deployments") {
+		if strings.HasPrefix(d.Name, prefix) && d.ArchivedAt.IsZero() {
+			remove(kDeployment, d.ID, d.Name, func() error {
+				_, err := w.client.Beta.Deployments.Archive(ctx, d.ID, anthropic.BetaDeploymentArchiveParams{})
+				return err
+			})
+		}
+	}
 	agents := w.client.Beta.Agents.ListAutoPaging(ctx, anthropic.BetaAgentListParams{})
 	for _, a := range collect(agents.Next, agents.Current, agents.Err, &errs, "agents") {
 		if strings.HasPrefix(a.Name, prefix) && a.ArchivedAt.IsZero() {

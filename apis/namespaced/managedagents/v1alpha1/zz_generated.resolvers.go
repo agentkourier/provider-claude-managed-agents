@@ -12,6 +12,169 @@ import (
 	client "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// ResolveReferences of this Deployment.
+func (mg *Deployment) ResolveReferences(ctx context.Context, c client.Reader) error {
+	r := reference.NewAPINamespacedResolver(c, mg)
+
+	var rsp reference.NamespacedResolutionResponse
+	var mrsp reference.MultiNamespacedResolutionResponse
+	var err error
+
+	if mg.Spec.ForProvider.Agent != nil {
+		if mg.Spec.ForProvider.Agent.Agent != nil {
+			rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+				CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.Agent.Agent.ID),
+				Extract:      reference.ExternalName(),
+				Namespace:    mg.GetNamespace(),
+				Reference:    mg.Spec.ForProvider.Agent.Agent.IDRef,
+				Selector:     mg.Spec.ForProvider.Agent.Agent.IDSelector,
+				To: reference.To{
+					List:    &AgentList{},
+					Managed: &Agent{},
+				},
+			})
+			if err != nil {
+				return errors.Wrap(err, "mg.Spec.ForProvider.Agent.Agent.ID")
+			}
+			mg.Spec.ForProvider.Agent.Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+			mg.Spec.ForProvider.Agent.Agent.IDRef = rsp.ResolvedReference
+
+		}
+	}
+	rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+		CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.EnvironmentID),
+		Extract:      reference.ExternalName(),
+		Namespace:    mg.GetNamespace(),
+		Reference:    mg.Spec.ForProvider.EnvironmentIDRef,
+		Selector:     mg.Spec.ForProvider.EnvironmentIDSelector,
+		To: reference.To{
+			List:    &EnvironmentList{},
+			Managed: &Environment{},
+		},
+	})
+	if err != nil {
+		return errors.Wrap(err, "mg.Spec.ForProvider.EnvironmentID")
+	}
+	mg.Spec.ForProvider.EnvironmentID = reference.ToPtrValue(rsp.ResolvedValue)
+	mg.Spec.ForProvider.EnvironmentIDRef = rsp.ResolvedReference
+
+	for i3 := 0; i3 < len(mg.Spec.ForProvider.Resources); i3++ {
+		if mg.Spec.ForProvider.Resources[i3].MemoryStore != nil {
+			rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+				CurrentValue: reference.FromPtrValue(mg.Spec.ForProvider.Resources[i3].MemoryStore.MemoryStoreID),
+				Extract:      reference.ExternalName(),
+				Namespace:    mg.GetNamespace(),
+				Reference:    mg.Spec.ForProvider.Resources[i3].MemoryStore.MemoryStoreIDRef,
+				Selector:     mg.Spec.ForProvider.Resources[i3].MemoryStore.MemoryStoreIDSelector,
+				To: reference.To{
+					List:    &MemoryStoreList{},
+					Managed: &MemoryStore{},
+				},
+			})
+			if err != nil {
+				return errors.Wrap(err, "mg.Spec.ForProvider.Resources[i3].MemoryStore.MemoryStoreID")
+			}
+			mg.Spec.ForProvider.Resources[i3].MemoryStore.MemoryStoreID = reference.ToPtrValue(rsp.ResolvedValue)
+			mg.Spec.ForProvider.Resources[i3].MemoryStore.MemoryStoreIDRef = rsp.ResolvedReference
+
+		}
+	}
+	mrsp, err = r.ResolveMultiple(ctx, reference.MultiNamespacedResolutionRequest{
+		CurrentValues: reference.FromPtrValues(mg.Spec.ForProvider.VaultIds),
+		Extract:       reference.ExternalName(),
+		Namespace:     mg.GetNamespace(),
+		References:    mg.Spec.ForProvider.VaultIdsRefs,
+		Selector:      mg.Spec.ForProvider.VaultIdsSelector,
+		To: reference.To{
+			List:    &VaultList{},
+			Managed: &Vault{},
+		},
+	})
+	if err != nil {
+		return errors.Wrap(err, "mg.Spec.ForProvider.VaultIds")
+	}
+	mg.Spec.ForProvider.VaultIds = reference.ToPtrValues(mrsp.ResolvedValues)
+	mg.Spec.ForProvider.VaultIdsRefs = mrsp.ResolvedReferences
+
+	if mg.Spec.InitProvider.Agent != nil {
+		if mg.Spec.InitProvider.Agent.Agent != nil {
+			rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+				CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.Agent.Agent.ID),
+				Extract:      reference.ExternalName(),
+				Namespace:    mg.GetNamespace(),
+				Reference:    mg.Spec.InitProvider.Agent.Agent.IDRef,
+				Selector:     mg.Spec.InitProvider.Agent.Agent.IDSelector,
+				To: reference.To{
+					List:    &AgentList{},
+					Managed: &Agent{},
+				},
+			})
+			if err != nil {
+				return errors.Wrap(err, "mg.Spec.InitProvider.Agent.Agent.ID")
+			}
+			mg.Spec.InitProvider.Agent.Agent.ID = reference.ToPtrValue(rsp.ResolvedValue)
+			mg.Spec.InitProvider.Agent.Agent.IDRef = rsp.ResolvedReference
+
+		}
+	}
+	rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+		CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.EnvironmentID),
+		Extract:      reference.ExternalName(),
+		Namespace:    mg.GetNamespace(),
+		Reference:    mg.Spec.InitProvider.EnvironmentIDRef,
+		Selector:     mg.Spec.InitProvider.EnvironmentIDSelector,
+		To: reference.To{
+			List:    &EnvironmentList{},
+			Managed: &Environment{},
+		},
+	})
+	if err != nil {
+		return errors.Wrap(err, "mg.Spec.InitProvider.EnvironmentID")
+	}
+	mg.Spec.InitProvider.EnvironmentID = reference.ToPtrValue(rsp.ResolvedValue)
+	mg.Spec.InitProvider.EnvironmentIDRef = rsp.ResolvedReference
+
+	for i3 := 0; i3 < len(mg.Spec.InitProvider.Resources); i3++ {
+		if mg.Spec.InitProvider.Resources[i3].MemoryStore != nil {
+			rsp, err = r.Resolve(ctx, reference.NamespacedResolutionRequest{
+				CurrentValue: reference.FromPtrValue(mg.Spec.InitProvider.Resources[i3].MemoryStore.MemoryStoreID),
+				Extract:      reference.ExternalName(),
+				Namespace:    mg.GetNamespace(),
+				Reference:    mg.Spec.InitProvider.Resources[i3].MemoryStore.MemoryStoreIDRef,
+				Selector:     mg.Spec.InitProvider.Resources[i3].MemoryStore.MemoryStoreIDSelector,
+				To: reference.To{
+					List:    &MemoryStoreList{},
+					Managed: &MemoryStore{},
+				},
+			})
+			if err != nil {
+				return errors.Wrap(err, "mg.Spec.InitProvider.Resources[i3].MemoryStore.MemoryStoreID")
+			}
+			mg.Spec.InitProvider.Resources[i3].MemoryStore.MemoryStoreID = reference.ToPtrValue(rsp.ResolvedValue)
+			mg.Spec.InitProvider.Resources[i3].MemoryStore.MemoryStoreIDRef = rsp.ResolvedReference
+
+		}
+	}
+	mrsp, err = r.ResolveMultiple(ctx, reference.MultiNamespacedResolutionRequest{
+		CurrentValues: reference.FromPtrValues(mg.Spec.InitProvider.VaultIds),
+		Extract:       reference.ExternalName(),
+		Namespace:     mg.GetNamespace(),
+		References:    mg.Spec.InitProvider.VaultIdsRefs,
+		Selector:      mg.Spec.InitProvider.VaultIdsSelector,
+		To: reference.To{
+			List:    &VaultList{},
+			Managed: &Vault{},
+		},
+	})
+	if err != nil {
+		return errors.Wrap(err, "mg.Spec.InitProvider.VaultIds")
+	}
+	mg.Spec.InitProvider.VaultIds = reference.ToPtrValues(mrsp.ResolvedValues)
+	mg.Spec.InitProvider.VaultIdsRefs = mrsp.ResolvedReferences
+
+	return nil
+}
+
 // ResolveReferences of this VaultCredential.
 func (mg *VaultCredential) ResolveReferences(ctx context.Context, c client.Reader) error {
 	r := reference.NewAPINamespacedResolver(c, mg)

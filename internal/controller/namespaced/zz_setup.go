@@ -9,6 +9,7 @@ import (
 	"github.com/crossplane/upjet/v2/pkg/controller"
 
 	agent "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/agent"
+	deployment "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/deployment"
 	environment "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/environment"
 	memorystore "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/memorystore"
 	skill "github.com/agentkourier/provider-claude-managed-agents/internal/controller/namespaced/managedagents/skill"
@@ -22,6 +23,7 @@ import (
 func Setup(mgr ctrl.Manager, o controller.Options) error {
 	for _, setup := range []func(ctrl.Manager, controller.Options) error{
 		agent.Setup,
+		deployment.Setup,
 		environment.Setup,
 		memorystore.Setup,
 		skill.Setup,
@@ -41,6 +43,7 @@ func Setup(mgr ctrl.Manager, o controller.Options) error {
 func SetupGated(mgr ctrl.Manager, o controller.Options) error {
 	for _, setup := range []func(ctrl.Manager, controller.Options) error{
 		agent.SetupGated,
+		deployment.SetupGated,
 		environment.SetupGated,
 		memorystore.SetupGated,
 		skill.SetupGated,
@@ -59,6 +62,7 @@ func SetupGated(mgr ctrl.Manager, o controller.Options) error {
 func SetupWebhookWithManager(mgr ctrl.Manager) error {
 	for _, setup := range []func(ctrl.Manager) error{
 		agent.SetupWebhookWithManager,
+		deployment.SetupWebhookWithManager,
 		environment.SetupWebhookWithManager,
 		memorystore.SetupWebhookWithManager,
 		skill.SetupWebhookWithManager,

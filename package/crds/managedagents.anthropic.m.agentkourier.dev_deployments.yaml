@@ -1,0 +1,2171 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: deployments.managedagents.anthropic.m.agentkourier.dev
+spec:
+  group: managedagents.anthropic.m.agentkourier.dev
+  names:
+    categories:
+    - crossplane
+    - managed
+    - anthropic
+    kind: Deployment
+    listKind: DeploymentList
+    plural: deployments
+    singular: deployment
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=='Synced')].status
+      name: SYNCED
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Ready')].status
+      name: READY
+      type: string
+    - jsonPath: .metadata.annotations.crossplane\.io/external-name
+      name: EXTERNAL-NAME
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: 'Deployment is the Schema for the Deployments API. A deployment
+          is a configured instance of an agent — it binds the agent to everything
+          needed to run it autonomously: an environment, credentials, initial events,
+          and an optional schedule.11 or later.'
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: DeploymentSpec defines the desired state of Deployment
+            properties:
+              forProvider:
+                properties:
+                  agent:
+                    description: (Attributes) Agent to deploy, given as an agent object
+                      with the agent's id and an optional version. The agent must
+                      exist and not be archived. (see below for nested schema)
+                    properties:
+                      agent:
+                        description: (Attributes) Agent to deploy, given as an agent
+                          object with the agent's id and an optional version. The
+                          agent must exist and not be archived. (see below for nested
+                          schema)
+                        properties:
+                          id:
+                            description: |-
+                              (String) Unique identifier for this deployment.
+                              The `agent` ID.
+                            type: string
+                          idRef:
+                            description: Reference to a Agent in managedagents to
+                              populate id.
+                            properties:
+                              name:
+                                description: Name of the referenced object.
+                                type: string
+                              namespace:
+                                description: Namespace of the referenced object
+                                type: string
+                              policy:
+                                description: Policies for referencing.
+                                properties:
+                                  resolution:
+                                    default: Required
+                                    description: |-
+                                      Resolution specifies whether resolution of this reference is required.
+                                      The default is 'Required', which means the reconcile will fail if the
+                                      reference cannot be resolved. 'Optional' means this reference will be
+                                      a no-op if it cannot be resolved.
+                                    enum:
+                                    - Required
+                                    - Optional
+                                    type: string
+                                  resolve:
+                                    description: |-
+                                      Resolve specifies when this reference should be resolved. The default
+                                      is 'IfNotPresent', which will attempt to resolve the reference only when
+                                      the corresponding field is not present. Use 'Always' to resolve the
+                                      reference on every reconcile.
+                                    enum:
+                                    - Always
+                                    - IfNotPresent
+                                    type: string
+                                type: object
+                            required:
+                            - name
+                            type: object
+                          idSelector:
+                            description: Selector for a Agent in managedagents to
+                              populate id.
+                            properties:
+                              matchControllerRef:
+                                description: |-
+                                  MatchControllerRef ensures an object with the same controller reference
+                                  as the selecting object is selected.
+                                type: boolean
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                description: MatchLabels ensures an object with matching
+                                  labels is selected.
+                                type: object
+                              namespace:
+                                description: Namespace for the selector
+                                type: string
+                              policy:
+                                description: Policies for selection.
+                                properties:
+                                  resolution:
+                                    default: Required
+                                    description: |-
+                                      Resolution specifies whether resolution of this reference is required.
+                                      The default is 'Required', which means the reconcile will fail if the
+                                      reference cannot be resolved. 'Optional' means this reference will be
+                                      a no-op if it cannot be resolved.
+                                    enum:
+                                    - Required
+                                    - Optional
+                                    type: string
+                                  resolve:
+                                    description: |-
+                                      Resolve specifies when this reference should be resolved. The default
+                                      is 'IfNotPresent', which will attempt to resolve the reference only when
+                                      the corresponding field is not present. Use 'Always' to resolve the
+                                      reference on every reconcile.
+                                    enum:
+                                    - Always
+                                    - IfNotPresent
+                                    type: string
+                                type: object
+                            type: object
+                          version:
+                            description: |-
+                              (Number) The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or id changes.
+                              The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or `id` changes.
+                            type: number
+                        type: object
+                    type: object
+                  betas:
+                    description: |-
+                      beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place.
+                      Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
+                    items:
+                      type: string
+                    type: array
+                  budget:
+                    description: creation time. Omit to leave sessions uncapped. The
+                      deployment agent's model must have a public list price, or the
+                      request is rejected; a multiagent roster is re-validated in
+                      full when each fire copies the cap, which fails closed the same
+                      way. (see below for nested schema)
+                    properties:
+                      limit:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          maxListCost:
+                            description: (Attributes) Maximum list cost the session
+                              may accrue. List price is used regardless of any negotiated
+                              discount, so the cap fires at or before the actual charge.
+                              (see below for nested schema)
+                            properties:
+                              amount:
+                                description: |-
+                                  (String) Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied.
+                                  Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied.
+                                type: string
+                              currency:
+                                description: |-
+                                  4217 currency code. USD is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced.
+                                  Available values: "USD".
+                                  Uppercase ISO-4217 currency code. `USD` is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced.
+                                  Available values: "USD".
+                                type: string
+                            type: object
+                        type: object
+                    type: object
+                  description:
+                    description: |-
+                      (String) Description of what the deployment does.
+                      Description of what the deployment does.
+                    type: string
+                  environmentId:
+                    description: |-
+                      (String) ID of the environment defining the container configuration for sessions created from this deployment.
+                      ID of the `environment` defining the container configuration for sessions created from this deployment.
+                    type: string
+                  environmentIdRef:
+                    description: Reference to a Environment in managedagents to populate
+                      environmentId.
+                    properties:
+                      name:
+                        description: Name of the referenced object.
+                        type: string
+                      namespace:
+                        description: Namespace of the referenced object
+                        type: string
+                      policy:
+                        description: Policies for referencing.
+                        properties:
+                          resolution:
+                            default: Required
+                            description: |-
+                              Resolution specifies whether resolution of this reference is required.
+                              The default is 'Required', which means the reconcile will fail if the
+                              reference cannot be resolved. 'Optional' means this reference will be
+                              a no-op if it cannot be resolved.
+                            enum:
+                            - Required
+                            - Optional
+                            type: string
+                          resolve:
+                            description: |-
+                              Resolve specifies when this reference should be resolved. The default
+                              is 'IfNotPresent', which will attempt to resolve the reference only when
+                              the corresponding field is not present. Use 'Always' to resolve the
+                              reference on every reconcile.
+                            enum:
+                            - Always
+                            - IfNotPresent
+                            type: string
+                        type: object
+                    required:
+                    - name
+                    type: object
+                  environmentIdSelector:
+                    description: Selector for a Environment in managedagents to populate
+                      environmentId.
+                    properties:
+                      matchControllerRef:
+                        description: |-
+                          MatchControllerRef ensures an object with the same controller reference
+                          as the selecting object is selected.
+                        type: boolean
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: MatchLabels ensures an object with matching labels
+                          is selected.
+                        type: object
+                      namespace:
+                        description: Namespace for the selector
+                        type: string
+                      policy:
+                        description: Policies for selection.
+                        properties:
+                          resolution:
+                            default: Required
+                            description: |-
+                              Resolution specifies whether resolution of this reference is required.
+                              The default is 'Required', which means the reconcile will fail if the
+                              reference cannot be resolved. 'Optional' means this reference will be
+                              a no-op if it cannot be resolved.
+                            enum:
+                            - Required
+                            - Optional
+                            type: string
+                          resolve:
+                            description: |-
+                              Resolve specifies when this reference should be resolved. The default
+                              is 'IfNotPresent', which will attempt to resolve the reference only when
+                              the corresponding field is not present. Use 'Always' to resolve the
+                              reference on every reconcile.
+                            enum:
+                            - Always
+                            - IfNotPresent
+                            type: string
+                        type: object
+                    type: object
+                  initialEvents:
+                    description: (Attributes List) Events to send to each session
+                      immediately after creation. At least 1, maximum 50. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        systemMessage:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            content:
+                              description: only. (see below for nested schema)
+                              items:
+                                properties:
+                                  text:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      text:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          The text content.
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                          type: object
+                        userDefineOutcome:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            description:
+                              description: |-
+                                (String) Description of what the deployment does.
+                                What the agent should produce. This is the task specification.
+                              type: string
+                            maxIterations:
+                              description: |-
+                                (Number) Eval→revision cycles before giving up. Default 3, max 20.
+                                Eval→revision cycles before giving up. Default 3, max 20.
+                              type: number
+                            rubric:
+                              description: (Attributes) How to grade the outcome.
+                                Text or file reference. (see below for nested schema)
+                              properties:
+                                file:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    fileId:
+                                      description: |-
+                                        (String) ID of the rubric file.
+                                        ID of the rubric file.
+                                      type: string
+                                  type: object
+                                text:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    content:
+                                      description: |-
+                                        only. (see below for nested schema)
+                                        Rubric content. Plain text or markdown — the grader treats it as freeform text. Maximum 262144 characters.
+                                      type: string
+                                  type: object
+                              type: object
+                          type: object
+                        userMessage:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            content:
+                              description: only. (see below for nested schema)
+                              items:
+                                properties:
+                                  document:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      context:
+                                        description: |-
+                                          (String) Additional context about the document for the model.
+                                          Additional context about the document for the model.
+                                        type: string
+                                      source:
+                                        description: (Attributes) The source of the
+                                          document data. (see below for nested schema)
+                                        properties:
+                                          base64:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  Base64-encoded document data.
+                                                type: string
+                                              mediaType:
+                                                description: |-
+                                                  (String) MIME type of the document (e.g., "application/pdf").
+                                                  MIME type of the document (e.g., "application/pdf").
+                                                type: string
+                                            type: object
+                                          file:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              fileId:
+                                                description: |-
+                                                  (String) ID of the rubric file.
+                                                  ID of a previously uploaded file.
+                                                type: string
+                                            type: object
+                                          text:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  The plain text content.
+                                                type: string
+                                            type: object
+                                          url:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              url:
+                                                description: |-
+                                                  (Attributes) (see below for nested schema)
+                                                  URL of the document to fetch.
+                                                type: string
+                                            type: object
+                                        type: object
+                                      title:
+                                        description: |-
+                                          (String) The title of the document.
+                                          The title of the document.
+                                        type: string
+                                    type: object
+                                  image:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      source:
+                                        description: (Attributes) The source of the
+                                          document data. (see below for nested schema)
+                                        properties:
+                                          base64:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  Base64-encoded image data.
+                                                type: string
+                                              mediaType:
+                                                description: |-
+                                                  (String) MIME type of the document (e.g., "application/pdf").
+                                                  MIME type of the image (e.g., "image/png", "image/jpeg", "image/gif", "image/webp").
+                                                type: string
+                                            type: object
+                                          file:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              fileId:
+                                                description: |-
+                                                  (String) ID of the rubric file.
+                                                  ID of a previously uploaded file.
+                                                type: string
+                                            type: object
+                                          url:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              url:
+                                                description: |-
+                                                  (Attributes) (see below for nested schema)
+                                                  URL of the image to fetch.
+                                                type: string
+                                            type: object
+                                        type: object
+                                    type: object
+                                  text:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      text:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          The text content.
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                          type: object
+                      type: object
+                    type: array
+                  metadata:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                      Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                    type: object
+                    x-kubernetes-map-type: granular
+                  name:
+                    description: |-
+                      readable name for the deployment.
+                      Human-readable name for the deployment.
+                    type: string
+                  resources:
+                    description: (Attributes List) Resources (e.g. repositories, files)
+                      to mount into each session's container. Maximum 500. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        file:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            fileId:
+                              description: |-
+                                (String) ID of the rubric file.
+                                ID of a previously uploaded file.
+                              type: string
+                            mountPath:
+                              description: |-
+                                (String) Mount path in the container. Defaults to /mnt/session/uploads/<file_id>.
+                                Mount path in the container. Defaults to `/mnt/session/uploads/<file_id>`.
+                              type: string
+                          type: object
+                        githubRepository:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            authorizationTokenWoSecretRef:
+                              description: |-
+                                only) GitHub authorization token used to clone the repository. Required for private repositories; optional for public ones.
+                                GitHub authorization token used to clone the repository. Required for private repositories; optional for public ones.
+                              properties:
+                                key:
+                                  type: string
+                                name:
+                                  description: Name of the secret.
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
+                            authorizationTokenWoVersion:
+                              description: 'Set this to any number and change it whenever
+                                authorization_token_wo changes: a change sends the
+                                configured authorization_token_wo to the API in place.
+                                It is not sent to the API itself. Set this to any
+                                number and change it whenever `authorization_token_wo`
+                                changes: a change sends the configured `authorization_token_wo`
+                                to the API in place. It is not sent to the API itself.'
+                              type: number
+                            checkout:
+                              description: (Attributes) Branch or commit to check
+                                out. Defaults to the repository's default branch.
+                                (see below for nested schema)
+                              properties:
+                                branch:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    name:
+                                      description: |-
+                                        readable name for the deployment.
+                                        Branch name to check out.
+                                      type: string
+                                  type: object
+                                commit:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    sha:
+                                      description: |-
+                                        (String) Full commit SHA to check out.
+                                        Full commit SHA to check out.
+                                      type: string
+                                  type: object
+                              type: object
+                            mountPath:
+                              description: |-
+                                (String) Mount path in the container. Defaults to /mnt/session/uploads/<file_id>.
+                                Mount path in the container. Defaults to `/workspace/<repo-name>`.
+                              type: string
+                            url:
+                              description: |-
+                                (Attributes) (see below for nested schema)
+                                Github URL of the repository
+                              type: string
+                          type: object
+                        memoryStore:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            access:
+                              description: |-
+                                only filesystem.
+                                Available values: "read_write", "read_only".
+                                Access mode for the mounted store. Defaults to read_write. read_only mounts the store as a read-only filesystem.
+                                Available values: "read_write", "read_only".
+                              type: string
+                            instructions:
+                              description: |-
+                                attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars.
+                                Per-attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars.
+                              type: string
+                            memoryStoreId:
+                              description: |-
+                                (String) The memory store ID (memstore_...). Must belong to the caller's organization and workspace.
+                                The memory store ID (memstore_...). Must belong to the caller's organization and workspace.
+                              type: string
+                            memoryStoreIdRef:
+                              description: Reference to a MemoryStore in managedagents
+                                to populate memoryStoreId.
+                              properties:
+                                name:
+                                  description: Name of the referenced object.
+                                  type: string
+                                namespace:
+                                  description: Namespace of the referenced object
+                                  type: string
+                                policy:
+                                  description: Policies for referencing.
+                                  properties:
+                                    resolution:
+                                      default: Required
+                                      description: |-
+                                        Resolution specifies whether resolution of this reference is required.
+                                        The default is 'Required', which means the reconcile will fail if the
+                                        reference cannot be resolved. 'Optional' means this reference will be
+                                        a no-op if it cannot be resolved.
+                                      enum:
+                                      - Required
+                                      - Optional
+                                      type: string
+                                    resolve:
+                                      description: |-
+                                        Resolve specifies when this reference should be resolved. The default
+                                        is 'IfNotPresent', which will attempt to resolve the reference only when
+                                        the corresponding field is not present. Use 'Always' to resolve the
+                                        reference on every reconcile.
+                                      enum:
+                                      - Always
+                                      - IfNotPresent
+                                      type: string
+                                  type: object
+                              required:
+                              - name
+                              type: object
+                            memoryStoreIdSelector:
+                              description: Selector for a MemoryStore in managedagents
+                                to populate memoryStoreId.
+                              properties:
+                                matchControllerRef:
+                                  description: |-
+                                    MatchControllerRef ensures an object with the same controller reference
+                                    as the selecting object is selected.
+                                  type: boolean
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: MatchLabels ensures an object with
+                                    matching labels is selected.
+                                  type: object
+                                namespace:
+                                  description: Namespace for the selector
+                                  type: string
+                                policy:
+                                  description: Policies for selection.
+                                  properties:
+                                    resolution:
+                                      default: Required
+                                      description: |-
+                                        Resolution specifies whether resolution of this reference is required.
+                                        The default is 'Required', which means the reconcile will fail if the
+                                        reference cannot be resolved. 'Optional' means this reference will be
+                                        a no-op if it cannot be resolved.
+                                      enum:
+                                      - Required
+                                      - Optional
+                                      type: string
+                                    resolve:
+                                      description: |-
+                                        Resolve specifies when this reference should be resolved. The default
+                                        is 'IfNotPresent', which will attempt to resolve the reference only when
+                                        the corresponding field is not present. Use 'Always' to resolve the
+                                        reference on every reconcile.
+                                      enum:
+                                      - Always
+                                      - IfNotPresent
+                                      type: string
+                                  type: object
+                              type: object
+                          type: object
+                      type: object
+                    type: array
+                  schedule:
+                    description: (Attributes) Optional recurring cron schedule. When
+                      present, the deployment fires automatically. Both expression
+                      and timezone are required when schedule is set. (see below for
+                      nested schema)
+                    properties:
+                      cron:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          expression:
+                            description: |-
+                              field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily).
+                              5-field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily).
+                            type: string
+                          timezone:
+                            description: |-
+                              (String) Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database.
+                              Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database.
+                            type: string
+                        type: object
+                    type: object
+                  vaultIds:
+                    description: |-
+                      (List of String) Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50.
+                      Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50.
+                    items:
+                      type: string
+                    type: array
+                  vaultIdsRefs:
+                    description: References to Vault in managedagents to populate
+                      vaultIds.
+                    items:
+                      description: A NamespacedReference to a named object.
+                      properties:
+                        name:
+                          description: Name of the referenced object.
+                          type: string
+                        namespace:
+                          description: Namespace of the referenced object
+                          type: string
+                        policy:
+                          description: Policies for referencing.
+                          properties:
+                            resolution:
+                              default: Required
+                              description: |-
+                                Resolution specifies whether resolution of this reference is required.
+                                The default is 'Required', which means the reconcile will fail if the
+                                reference cannot be resolved. 'Optional' means this reference will be
+                                a no-op if it cannot be resolved.
+                              enum:
+                              - Required
+                              - Optional
+                              type: string
+                            resolve:
+                              description: |-
+                                Resolve specifies when this reference should be resolved. The default
+                                is 'IfNotPresent', which will attempt to resolve the reference only when
+                                the corresponding field is not present. Use 'Always' to resolve the
+                                reference on every reconcile.
+                              enum:
+                              - Always
+                              - IfNotPresent
+                              type: string
+                          type: object
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  vaultIdsSelector:
+                    description: Selector for a list of Vault in managedagents to
+                      populate vaultIds.
+                    properties:
+                      matchControllerRef:
+                        description: |-
+                          MatchControllerRef ensures an object with the same controller reference
+                          as the selecting object is selected.
+                        type: boolean
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: MatchLabels ensures an object with matching labels
+                          is selected.
+                        type: object
+                      namespace:
+                        description: Namespace for the selector
+                        type: string
+                      policy:
+                        description: Policies for selection.
+                        properties:
+                          resolution:
+                            default: Required
+                            description: |-
+                              Resolution specifies whether resolution of this reference is required.
+                              The default is 'Required', which means the reconcile will fail if the
+                              reference cannot be resolved. 'Optional' means this reference will be
+                              a no-op if it cannot be resolved.
+                            enum:
+                            - Required
+                            - Optional
+                            type: string
+                          resolve:
+                            description: |-
+                              Resolve specifies when this reference should be resolved. The default
+                              is 'IfNotPresent', which will attempt to resolve the reference only when
+                              the corresponding field is not present. Use 'Always' to resolve the
+                              reference on every reconcile.
+                            enum:
+                            - Always
+                            - IfNotPresent
+                            type: string
+                        type: object
+                    type: object
+                type: object
+              initProvider:
+                description: |-
+                  THIS IS A BETA FIELD. It will be honored
+                  unless the Management Policies feature flag is disabled.
+                  InitProvider holds the same fields as ForProvider, with the exception
+                  of Identifier and other resource reference fields. The fields that are
+                  in InitProvider are merged into ForProvider when the resource is created.
+                  The same fields are also added to the terraform ignore_changes hook, to
+                  avoid updating them after creation. This is useful for fields that are
+                  required on creation, but we do not desire to update them after creation,
+                  for example because of an external controller is managing them, like an
+                  autoscaler.
+                properties:
+                  agent:
+                    description: (Attributes) Agent to deploy, given as an agent object
+                      with the agent's id and an optional version. The agent must
+                      exist and not be archived. (see below for nested schema)
+                    properties:
+                      agent:
+                        description: (Attributes) Agent to deploy, given as an agent
+                          object with the agent's id and an optional version. The
+                          agent must exist and not be archived. (see below for nested
+                          schema)
+                        properties:
+                          id:
+                            description: |-
+                              (String) Unique identifier for this deployment.
+                              The `agent` ID.
+                            type: string
+                          idRef:
+                            description: Reference to a Agent in managedagents to
+                              populate id.
+                            properties:
+                              name:
+                                description: Name of the referenced object.
+                                type: string
+                              namespace:
+                                description: Namespace of the referenced object
+                                type: string
+                              policy:
+                                description: Policies for referencing.
+                                properties:
+                                  resolution:
+                                    default: Required
+                                    description: |-
+                                      Resolution specifies whether resolution of this reference is required.
+                                      The default is 'Required', which means the reconcile will fail if the
+                                      reference cannot be resolved. 'Optional' means this reference will be
+                                      a no-op if it cannot be resolved.
+                                    enum:
+                                    - Required
+                                    - Optional
+                                    type: string
+                                  resolve:
+                                    description: |-
+                                      Resolve specifies when this reference should be resolved. The default
+                                      is 'IfNotPresent', which will attempt to resolve the reference only when
+                                      the corresponding field is not present. Use 'Always' to resolve the
+                                      reference on every reconcile.
+                                    enum:
+                                    - Always
+                                    - IfNotPresent
+                                    type: string
+                                type: object
+                            required:
+                            - name
+                            type: object
+                          idSelector:
+                            description: Selector for a Agent in managedagents to
+                              populate id.
+                            properties:
+                              matchControllerRef:
+                                description: |-
+                                  MatchControllerRef ensures an object with the same controller reference
+                                  as the selecting object is selected.
+                                type: boolean
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                description: MatchLabels ensures an object with matching
+                                  labels is selected.
+                                type: object
+                              namespace:
+                                description: Namespace for the selector
+                                type: string
+                              policy:
+                                description: Policies for selection.
+                                properties:
+                                  resolution:
+                                    default: Required
+                                    description: |-
+                                      Resolution specifies whether resolution of this reference is required.
+                                      The default is 'Required', which means the reconcile will fail if the
+                                      reference cannot be resolved. 'Optional' means this reference will be
+                                      a no-op if it cannot be resolved.
+                                    enum:
+                                    - Required
+                                    - Optional
+                                    type: string
+                                  resolve:
+                                    description: |-
+                                      Resolve specifies when this reference should be resolved. The default
+                                      is 'IfNotPresent', which will attempt to resolve the reference only when
+                                      the corresponding field is not present. Use 'Always' to resolve the
+                                      reference on every reconcile.
+                                    enum:
+                                    - Always
+                                    - IfNotPresent
+                                    type: string
+                                type: object
+                            type: object
+                          version:
+                            description: |-
+                              (Number) The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or id changes.
+                              The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or `id` changes.
+                            type: number
+                        type: object
+                    type: object
+                  betas:
+                    description: |-
+                      beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place.
+                      Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
+                    items:
+                      type: string
+                    type: array
+                  budget:
+                    description: creation time. Omit to leave sessions uncapped. The
+                      deployment agent's model must have a public list price, or the
+                      request is rejected; a multiagent roster is re-validated in
+                      full when each fire copies the cap, which fails closed the same
+                      way. (see below for nested schema)
+                    properties:
+                      limit:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          maxListCost:
+                            description: (Attributes) Maximum list cost the session
+                              may accrue. List price is used regardless of any negotiated
+                              discount, so the cap fires at or before the actual charge.
+                              (see below for nested schema)
+                            properties:
+                              amount:
+                                description: |-
+                                  (String) Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied.
+                                  Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied.
+                                type: string
+                              currency:
+                                description: |-
+                                  4217 currency code. USD is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced.
+                                  Available values: "USD".
+                                  Uppercase ISO-4217 currency code. `USD` is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced.
+                                  Available values: "USD".
+                                type: string
+                            type: object
+                        type: object
+                    type: object
+                  description:
+                    description: |-
+                      (String) Description of what the deployment does.
+                      Description of what the deployment does.
+                    type: string
+                  environmentId:
+                    description: |-
+                      (String) ID of the environment defining the container configuration for sessions created from this deployment.
+                      ID of the `environment` defining the container configuration for sessions created from this deployment.
+                    type: string
+                  environmentIdRef:
+                    description: Reference to a Environment in managedagents to populate
+                      environmentId.
+                    properties:
+                      name:
+                        description: Name of the referenced object.
+                        type: string
+                      namespace:
+                        description: Namespace of the referenced object
+                        type: string
+                      policy:
+                        description: Policies for referencing.
+                        properties:
+                          resolution:
+                            default: Required
+                            description: |-
+                              Resolution specifies whether resolution of this reference is required.
+                              The default is 'Required', which means the reconcile will fail if the
+                              reference cannot be resolved. 'Optional' means this reference will be
+                              a no-op if it cannot be resolved.
+                            enum:
+                            - Required
+                            - Optional
+                            type: string
+                          resolve:
+                            description: |-
+                              Resolve specifies when this reference should be resolved. The default
+                              is 'IfNotPresent', which will attempt to resolve the reference only when
+                              the corresponding field is not present. Use 'Always' to resolve the
+                              reference on every reconcile.
+                            enum:
+                            - Always
+                            - IfNotPresent
+                            type: string
+                        type: object
+                    required:
+                    - name
+                    type: object
+                  environmentIdSelector:
+                    description: Selector for a Environment in managedagents to populate
+                      environmentId.
+                    properties:
+                      matchControllerRef:
+                        description: |-
+                          MatchControllerRef ensures an object with the same controller reference
+                          as the selecting object is selected.
+                        type: boolean
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: MatchLabels ensures an object with matching labels
+                          is selected.
+                        type: object
+                      namespace:
+                        description: Namespace for the selector
+                        type: string
+                      policy:
+                        description: Policies for selection.
+                        properties:
+                          resolution:
+                            default: Required
+                            description: |-
+                              Resolution specifies whether resolution of this reference is required.
+                              The default is 'Required', which means the reconcile will fail if the
+                              reference cannot be resolved. 'Optional' means this reference will be
+                              a no-op if it cannot be resolved.
+                            enum:
+                            - Required
+                            - Optional
+                            type: string
+                          resolve:
+                            description: |-
+                              Resolve specifies when this reference should be resolved. The default
+                              is 'IfNotPresent', which will attempt to resolve the reference only when
+                              the corresponding field is not present. Use 'Always' to resolve the
+                              reference on every reconcile.
+                            enum:
+                            - Always
+                            - IfNotPresent
+                            type: string
+                        type: object
+                    type: object
+                  initialEvents:
+                    description: (Attributes List) Events to send to each session
+                      immediately after creation. At least 1, maximum 50. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        systemMessage:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            content:
+                              description: only. (see below for nested schema)
+                              items:
+                                properties:
+                                  text:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      text:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          The text content.
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                          type: object
+                        userDefineOutcome:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            description:
+                              description: |-
+                                (String) Description of what the deployment does.
+                                What the agent should produce. This is the task specification.
+                              type: string
+                            maxIterations:
+                              description: |-
+                                (Number) Eval→revision cycles before giving up. Default 3, max 20.
+                                Eval→revision cycles before giving up. Default 3, max 20.
+                              type: number
+                            rubric:
+                              description: (Attributes) How to grade the outcome.
+                                Text or file reference. (see below for nested schema)
+                              properties:
+                                file:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    fileId:
+                                      description: |-
+                                        (String) ID of the rubric file.
+                                        ID of the rubric file.
+                                      type: string
+                                  type: object
+                                text:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    content:
+                                      description: |-
+                                        only. (see below for nested schema)
+                                        Rubric content. Plain text or markdown — the grader treats it as freeform text. Maximum 262144 characters.
+                                      type: string
+                                  type: object
+                              type: object
+                          type: object
+                        userMessage:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            content:
+                              description: only. (see below for nested schema)
+                              items:
+                                properties:
+                                  document:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      context:
+                                        description: |-
+                                          (String) Additional context about the document for the model.
+                                          Additional context about the document for the model.
+                                        type: string
+                                      source:
+                                        description: (Attributes) The source of the
+                                          document data. (see below for nested schema)
+                                        properties:
+                                          base64:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  Base64-encoded document data.
+                                                type: string
+                                              mediaType:
+                                                description: |-
+                                                  (String) MIME type of the document (e.g., "application/pdf").
+                                                  MIME type of the document (e.g., "application/pdf").
+                                                type: string
+                                            type: object
+                                          file:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              fileId:
+                                                description: |-
+                                                  (String) ID of the rubric file.
+                                                  ID of a previously uploaded file.
+                                                type: string
+                                            type: object
+                                          text:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  The plain text content.
+                                                type: string
+                                            type: object
+                                          url:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              url:
+                                                description: |-
+                                                  (Attributes) (see below for nested schema)
+                                                  URL of the document to fetch.
+                                                type: string
+                                            type: object
+                                        type: object
+                                      title:
+                                        description: |-
+                                          (String) The title of the document.
+                                          The title of the document.
+                                        type: string
+                                    type: object
+                                  image:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      source:
+                                        description: (Attributes) The source of the
+                                          document data. (see below for nested schema)
+                                        properties:
+                                          base64:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  Base64-encoded image data.
+                                                type: string
+                                              mediaType:
+                                                description: |-
+                                                  (String) MIME type of the document (e.g., "application/pdf").
+                                                  MIME type of the image (e.g., "image/png", "image/jpeg", "image/gif", "image/webp").
+                                                type: string
+                                            type: object
+                                          file:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              fileId:
+                                                description: |-
+                                                  (String) ID of the rubric file.
+                                                  ID of a previously uploaded file.
+                                                type: string
+                                            type: object
+                                          url:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              url:
+                                                description: |-
+                                                  (Attributes) (see below for nested schema)
+                                                  URL of the image to fetch.
+                                                type: string
+                                            type: object
+                                        type: object
+                                    type: object
+                                  text:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      text:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          The text content.
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                          type: object
+                      type: object
+                    type: array
+                  metadata:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                      Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                    type: object
+                    x-kubernetes-map-type: granular
+                  name:
+                    description: |-
+                      readable name for the deployment.
+                      Human-readable name for the deployment.
+                    type: string
+                  resources:
+                    description: (Attributes List) Resources (e.g. repositories, files)
+                      to mount into each session's container. Maximum 500. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        file:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            fileId:
+                              description: |-
+                                (String) ID of the rubric file.
+                                ID of a previously uploaded file.
+                              type: string
+                            mountPath:
+                              description: |-
+                                (String) Mount path in the container. Defaults to /mnt/session/uploads/<file_id>.
+                                Mount path in the container. Defaults to `/mnt/session/uploads/<file_id>`.
+                              type: string
+                          type: object
+                        githubRepository:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            authorizationTokenWoSecretRef:
+                              description: |-
+                                only) GitHub authorization token used to clone the repository. Required for private repositories; optional for public ones.
+                                GitHub authorization token used to clone the repository. Required for private repositories; optional for public ones.
+                              properties:
+                                key:
+                                  type: string
+                                name:
+                                  description: Name of the secret.
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
+                            authorizationTokenWoVersion:
+                              description: 'Set this to any number and change it whenever
+                                authorization_token_wo changes: a change sends the
+                                configured authorization_token_wo to the API in place.
+                                It is not sent to the API itself. Set this to any
+                                number and change it whenever `authorization_token_wo`
+                                changes: a change sends the configured `authorization_token_wo`
+                                to the API in place. It is not sent to the API itself.'
+                              type: number
+                            checkout:
+                              description: (Attributes) Branch or commit to check
+                                out. Defaults to the repository's default branch.
+                                (see below for nested schema)
+                              properties:
+                                branch:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    name:
+                                      description: |-
+                                        readable name for the deployment.
+                                        Branch name to check out.
+                                      type: string
+                                  type: object
+                                commit:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    sha:
+                                      description: |-
+                                        (String) Full commit SHA to check out.
+                                        Full commit SHA to check out.
+                                      type: string
+                                  type: object
+                              type: object
+                            mountPath:
+                              description: |-
+                                (String) Mount path in the container. Defaults to /mnt/session/uploads/<file_id>.
+                                Mount path in the container. Defaults to `/workspace/<repo-name>`.
+                              type: string
+                            url:
+                              description: |-
+                                (Attributes) (see below for nested schema)
+                                Github URL of the repository
+                              type: string
+                          type: object
+                        memoryStore:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            access:
+                              description: |-
+                                only filesystem.
+                                Available values: "read_write", "read_only".
+                                Access mode for the mounted store. Defaults to read_write. read_only mounts the store as a read-only filesystem.
+                                Available values: "read_write", "read_only".
+                              type: string
+                            instructions:
+                              description: |-
+                                attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars.
+                                Per-attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars.
+                              type: string
+                            memoryStoreId:
+                              description: |-
+                                (String) The memory store ID (memstore_...). Must belong to the caller's organization and workspace.
+                                The memory store ID (memstore_...). Must belong to the caller's organization and workspace.
+                              type: string
+                            memoryStoreIdRef:
+                              description: Reference to a MemoryStore in managedagents
+                                to populate memoryStoreId.
+                              properties:
+                                name:
+                                  description: Name of the referenced object.
+                                  type: string
+                                namespace:
+                                  description: Namespace of the referenced object
+                                  type: string
+                                policy:
+                                  description: Policies for referencing.
+                                  properties:
+                                    resolution:
+                                      default: Required
+                                      description: |-
+                                        Resolution specifies whether resolution of this reference is required.
+                                        The default is 'Required', which means the reconcile will fail if the
+                                        reference cannot be resolved. 'Optional' means this reference will be
+                                        a no-op if it cannot be resolved.
+                                      enum:
+                                      - Required
+                                      - Optional
+                                      type: string
+                                    resolve:
+                                      description: |-
+                                        Resolve specifies when this reference should be resolved. The default
+                                        is 'IfNotPresent', which will attempt to resolve the reference only when
+                                        the corresponding field is not present. Use 'Always' to resolve the
+                                        reference on every reconcile.
+                                      enum:
+                                      - Always
+                                      - IfNotPresent
+                                      type: string
+                                  type: object
+                              required:
+                              - name
+                              type: object
+                            memoryStoreIdSelector:
+                              description: Selector for a MemoryStore in managedagents
+                                to populate memoryStoreId.
+                              properties:
+                                matchControllerRef:
+                                  description: |-
+                                    MatchControllerRef ensures an object with the same controller reference
+                                    as the selecting object is selected.
+                                  type: boolean
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: MatchLabels ensures an object with
+                                    matching labels is selected.
+                                  type: object
+                                namespace:
+                                  description: Namespace for the selector
+                                  type: string
+                                policy:
+                                  description: Policies for selection.
+                                  properties:
+                                    resolution:
+                                      default: Required
+                                      description: |-
+                                        Resolution specifies whether resolution of this reference is required.
+                                        The default is 'Required', which means the reconcile will fail if the
+                                        reference cannot be resolved. 'Optional' means this reference will be
+                                        a no-op if it cannot be resolved.
+                                      enum:
+                                      - Required
+                                      - Optional
+                                      type: string
+                                    resolve:
+                                      description: |-
+                                        Resolve specifies when this reference should be resolved. The default
+                                        is 'IfNotPresent', which will attempt to resolve the reference only when
+                                        the corresponding field is not present. Use 'Always' to resolve the
+                                        reference on every reconcile.
+                                      enum:
+                                      - Always
+                                      - IfNotPresent
+                                      type: string
+                                  type: object
+                              type: object
+                          type: object
+                      type: object
+                    type: array
+                  schedule:
+                    description: (Attributes) Optional recurring cron schedule. When
+                      present, the deployment fires automatically. Both expression
+                      and timezone are required when schedule is set. (see below for
+                      nested schema)
+                    properties:
+                      cron:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          expression:
+                            description: |-
+                              field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily).
+                              5-field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily).
+                            type: string
+                          timezone:
+                            description: |-
+                              (String) Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database.
+                              Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database.
+                            type: string
+                        type: object
+                    type: object
+                  vaultIds:
+                    description: |-
+                      (List of String) Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50.
+                      Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50.
+                    items:
+                      type: string
+                    type: array
+                  vaultIdsRefs:
+                    description: References to Vault in managedagents to populate
+                      vaultIds.
+                    items:
+                      description: A NamespacedReference to a named object.
+                      properties:
+                        name:
+                          description: Name of the referenced object.
+                          type: string
+                        namespace:
+                          description: Namespace of the referenced object
+                          type: string
+                        policy:
+                          description: Policies for referencing.
+                          properties:
+                            resolution:
+                              default: Required
+                              description: |-
+                                Resolution specifies whether resolution of this reference is required.
+                                The default is 'Required', which means the reconcile will fail if the
+                                reference cannot be resolved. 'Optional' means this reference will be
+                                a no-op if it cannot be resolved.
+                              enum:
+                              - Required
+                              - Optional
+                              type: string
+                            resolve:
+                              description: |-
+                                Resolve specifies when this reference should be resolved. The default
+                                is 'IfNotPresent', which will attempt to resolve the reference only when
+                                the corresponding field is not present. Use 'Always' to resolve the
+                                reference on every reconcile.
+                              enum:
+                              - Always
+                              - IfNotPresent
+                              type: string
+                          type: object
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  vaultIdsSelector:
+                    description: Selector for a list of Vault in managedagents to
+                      populate vaultIds.
+                    properties:
+                      matchControllerRef:
+                        description: |-
+                          MatchControllerRef ensures an object with the same controller reference
+                          as the selecting object is selected.
+                        type: boolean
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: MatchLabels ensures an object with matching labels
+                          is selected.
+                        type: object
+                      namespace:
+                        description: Namespace for the selector
+                        type: string
+                      policy:
+                        description: Policies for selection.
+                        properties:
+                          resolution:
+                            default: Required
+                            description: |-
+                              Resolution specifies whether resolution of this reference is required.
+                              The default is 'Required', which means the reconcile will fail if the
+                              reference cannot be resolved. 'Optional' means this reference will be
+                              a no-op if it cannot be resolved.
+                            enum:
+                            - Required
+                            - Optional
+                            type: string
+                          resolve:
+                            description: |-
+                              Resolve specifies when this reference should be resolved. The default
+                              is 'IfNotPresent', which will attempt to resolve the reference only when
+                              the corresponding field is not present. Use 'Always' to resolve the
+                              reference on every reconcile.
+                            enum:
+                            - Always
+                            - IfNotPresent
+                            type: string
+                        type: object
+                    type: object
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  THIS IS A BETA FIELD. It is on by default but can be opted out
+                  through a Crossplane feature flag.
+                  ManagementPolicies specify the array of actions Crossplane is allowed to
+                  take on the managed and external resources.
+                  See the design doc for more information: https://github.com/crossplane/crossplane/blob/499895a25d1a1a0ba1604944ef98ac7a1a71f197/design/design-doc-observe-only-resources.md?plain=1#L223
+                  and this one: https://github.com/crossplane/crossplane/blob/444267e84783136daa93568b364a5f01228cacbe/design/one-pager-ignore-changes.md
+                items:
+                  description: |-
+                    A ManagementAction represents an action that the Crossplane controllers
+                    can take on an external resource.
+                  enum:
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  - '*'
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  kind: ClusterProviderConfig
+                  name: default
+                description: |-
+                  ProviderConfigReference specifies how the provider that will be used to
+                  create, observe, update, and delete this managed resource should be
+                  configured.
+                properties:
+                  kind:
+                    description: Kind of the referenced object.
+                    type: string
+                  name:
+                    description: Name of the referenced object.
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              writeConnectionSecretToRef:
+                description: |-
+                  WriteConnectionSecretToReference specifies the namespace and name of a
+                  Secret to which any connection details for this managed resource should
+                  be written. Connection details frequently include the endpoint, username,
+                  and password required to connect to the managed resource.
+                properties:
+                  name:
+                    description: Name of the secret.
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+            x-kubernetes-validations:
+            - message: spec.forProvider.agent is a required parameter
+              rule: '!(''*'' in self.managementPolicies || ''Create'' in self.managementPolicies
+                || ''Update'' in self.managementPolicies) || has(self.forProvider.agent)
+                || (has(self.initProvider) && has(self.initProvider.agent))'
+            - message: spec.forProvider.initialEvents is a required parameter
+              rule: '!(''*'' in self.managementPolicies || ''Create'' in self.managementPolicies
+                || ''Update'' in self.managementPolicies) || has(self.forProvider.initialEvents)
+                || (has(self.initProvider) && has(self.initProvider.initialEvents))'
+            - message: spec.forProvider.name is a required parameter
+              rule: '!(''*'' in self.managementPolicies || ''Create'' in self.managementPolicies
+                || ''Update'' in self.managementPolicies) || has(self.forProvider.name)
+                || (has(self.initProvider) && has(self.initProvider.name))'
+          status:
+            description: DeploymentStatus defines the observed state of Deployment.
+            properties:
+              atProvider:
+                properties:
+                  agent:
+                    description: (Attributes) Agent to deploy, given as an agent object
+                      with the agent's id and an optional version. The agent must
+                      exist and not be archived. (see below for nested schema)
+                    properties:
+                      agent:
+                        description: (Attributes) Agent to deploy, given as an agent
+                          object with the agent's id and an optional version. The
+                          agent must exist and not be archived. (see below for nested
+                          schema)
+                        properties:
+                          id:
+                            description: |-
+                              (String) Unique identifier for this deployment.
+                              The `agent` ID.
+                            type: string
+                          version:
+                            description: |-
+                              (Number) The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or id changes.
+                              The agent version to deploy. If you omit it, the deployment pins the latest version when it is created or `id` changes.
+                            type: number
+                        type: object
+                    type: object
+                  archivedAt:
+                    description: |-
+                      (String) Time the deployment was archived. Null if not archived.
+                      Time the deployment was archived. Null if not archived.
+                    type: string
+                  betas:
+                    description: |-
+                      beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place.
+                      Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
+                    items:
+                      type: string
+                    type: array
+                  budget:
+                    description: creation time. Omit to leave sessions uncapped. The
+                      deployment agent's model must have a public list price, or the
+                      request is rejected; a multiagent roster is re-validated in
+                      full when each fire copies the cap, which fails closed the same
+                      way. (see below for nested schema)
+                    properties:
+                      limit:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          maxListCost:
+                            description: (Attributes) Maximum list cost the session
+                              may accrue. List price is used regardless of any negotiated
+                              discount, so the cap fires at or before the actual charge.
+                              (see below for nested schema)
+                            properties:
+                              amount:
+                                description: |-
+                                  (String) Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied.
+                                  Amount in minor units of the currency, as an integer decimal string with no leading zeros: "2500" is $25.00 and "50" is fifty cents. A string rather than a number so no float rounding is ever applied.
+                                type: string
+                              currency:
+                                description: |-
+                                  4217 currency code. USD is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced.
+                                  Available values: "USD".
+                                  Uppercase ISO-4217 currency code. `USD` is the only currency currently supported; the accepted set is closed and grows only when a new currency is priced.
+                                  Available values: "USD".
+                                type: string
+                            type: object
+                        type: object
+                    type: object
+                  createdAt:
+                    description: |-
+                      (String) Time the deployment was created.
+                      Time the deployment was created.
+                    type: string
+                  description:
+                    description: |-
+                      (String) Description of what the deployment does.
+                      Description of what the deployment does.
+                    type: string
+                  environmentId:
+                    description: |-
+                      (String) ID of the environment defining the container configuration for sessions created from this deployment.
+                      ID of the `environment` defining the container configuration for sessions created from this deployment.
+                    type: string
+                  id:
+                    description: (String) Unique identifier for this deployment.
+                    type: string
+                  initialEvents:
+                    description: (Attributes List) Events to send to each session
+                      immediately after creation. At least 1, maximum 50. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        systemMessage:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            content:
+                              description: only. (see below for nested schema)
+                              items:
+                                properties:
+                                  text:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      text:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          The text content.
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                          type: object
+                        userDefineOutcome:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            description:
+                              description: |-
+                                (String) Description of what the deployment does.
+                                What the agent should produce. This is the task specification.
+                              type: string
+                            maxIterations:
+                              description: |-
+                                (Number) Eval→revision cycles before giving up. Default 3, max 20.
+                                Eval→revision cycles before giving up. Default 3, max 20.
+                              type: number
+                            rubric:
+                              description: (Attributes) How to grade the outcome.
+                                Text or file reference. (see below for nested schema)
+                              properties:
+                                file:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    fileId:
+                                      description: |-
+                                        (String) ID of the rubric file.
+                                        ID of the rubric file.
+                                      type: string
+                                  type: object
+                                text:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    content:
+                                      description: |-
+                                        only. (see below for nested schema)
+                                        Rubric content. Plain text or markdown — the grader treats it as freeform text. Maximum 262144 characters.
+                                      type: string
+                                  type: object
+                              type: object
+                          type: object
+                        userMessage:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            content:
+                              description: only. (see below for nested schema)
+                              items:
+                                properties:
+                                  document:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      context:
+                                        description: |-
+                                          (String) Additional context about the document for the model.
+                                          Additional context about the document for the model.
+                                        type: string
+                                      source:
+                                        description: (Attributes) The source of the
+                                          document data. (see below for nested schema)
+                                        properties:
+                                          base64:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  Base64-encoded document data.
+                                                type: string
+                                              mediaType:
+                                                description: |-
+                                                  (String) MIME type of the document (e.g., "application/pdf").
+                                                  MIME type of the document (e.g., "application/pdf").
+                                                type: string
+                                            type: object
+                                          file:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              fileId:
+                                                description: |-
+                                                  (String) ID of the rubric file.
+                                                  ID of a previously uploaded file.
+                                                type: string
+                                            type: object
+                                          text:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  The plain text content.
+                                                type: string
+                                            type: object
+                                          url:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              url:
+                                                description: |-
+                                                  (Attributes) (see below for nested schema)
+                                                  URL of the document to fetch.
+                                                type: string
+                                            type: object
+                                        type: object
+                                      title:
+                                        description: |-
+                                          (String) The title of the document.
+                                          The title of the document.
+                                        type: string
+                                    type: object
+                                  image:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      source:
+                                        description: (Attributes) The source of the
+                                          document data. (see below for nested schema)
+                                        properties:
+                                          base64:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              data:
+                                                description: |-
+                                                  encoded document data.
+                                                  Base64-encoded image data.
+                                                type: string
+                                              mediaType:
+                                                description: |-
+                                                  (String) MIME type of the document (e.g., "application/pdf").
+                                                  MIME type of the image (e.g., "image/png", "image/jpeg", "image/gif", "image/webp").
+                                                type: string
+                                            type: object
+                                          file:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              fileId:
+                                                description: |-
+                                                  (String) ID of the rubric file.
+                                                  ID of a previously uploaded file.
+                                                type: string
+                                            type: object
+                                          url:
+                                            description: (Attributes) (see below for
+                                              nested schema)
+                                            properties:
+                                              url:
+                                                description: |-
+                                                  (Attributes) (see below for nested schema)
+                                                  URL of the image to fetch.
+                                                type: string
+                                            type: object
+                                        type: object
+                                    type: object
+                                  text:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      text:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          The text content.
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                          type: object
+                      type: object
+                    type: array
+                  metadata:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                      Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                    type: object
+                    x-kubernetes-map-type: granular
+                  name:
+                    description: |-
+                      readable name for the deployment.
+                      Human-readable name for the deployment.
+                    type: string
+                  pausedReason:
+                    description: null exactly when status is paused; null otherwise.
+                      (see below for nested schema)
+                    properties:
+                      error:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          error:
+                            description: |-
+                              (Attributes) (see below for nested schema)
+                              The failed run's error.
+                              Available values: "environment_archived_error", "agent_archived_error", "environment_not_found_error", "vault_not_found_error", "file_not_found_error", "session_resource_not_found_error", "workspace_archived_error", "organization_disabled_error", "memory_store_archived_error", "skill_not_found_error", "vault_archived_error", "unknown_error", "self_hosted_resources_unsupported_error", "mcp_egress_blocked_error".
+                            type: string
+                        type: object
+                      manual:
+                        description: (Attributes) (see below for nested schema)
+                        type: object
+                    type: object
+                  resources:
+                    description: (Attributes List) Resources (e.g. repositories, files)
+                      to mount into each session's container. Maximum 500. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        file:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            fileId:
+                              description: |-
+                                (String) ID of the rubric file.
+                                ID of a previously uploaded file.
+                              type: string
+                            mountPath:
+                              description: |-
+                                (String) Mount path in the container. Defaults to /mnt/session/uploads/<file_id>.
+                                Mount path in the container. Defaults to `/mnt/session/uploads/<file_id>`.
+                              type: string
+                          type: object
+                        githubRepository:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            authorizationTokenWoVersion:
+                              description: 'Set this to any number and change it whenever
+                                authorization_token_wo changes: a change sends the
+                                configured authorization_token_wo to the API in place.
+                                It is not sent to the API itself. Set this to any
+                                number and change it whenever `authorization_token_wo`
+                                changes: a change sends the configured `authorization_token_wo`
+                                to the API in place. It is not sent to the API itself.'
+                              type: number
+                            checkout:
+                              description: (Attributes) Branch or commit to check
+                                out. Defaults to the repository's default branch.
+                                (see below for nested schema)
+                              properties:
+                                branch:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    name:
+                                      description: |-
+                                        readable name for the deployment.
+                                        Branch name to check out.
+                                      type: string
+                                  type: object
+                                commit:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    sha:
+                                      description: |-
+                                        (String) Full commit SHA to check out.
+                                        Full commit SHA to check out.
+                                      type: string
+                                  type: object
+                              type: object
+                            mountPath:
+                              description: |-
+                                (String) Mount path in the container. Defaults to /mnt/session/uploads/<file_id>.
+                                Mount path in the container. Defaults to `/workspace/<repo-name>`.
+                              type: string
+                            url:
+                              description: |-
+                                (Attributes) (see below for nested schema)
+                                Github URL of the repository
+                              type: string
+                          type: object
+                        memoryStore:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            access:
+                              description: |-
+                                only filesystem.
+                                Available values: "read_write", "read_only".
+                                Access mode for the mounted store. Defaults to read_write. read_only mounts the store as a read-only filesystem.
+                                Available values: "read_write", "read_only".
+                              type: string
+                            instructions:
+                              description: |-
+                                attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars.
+                                Per-attachment guidance for the agent on how to use this store. Rendered into the memory section of the system prompt. Max 4096 chars.
+                              type: string
+                            memoryStoreId:
+                              description: |-
+                                (String) The memory store ID (memstore_...). Must belong to the caller's organization and workspace.
+                                The memory store ID (memstore_...). Must belong to the caller's organization and workspace.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                  schedule:
+                    description: (Attributes) Optional recurring cron schedule. When
+                      present, the deployment fires automatically. Both expression
+                      and timezone are required when schedule is set. (see below for
+                      nested schema)
+                    properties:
+                      cron:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          expression:
+                            description: |-
+                              field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily).
+                              5-field POSIX cron expression: minute hour day-of-month month day-of-week (e.g., "0 9 * * 1-5" for weekdays at 9am). Day-of-week is 0-7 where 0 and 7 both mean Sunday. Extended cron syntax - seconds or year fields, and the special characters L, W, #, and ? - is not supported, nor are predefined shortcuts (@daily).
+                            type: string
+                          lastRunAt:
+                            description: |-
+                              (String) Time the most recent scheduled run actually started. Null until one completes; preserved after the deployment is archived. Manual runs do not update this.
+                              Time the most recent scheduled run actually started. Null until one completes; preserved after the deployment is archived. Manual runs do not update this.
+                            type: string
+                          timezone:
+                            description: |-
+                              (String) Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database.
+                              Required. IANA timezone identifier (e.g., "America/Los_Angeles", "UTC"). Validated against the IANA timezone database.
+                            type: string
+                          upcomingRunsAt:
+                            description: |-
+                              empty for active and paused deployments (reflects what the schedule would do if unpaused); empty once the deployment is archived (archived_at set). Each fire is offset by a small per-schedule jitter, so a run will actually start at or shortly after its listed time.
+                              Up to 5 timestamps of upcoming cron occurrences. Non-empty for active and paused deployments (reflects what the schedule would do if unpaused); empty once the deployment is archived (`archived_at` set). Each fire is offset by a small per-schedule jitter, so a run will actually start at or shortly after its listed time.
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                    type: object
+                  status:
+                    description: |-
+                      (String) Computed status of the deployment: active or paused. Archived deployments report active with archived_at set.
+                      Available values: "active", "paused".
+                      Computed status of the deployment: `active` or `paused`. Archived deployments report `active` with `archived_at` set.
+                      Available values: "active", "paused".
+                    type: string
+                  updatedAt:
+                    description: |-
+                      (String) Time the deployment was last updated.
+                      Time the deployment was last updated.
+                    type: string
+                  vaultIds:
+                    description: |-
+                      (List of String) Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50.
+                      Vault IDs for stored credentials the agent can use during sessions created from this deployment. Maximum 50.
+                    items:
+                      type: string
+                    type: array
+                type: object
+              conditions:
+                description: Conditions of the resource.
+                items:
+                  description: A Condition that may apply to a resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        LastTransitionTime is the last time this condition transitioned from one
+                        status to another.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        A Message containing details about this condition's last transition from
+                        one status to another, if any.
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        ObservedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      type: integer
+                    reason:
+                      description: A Reason for this condition's last transition from
+                        one status to another.
+                      type: string
+                    status:
+                      description: Status of this condition; is it currently True,
+                        False, or Unknown?
+                      type: string
+                    type:
+                      description: |-
+                        Type of this condition. At most one of each condition type may apply to
+                        a resource at any point in time.
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              lastHandledReconcileAt:
+                description: |-
+                  LastHandledReconcileAt holds the value of the most recent
+                  reconcile-requested-at annotation token that the controller has
+                  processed. Users can compare this to the annotation to determine
+                  whether a reconcile request has been handled.
+                type: string
+              observedGeneration:
+                description: |-
+                  ObservedGeneration is the latest metadata.generation
+                  which resulted in either a ready state, or stalled due to error
+                  it can not recover from without human intervention.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

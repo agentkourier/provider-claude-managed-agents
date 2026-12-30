@@ -12,12 +12,17 @@ import (
 // apart by their type, by path with array indexes left out. Every variant the
 // upstream Terraform provider sends names its type.
 var unionPaths = map[string]bool{
-	"auth": true, "auth.networking": true, "auth.refresh.token_endpoint_auth": true,
+	"agent": true,
+	"auth":  true, "auth.networking": true, "auth.refresh.token_endpoint_auth": true,
+	"budget": true,
 	"config": true, "config.networking": true,
 	"execution_identity": true,
-	"multiagent":         true, "multiagent.advisor": true, "multiagent.subagents": true, "multiagent.workflows": true,
+	"initial_events":     true, "initial_events.content": true, "initial_events.content.source": true, "initial_events.rubric": true,
+	"multiagent": true, "multiagent.advisor": true, "multiagent.subagents": true, "multiagent.workflows": true,
 	"multiagent.agents": true, "multiagent.subagents.predefined_agents": true, "multiagent.workflows.predefined_agents": true,
-	"tools": true, "mcp_servers": true, "skills": true,
+	"resources": true, "resources.checkout": true,
+	"schedule": true,
+	"tools":    true, "mcp_servers": true, "skills": true,
 	"tools.configs.url_sources.client_tool_results": true, "tools.configs.url_sources.server_tool_results": true,
 }
 

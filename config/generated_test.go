@@ -174,6 +174,7 @@ func TestCRDsKeepSensitiveValuesInSecrets(t *testing.T) {
 	// vacuously: the credentials and the MCP URLs must be among those found.
 	for _, want := range []string{
 		"anthropic_beta_agent.mcp_servers.url.url",
+		"anthropic_beta_deployment.resources.github_repository.authorization_token_wo",
 		"anthropic_beta_vault_credential.auth.environment_variable.secret_value_wo",
 		"anthropic_beta_vault_credential.auth.mcp_oauth.access_token_wo",
 		"anthropic_beta_vault_credential.auth.mcp_oauth.mcp_server_url",
@@ -337,7 +338,7 @@ func sensitivePaths(b tfBlock, prefix []string) [][]string {
 // have a file's source (a path on the provider's disk) or source_sha256, so
 // a Skill cannot carry one to the Terraform provider.
 func TestSkillHasNoFileSource(t *testing.T) {
-	for _, typ := range []any{v1alpha1.FileParameters{}, v1alpha1.FileInitParameters{}, v1alpha1.FileObservation{}} {
+	for _, typ := range []any{v1alpha1.SkillFileParameters{}, v1alpha1.SkillFileInitParameters{}, v1alpha1.SkillFileObservation{}} {
 		rt := reflect.TypeOf(typ)
 		for i := range rt.NumField() {
 			if tag := rt.Field(i).Tag.Get("json"); strings.Split(tag, ",")[0] == "source" {

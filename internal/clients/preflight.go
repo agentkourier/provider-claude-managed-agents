@@ -71,6 +71,9 @@ func WithPreflightChecks(setup terraform.SetupFn) terraform.SetupFn {
 		if err := checkCredentialNetworking(mg); err != nil {
 			return terraform.Setup{}, err
 		}
+		if err := checkDeploymentResources(mg); err != nil {
+			return terraform.Setup{}, err
+		}
 		if err := checkSecretRefs(ctx, c, mg); err != nil {
 			return terraform.Setup{}, err
 		}
@@ -213,6 +216,28 @@ func checkNetworking(what string, unrestricted, limited bool, hosts []*string) e
 	case limited && len(hosts) == 0:
 		return fmt.Errorf("%s.networking.limited sets no allowedHosts; upstream then sends limited with no hosts, and "+
 			"what the API does with that is unverified; nothing is sent until allowedHosts names at least one host", what)
+	}
+	return nil
+}
+
+// checkDeploymentResources refuses a Deployment that declares a GitHub
+// repository authorizationTokenWoSecretRef in spec.initProvider.resources.
+// Upstream replaces the entire resources list on every update, and once the
+// object exists Upjet takes initProvider-only paths from state, where
+// write-only secrets are never stored; any later update would send resources
+// without the token and drop it.
+func checkDeploymentResources(mg resource.Managed) error {
+	d, ok := mg.(*v1alpha1.Deployment)
+	if !ok || !writes(d) {
+		return nil
+	}
+	for i, res := range d.Spec.InitProvider.Resources {
+		if res.GithubRepository != nil && res.GithubRepository.AuthorizationTokenWoSecretRef != nil {
+			return fmt.Errorf("deployment %s/%s: spec.initProvider.resources[%d].githubRepository sets authorizationTokenWoSecretRef; "+
+				"upstream replaces the entire resources list on every update and initProvider-only write-only secrets are not kept in state after create, "+
+				"so a later update would drop the token; declare resources in spec.forProvider instead",
+				d.GetNamespace(), d.GetName(), i)
+		}
 	}
 	return nil
 }

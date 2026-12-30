@@ -12,7 +12,7 @@ import (
 	v2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 )
 
-type FileInitParameters struct {
+type SkillFileInitParameters struct {
 
 	// The file's content as UTF-8 text.
 	Content *string `json:"content,omitempty" tf:"content,omitempty"`
@@ -22,7 +22,7 @@ type FileInitParameters struct {
 	Path *string `json:"path,omitempty" tf:"path,omitempty"`
 }
 
-type FileObservation struct {
+type SkillFileObservation struct {
 
 	// The file's content as UTF-8 text.
 	Content *string `json:"content,omitempty" tf:"content,omitempty"`
@@ -32,7 +32,7 @@ type FileObservation struct {
 	Path *string `json:"path,omitempty" tf:"path,omitempty"`
 }
 
-type FileParameters struct {
+type SkillFileParameters struct {
 
 	// The file's content as UTF-8 text.
 	// +kubebuilder:validation:Optional
@@ -59,7 +59,7 @@ type SkillInitParameters struct {
 
 	// level directory, with SKILL.md at its root. Declare every file, because a new version contains only the files declared here. (see below for nested schema)
 	// A file in the skill. Put all files in one top-level directory, with `SKILL.md` at its root. Declare every file, because a new version contains only the files declared here.
-	File []FileInitParameters `json:"file,omitempty" tf:"file,omitempty"`
+	File []SkillFileInitParameters `json:"file,omitempty" tf:"file,omitempty"`
 }
 
 type SkillObservation struct {
@@ -81,7 +81,7 @@ type SkillObservation struct {
 
 	// level directory, with SKILL.md at its root. Declare every file, because a new version contains only the files declared here. (see below for nested schema)
 	// A file in the skill. Put all files in one top-level directory, with `SKILL.md` at its root. Declare every file, because a new version contains only the files declared here.
-	File []FileObservation `json:"file,omitempty" tf:"file,omitempty"`
+	File []SkillFileObservation `json:"file,omitempty" tf:"file,omitempty"`
 
 	// (String) Unique identifier for the skill.
 	ID *string `json:"id,omitempty" tf:"id,omitempty"`
@@ -120,7 +120,7 @@ type SkillParameters struct {
 	// level directory, with SKILL.md at its root. Declare every file, because a new version contains only the files declared here. (see below for nested schema)
 	// A file in the skill. Put all files in one top-level directory, with `SKILL.md` at its root. Declare every file, because a new version contains only the files declared here.
 	// +kubebuilder:validation:Optional
-	File []FileParameters `json:"file,omitempty" tf:"file,omitempty"`
+	File []SkillFileParameters `json:"file,omitempty" tf:"file,omitempty"`
 }
 
 // SkillSpec defines the desired state of Skill

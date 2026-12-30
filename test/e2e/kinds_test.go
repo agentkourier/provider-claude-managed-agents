@@ -191,7 +191,7 @@ var memoryStoreCase = kindCase{
 	name: "memorystore", kind: fakeapi.MemoryStores,
 	newMR: func(name string) xpresource.Managed {
 		return &v1alpha1.MemoryStore{ObjectMeta: meta(name), Spec: v1alpha1.MemoryStoreSpec{ManagedResourceSpec: spec(),
-			ForProvider: v1alpha1.MemoryStoreParameters{Name: str(name), Description: str(promptOne)}}}
+			ForProvider: v1alpha1.MemoryStoreParameters_2{Name: str(name), Description: str(promptOne)}}}
 	},
 	seed: func(name string) (string, error) {
 		return e2e.api.Seed(fakeapi.MemoryStores, "", map[string]any{"name": name, "description": promptOne})
@@ -217,9 +217,9 @@ func skillFiles(dir, notes string) map[string]string {
 var skillCase = kindCase{
 	name: "skill", kind: fakeapi.Skills,
 	newMR: func(name string) xpresource.Managed {
-		var files []v1alpha1.FileParameters
+		var files []v1alpha1.SkillFileParameters
 		for p, c := range skillFiles(name, promptOne) {
-			files = append(files, v1alpha1.FileParameters{Path: str(p), Content: str(c)})
+			files = append(files, v1alpha1.SkillFileParameters{Path: str(p), Content: str(c)})
 		}
 		return &v1alpha1.Skill{ObjectMeta: meta(name), Spec: v1alpha1.SkillSpec{ManagedResourceSpec: spec(),
 			ForProvider: v1alpha1.SkillParameters{DisplayName: str(name), File: files}}}
@@ -256,5 +256,57 @@ var skillCase = kindCase{
 	protect: func(mg xpresource.Managed, v *bool) { mg.(*v1alpha1.Skill).Spec.ForProvider.DeletionProtection = v },
 }
 
+const (
+	deploymentParentAgent = "deployment-parent-agent"
+	deploymentParentEnv   = "deployment-parent-env"
+)
+
+var (
+	parentAgentID string
+	parentEnvID   string
+)
+
+var deploymentCase = kindCase{
+	name: "deployment", kind: fakeapi.Deployments, archives: true,
+	newMR: func(name string) xpresource.Managed {
+		return &v1alpha1.Deployment{ObjectMeta: meta(name), Spec: v1alpha1.DeploymentSpec{ManagedResourceSpec: spec(),
+			ForProvider: v1alpha1.DeploymentParameters{
+				Name:             str(name),
+				Description:      str(promptOne),
+				EnvironmentIDRef: &xpv2.NamespacedReference{Name: deploymentParentEnv},
+				Agent: &v1alpha1.DeploymentAgentParameters{
+					Agent: &v1alpha1.AgentAgentParameters{
+						IDRef: &xpv2.NamespacedReference{Name: deploymentParentAgent},
+					},
+				},
+				InitialEvents: []v1alpha1.InitialEventsParameters{{
+					UserMessage: &v1alpha1.UserMessageParameters{
+						Content: []v1alpha1.UserMessageContentParameters{{
+							Text: &v1alpha1.ContentTextParameters{Text: str("Run e2e check.")},
+						}},
+					},
+				}},
+			}}}
+	},
+	seed: func(name string) (string, error) {
+		return e2e.api.Seed(fakeapi.Deployments, "", map[string]any{
+			"name":           name,
+			"description":    promptOne,
+			"environment_id": parentEnvID,
+			"agent":          map[string]any{"type": "agent", "id": parentAgentID},
+			"initial_events": []any{
+				map[string]any{
+					"type":    "user.message",
+					"content": []any{map[string]any{"type": "text", "text": "Run e2e check."}},
+				},
+			},
+		})
+	},
+	edit:        func(mg xpresource.Managed) { mg.(*v1alpha1.Deployment).Spec.ForProvider.Description = str(promptTwo) },
+	edited:      func(id string) bool { return field(id, "description") == promptTwo },
+	drift:       func(id string) error { return e2e.api.Edit(id, map[string]any{"description": console}) },
+	driftUndone: func(id, _ string) bool { return field(id, "description") == promptOne },
+}
+
 // kindCases lists every kind the provider serves.
-var kindCases = []kindCase{agentCase, vaultCase, credentialCase, environmentCase, skillCase, memoryStoreCase}
+var kindCases = []kindCase{agentCase, deploymentCase, vaultCase, credentialCase, environmentCase, skillCase, memoryStoreCase}

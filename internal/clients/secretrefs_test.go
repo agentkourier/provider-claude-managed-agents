@@ -36,6 +36,7 @@ const fakeSecretValue = "fake-secret-value-0000"
 func kinds() map[string]func() ujresource.Terraformed {
 	return map[string]func() ujresource.Terraformed{
 		"Agent":           func() ujresource.Terraformed { return &v1alpha1.Agent{} },
+		"Deployment":      func() ujresource.Terraformed { return &v1alpha1.Deployment{} },
 		"Environment":     func() ujresource.Terraformed { return &v1alpha1.Environment{} },
 		"Vault":           func() ujresource.Terraformed { return &v1alpha1.Vault{} },
 		"VaultCredential": func() ujresource.Terraformed { return &v1alpha1.VaultCredential{} },
@@ -248,17 +249,17 @@ func TestSecretRefCheckInitProvider(t *testing.T) {
 func TestCheckSkillFiles(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		files    []v1alpha1.FileParameters
-		initFile []v1alpha1.FileInitParameters
+		files    []v1alpha1.SkillFileParameters
+		initFile []v1alpha1.SkillFileInitParameters
 		deleted  bool
 		refused  bool
 	}{
-		{name: "content", files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("---\nname: s\n---\n")}}},
-		{name: "empty content", files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("")}}},
-		{name: "no content", refused: true, files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md"), Content: new("x")}, {Path: new("s/token")}}},
-		{name: "no content, being deleted", deleted: true, files: []v1alpha1.FileParameters{{Path: new("s/token")}}},
+		{name: "content", files: []v1alpha1.SkillFileParameters{{Path: new("s/SKILL.md"), Content: new("---\nname: s\n---\n")}}},
+		{name: "empty content", files: []v1alpha1.SkillFileParameters{{Path: new("s/SKILL.md"), Content: new("")}}},
+		{name: "no content", refused: true, files: []v1alpha1.SkillFileParameters{{Path: new("s/SKILL.md"), Content: new("x")}, {Path: new("s/token")}}},
+		{name: "no content, being deleted", deleted: true, files: []v1alpha1.SkillFileParameters{{Path: new("s/token")}}},
 		{name: "content from initProvider, merged",
-			files: []v1alpha1.FileParameters{{Path: new("s/SKILL.md")}}, initFile: []v1alpha1.FileInitParameters{{Content: new("x")}}},
+			files: []v1alpha1.SkillFileParameters{{Path: new("s/SKILL.md")}}, initFile: []v1alpha1.SkillFileInitParameters{{Content: new("x")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &v1alpha1.Skill{}
