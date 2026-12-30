@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/ext"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	kjson "k8s.io/apimachinery/pkg/runtime/serializer/json"
@@ -174,6 +175,7 @@ func compileValidatingPolicy(t *testing.T, policy *admissionregistrationv1.Valid
 	t.Helper()
 	env, err := cel.NewEnv(
 		cel.OptionalTypes(),
+		ext.Strings(),
 		cel.Variable("object", cel.DynType),
 		cel.Variable("oldObject", cel.DynType),
 		cel.Variable("namespaceObject", cel.DynType),
@@ -224,9 +226,13 @@ func compileValidatingPolicy(t *testing.T, policy *admissionregistrationv1.Valid
 func (p *compiledPolicy) eval(t *testing.T, object, oldObject, namespaceObject map[string]any) (bool, string) {
 	t.Helper()
 	vars := map[string]any{}
+	var oldObj any
+	if oldObject != nil {
+		oldObj = oldObject
+	}
 	activation := map[string]any{
 		"object":          object,
-		"oldObject":       oldObject,
+		"oldObject":       oldObj,
 		"namespaceObject": namespaceObject,
 		"variables":       vars,
 	}

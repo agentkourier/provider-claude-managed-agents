@@ -1,0 +1,188 @@
+# Bounds multiagent inline-agent spawning and model inference speed on Agents, per namespace, at admission.
+#
+# The binding applies the policy to namespaces labelled managedagents.agentkourier.dev/bound-governance: "true".
+# Namespaces without the label are not checked. Namespaces are cluster-scoped, so whoever may label and annotate
+# them sets the boundary, not the team writing Agents in them (unless that team may also edit its Namespace).
+#
+# Two controls apply when a namespace is bound:
+#
+# 1. Inline agents (multiagent.multiagent20261001.subagents and .workflows, evaluated across spec.forProvider,
+#    spec.initProvider, and on UPDATE status.atProvider):
+#    By default, inline agents are disallowed because an agent can define inline agents at runtime with models no
+#    Agent resource declares. Upstream docs state omitted subagents and workflows default to enabled with inlineAgents
+#    "enabled", so on CREATE (or when an UPDATE newly introduces multiagent20261001) an Agent must explicitly disable
+#    subagents and workflows (subagents.disabled / workflows.disabled) or set inlineAgents: "disabled" on each enabled
+#    switch, unless the namespace carries annotation managedagents.agentkourier.dev/allow-inline-agents: "true".
+#    Because the provider's late-initializer ignores the three multiagent20261001 switches, late-init copies an empty
+#    forProvider.multiagent.multiagent20261001: {} while the switches stay in spec.initProvider or status.atProvider.
+#    Evaluating each switch effectively (forProvider -> initProvider -> status.atProvider on UPDATE) allows those
+#    late-init writes on compliant Agents while still denying adoption of Agents whose status.atProvider enables
+#    inline agents.
+#
+# 2. Model speed (model.speed in spec.forProvider and spec.initProvider):
+#    By default, only "standard" (or leaving model.speed unset, which defaults to "standard") is allowed, blocking
+#    premium-priced "fast" inference. Set the comma-separated namespace annotation
+#    managedagents.agentkourier.dev/allowed-model-speeds (for example, "standard, fast") to allow other speeds.
+#    On UPDATE, an existing Agent whose speed was unset is treated as already using "standard", so late-init writing
+#    model.speed: "standard" into spec.forProvider is never blocked.
+#
+# On create, both controls apply to every declared field. On update, only newly introduced inline-agent capabilities
+# or newly introduced speeds (not already present on the stored Agent) are checked. Controller finalizer updates,
+# metadata-only updates during deletion, edits that leave governed fields unchanged, and late initialization continue
+# to succeed on existing Agents even after a namespace tightens its annotations. Deletes are not checked.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: managedagents-agent-governance
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["managedagents.anthropic.m.agentkourier.dev"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["agents"]
+  variables:
+    - name: allowInlineAgents
+      expression: >-
+        has(namespaceObject.metadata.annotations) &&
+        'managedagents.agentkourier.dev/allow-inline-agents' in namespaceObject.metadata.annotations &&
+        namespaceObject.metadata.annotations['managedagents.agentkourier.dev/allow-inline-agents'].trim() == 'true'
+    - name: configuredSpeeds
+      expression: >-
+        has(namespaceObject.metadata.annotations) &&
+        'managedagents.agentkourier.dev/allowed-model-speeds' in namespaceObject.metadata.annotations
+        ? namespaceObject.metadata.annotations['managedagents.agentkourier.dev/allowed-model-speeds']
+            .split(',').map(s, s.trim()).filter(s, s != '')
+        : []
+    - name: allowedSpeeds
+      expression: >-
+        size(variables.configuredSpeeds) > 0 ? variables.configuredSpeeds : ['standard']
+    - name: hasNewM26
+      expression: >-
+        object.spec.forProvider.?multiagent.?multiagent20261001.hasValue() ||
+        object.spec.?initProvider.?multiagent.?multiagent20261001.hasValue()
+    - name: hasOldM26
+      expression: >-
+        oldObject != null && (
+          oldObject.spec.forProvider.?multiagent.?multiagent20261001.hasValue() ||
+          oldObject.spec.?initProvider.?multiagent.?multiagent20261001.hasValue()
+        )
+    # Effective subagents/workflows switches on object: forProvider if it declares
+    # enabled/disabled, else initProvider if it declares enabled/disabled, else
+    # status.atProvider on UPDATE (where late-init leaves switches ignored).
+    - name: newSubagentsInline
+      expression: |-
+        !variables.hasNewM26 ? false :
+        object.spec.forProvider.?multiagent.?multiagent20261001.?subagents.?enabled.hasValue()
+          ? object.spec.forProvider.?multiagent.?multiagent20261001.?subagents.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : object.spec.forProvider.?multiagent.?multiagent20261001.?subagents.?disabled.hasValue()
+          ? false
+        : object.spec.?initProvider.?multiagent.?multiagent20261001.?subagents.?enabled.hasValue()
+          ? object.spec.?initProvider.?multiagent.?multiagent20261001.?subagents.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : object.spec.?initProvider.?multiagent.?multiagent20261001.?subagents.?disabled.hasValue()
+          ? false
+        : oldObject != null && object.?status.?atProvider.?multiagent.?multiagent20261001.?subagents.?enabled.hasValue()
+          ? object.?status.?atProvider.?multiagent.?multiagent20261001.?subagents.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject != null && object.?status.?atProvider.?multiagent.?multiagent20261001.?subagents.?disabled.hasValue()
+          ? false
+        : !variables.hasOldM26
+    - name: newWorkflowsInline
+      expression: |-
+        !variables.hasNewM26 ? false :
+        object.spec.forProvider.?multiagent.?multiagent20261001.?workflows.?enabled.hasValue()
+          ? object.spec.forProvider.?multiagent.?multiagent20261001.?workflows.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : object.spec.forProvider.?multiagent.?multiagent20261001.?workflows.?disabled.hasValue()
+          ? false
+        : object.spec.?initProvider.?multiagent.?multiagent20261001.?workflows.?enabled.hasValue()
+          ? object.spec.?initProvider.?multiagent.?multiagent20261001.?workflows.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : object.spec.?initProvider.?multiagent.?multiagent20261001.?workflows.?disabled.hasValue()
+          ? false
+        : oldObject != null && object.?status.?atProvider.?multiagent.?multiagent20261001.?workflows.?enabled.hasValue()
+          ? object.?status.?atProvider.?multiagent.?multiagent20261001.?workflows.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject != null && object.?status.?atProvider.?multiagent.?multiagent20261001.?workflows.?disabled.hasValue()
+          ? false
+        : !variables.hasOldM26
+    - name: oldSubagentsInline
+      expression: |-
+        !variables.hasOldM26 ? false :
+        oldObject.spec.forProvider.?multiagent.?multiagent20261001.?subagents.?enabled.hasValue()
+          ? oldObject.spec.forProvider.?multiagent.?multiagent20261001.?subagents.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject.spec.forProvider.?multiagent.?multiagent20261001.?subagents.?disabled.hasValue()
+          ? false
+        : oldObject.spec.?initProvider.?multiagent.?multiagent20261001.?subagents.?enabled.hasValue()
+          ? oldObject.spec.?initProvider.?multiagent.?multiagent20261001.?subagents.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject.spec.?initProvider.?multiagent.?multiagent20261001.?subagents.?disabled.hasValue()
+          ? false
+        : oldObject.?status.?atProvider.?multiagent.?multiagent20261001.?subagents.?enabled.hasValue()
+          ? oldObject.?status.?atProvider.?multiagent.?multiagent20261001.?subagents.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject.?status.?atProvider.?multiagent.?multiagent20261001.?subagents.?disabled.hasValue()
+          ? false
+        : true
+    - name: oldWorkflowsInline
+      expression: |-
+        !variables.hasOldM26 ? false :
+        oldObject.spec.forProvider.?multiagent.?multiagent20261001.?workflows.?enabled.hasValue()
+          ? oldObject.spec.forProvider.?multiagent.?multiagent20261001.?workflows.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject.spec.forProvider.?multiagent.?multiagent20261001.?workflows.?disabled.hasValue()
+          ? false
+        : oldObject.spec.?initProvider.?multiagent.?multiagent20261001.?workflows.?enabled.hasValue()
+          ? oldObject.spec.?initProvider.?multiagent.?multiagent20261001.?workflows.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject.spec.?initProvider.?multiagent.?multiagent20261001.?workflows.?disabled.hasValue()
+          ? false
+        : oldObject.?status.?atProvider.?multiagent.?multiagent20261001.?workflows.?enabled.hasValue()
+          ? oldObject.?status.?atProvider.?multiagent.?multiagent20261001.?workflows.?enabled.?inlineAgents.orValue('') != 'disabled'
+        : oldObject.?status.?atProvider.?multiagent.?multiagent20261001.?workflows.?disabled.hasValue()
+          ? false
+        : true
+    - name: deniedInline
+      expression: >-
+        variables.allowInlineAgents ? [] :
+        (variables.newSubagentsInline && !variables.oldSubagentsInline ? ['subagents'] : []) +
+        (variables.newWorkflowsInline && !variables.oldWorkflowsInline ? ['workflows'] : [])
+    - name: forSpeeds
+      expression: "[?object.spec.forProvider.?model.?speed]"
+    - name: initSpeeds
+      expression: "[?object.spec.?initProvider.?model.?speed]"
+    - name: oldExplicitSpeeds
+      expression: >-
+        oldObject == null ? [] :
+        [?oldObject.spec.forProvider.?model.?speed, ?oldObject.spec.?initProvider.?model.?speed]
+    # On UPDATE, an Agent that left model.speed unset was already running at
+    # upstream's default ("standard"), so late-init populating "standard" is
+    # not treated as introducing a new speed.
+    - name: oldSpeeds
+      expression: >-
+        oldObject == null ? [] :
+        (size(variables.oldExplicitSpeeds) > 0 ? variables.oldExplicitSpeeds : ['standard'])
+    - name: deniedSpeeds
+      expression: >-
+        (variables.forSpeeds + variables.initSpeeds).filter(s,
+          !(s in variables.allowedSpeeds) &&
+          !(s in variables.oldSpeeds))
+  validations:
+    - expression: size(variables.deniedInline) == 0
+      messageExpression: >-
+        'Agent inlineAgents in ' + variables.deniedInline.join(', ') + ' is not allowed in namespace ' +
+        namespaceObject.metadata.name + '; set inlineAgents to disabled or disable subagents/workflows, or set ' +
+        'annotation managedagents.agentkourier.dev/allow-inline-agents: "true"'
+      reason: Forbidden
+    - expression: size(variables.deniedSpeeds) == 0
+      messageExpression: >-
+        'Agent model.speed ' + variables.deniedSpeeds.join(', ') + ' is not allowed in namespace ' +
+        namespaceObject.metadata.name + '; allowed speeds are ' + variables.allowedSpeeds.join(', ') +
+        ' (set annotation managedagents.agentkourier.dev/allowed-model-speeds to override)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: managedagents-agent-governance
+spec:
+  policyName: managedagents-agent-governance
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        managedagents.agentkourier.dev/bound-governance: "true"

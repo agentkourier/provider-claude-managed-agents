@@ -327,10 +327,18 @@ func TestCheckCredentialNetworking(t *testing.T) {
 	// f and i return an environment variable with networking n in
 	// spec.forProvider and spec.initProvider.
 	f := func(n *forNet) *v1alpha1.EnvironmentVariableParameters {
-		return &v1alpha1.EnvironmentVariableParameters{SecretName: new("E"), Networking: n}
+		return &v1alpha1.EnvironmentVariableParameters{
+			SecretName:             new("E"),
+			SecretValueWoSecretRef: selector("creds", "value"),
+			Networking:             n,
+		}
 	}
 	i := func(n *initNet) *v1alpha1.EnvironmentVariableInitParameters {
-		return &v1alpha1.EnvironmentVariableInitParameters{SecretName: new("E"), Networking: n}
+		return &v1alpha1.EnvironmentVariableInitParameters{
+			SecretName:             new("E"),
+			SecretValueWoSecretRef: selector("creds", "value"),
+			Networking:             n,
+		}
 	}
 	const forField, initField = "spec.forProvider.auth.environmentVariable", "spec.initProvider.auth.environmentVariable"
 	const missing, neither, both, noHosts = " sets no networking", ".networking sets neither unrestricted nor limited",
@@ -448,7 +456,8 @@ func TestCheckCredentialNetworking(t *testing.T) {
 					now := metav1.Now()
 					c.SetDeletionTimestamp(&now)
 				}
-				_, err := WithPreflightChecks(okSetup)(context.Background(), secretsClient(t), c)
+				kube := secretsClient(t, secret("team-a", "creds", map[string]string{"value": fakeSecretValue}))
+				_, err := WithPreflightChecks(okSetup)(context.Background(), kube, c)
 				if want == "" {
 					if err != nil {
 						t.Fatalf("setup error = %v, want none", err)

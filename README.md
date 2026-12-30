@@ -545,6 +545,20 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   delete still runs, so a missing Secret never blocks removing a resource. Nothing watches Secrets for the provider: a
   refused resource is retried on Crossplane's error back-off and then at the poll interval, not when the Secret
   appears. A key that exists but is empty is sent as the empty string.
+- **An Agent's mutually exclusive `multiagent` fields or invalid web tool domain lists.** Under management policies
+  that allow `Create` or `Update` (the default `*` does), and skipped on delete, the provider refuses an Agent whose
+  `spec.forProvider` or `spec.initProvider` (or both when merged):
+  - sets both `multiagent.coordinator` and `multiagent.multiagent20261001`;
+  - sets both `enabled` and `disabled` on any `multiagent.multiagent20261001` switch (`advisor`, `subagents`, or
+    `workflows`);
+  - sets both `allowedDomains` and `blockedDomains`, or an explicit empty list (`[]`), on a `webFetch` or `webSearch`
+    tool config under `tools[].agentToolset20260401.configs[]`.
+- **A VaultCredential with multiple `auth` variants or missing `environmentVariable` fields.** Under management
+  policies that allow `Create` or `Update`, and skipped on delete, the provider refuses a VaultCredential whose
+  `spec.forProvider` or `spec.initProvider` (or both when merged):
+  - sets more than one variant among `auth.staticBearer`, `auth.mcpOauth`, and `auth.environmentVariable`;
+  - sets `auth.environmentVariable` without both `secretName` and `secretValueWoSecretRef` (once the object exists
+    and only `spec.initProvider` declares `environmentVariable`, state owns it, matching `networking` below).
 - **An environment variable credential's incomplete `networking`.** A VaultCredential whose `auth.environmentVariable`
   fails one of the four checks below is refused on every reconcile but a delete, with a message naming the field.
   Upstream has validators for the first three, which do not run here (below), and upstream would send something else
@@ -571,9 +585,7 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   is sent again whenever the provider creates the object again, such as after it is deleted outside the provider.
   With `networking` in neither, the spec is refused, except when only `spec.initProvider` declares the environment
   variable and the object exists: the provider then takes the whole environment variable from the object,
-  `networking` included. The provider does not check that `secretName` and `secretValueWoSecretRef` (upstream's
-  `secret_name` and `secret_value_wo`) are declared, which upstream's validator also requires and the CRD does not:
-  a spec without them is sent, and only the API can refuse it.
+  `networking` included.
 - **A change upstream can make only by replacing the object**, such as a VaultCredential's `vaultId` or an
   environment variable credential's `secretName`. The provider refuses it (`diff contains fields that require resource
   replacement`) and leaves the object as it is. To replace an object, delete the resource and create a new one.
@@ -581,10 +593,10 @@ Each refusal below but the last ends the reconcile with `Synced=False` and the r
   `ModifyPlan` and its create, update and delete functions, so their refusals (for example a protected object's
   delete) come back in `Synced=False`. It never calls upstream's schema validation (`ValidateResourceConfig`), so
   upstream's attribute validators (such as one field requiring another, or exactly one of two being set) do not
-  run. A spec they would refuse is sent, and only the API refuses it, after the call, with its message in
-  `Synced=False`; the provider makes three of those checks itself, on an environment variable credential's
-  `networking` (above). Limits upstream states only in an attribute's description, such as an agent's at most 20 MCP
-  servers, are likewise enforced only by the API. See
+  run. The provider enforces the high-risk ones listed above before calling the API; specs that violate other
+  upstream validators are sent, and only the API refuses them, after the call, with its message in `Synced=False`.
+  Limits upstream states only in an attribute's description, such as an agent's at most 20 MCP servers, are likewise
+  enforced only by the API. See
   [upstream's resource docs](https://github.com/anthropics/terraform-provider-anthropic/tree/v0.1.0/docs/resources).
 
 ## Limits
@@ -711,6 +723,7 @@ metadata:
   name: team-agents
   labels:
     managedagents.agentkourier.dev/bound-models: "true"
+    managedagents.agentkourier.dev/bound-governance: "true"
     managedagents.agentkourier.dev/bound-providerconfig: "true"
   annotations:
     managedagents.agentkourier.dev/allowed-models: claude-opus-5-5, claude-sonnet-4-5
@@ -728,7 +741,8 @@ metadata:
   every spelling the namespace may use.
 - It does not bound `model.speed`. Upstream describes `fast` as faster output at premium pricing
   ([upstream](https://github.com/anthropics/terraform-provider-anthropic/blob/v0.1.0/docs/resources/beta_agent.md)),
-  so the policy is not a full cost control.
+  so pair it with [examples/policy/agent-governance.yaml](examples/policy/agent-governance.yaml) (below) to bound
+  `model.speed` and inline agents too.
 - A refused request gets `Forbidden` with the model and the models the namespace allows.
 - The bound is per namespace, not per workspace. Namespaces are cluster-scoped: whoever may label and annotate a
   namespace sets its bound, not the team writing Agents in it, unless that team may also edit its Namespace. An Agent
@@ -747,8 +761,32 @@ What admission cannot see:
   `multiagent.multiagent20261001`'s `subagents` and `workflows`). Their models are set on those agents, which the
   policy checks only if they are Agent resources in a bound namespace.
 - **Inline agents.** With `inlineAgents` enabled in `subagents` or `workflows` (upstream's default), the agent defines
-  agents when it runs, with models no resource holds.
+  agents when it runs, with models no resource holds. Pair with
+  [examples/policy/agent-governance.yaml](examples/policy/agent-governance.yaml) (below) to block inline agents by
+  default.
 - **MCP server hosts.** An Agent's MCP server URLs are read from Secrets and are not in the resource.
+
+### Bounding inline agents and model speed
+
+[examples/policy/agent-governance.yaml](examples/policy/agent-governance.yaml) is an opt-in ValidatingAdmissionPolicy
+and binding (`managedagents-agent-governance`) for multiagent and cost governance on `Agent` resources. The binding
+selects namespaces labelled `managedagents.agentkourier.dev/bound-governance: "true"` (as in
+[examples/policy/namespace.yaml](examples/policy/namespace.yaml)).
+
+- **Inline agents disabled by default.** When `multiagent.multiagent20261001` is set in `spec.forProvider` or
+  `spec.initProvider`, each of `subagents` and `workflows` must either be disabled (`disabled: {}`) or explicitly set
+  `enabled.inlineAgents: "disabled"`. Omitting `subagents`, `workflows`, or `inlineAgents` is refused because upstream
+  defaults them to enabled with inline agents allowed. Annotate the namespace with
+  `managedagents.agentkourier.dev/allow-inline-agents: "true"` to opt in to inline agents.
+- **Model speed bounded to `standard` by default.** Leaving `model.speed` unset or setting `"standard"` is allowed;
+  any other speed (such as `"fast"`, in `spec.forProvider` or `spec.initProvider`) is refused unless the namespace
+  annotation `managedagents.agentkourier.dev/allowed-model-speeds` lists it (comma-separated, for example
+  `standard, fast`).
+- **Non-widening updates.** On `UPDATE`, only newly introduced inline-agent capabilities or newly introduced speeds
+  are checked against the namespace's current policy. Existing Agents remain editable for metadata updates, finalizer
+  removal during deletion, prompt changes, and late initialization copying `spec.initProvider` into `spec.forProvider`.
+- `config/governance_policy_test.go` strictly decodes the policy and binding, checks every referenced field path
+  against the generated `Agent` CRD, and compiles and evaluates the CEL expressions with `cel-go`.
 
 ### Requiring namespaced ProviderConfigs in tenant namespaces
 

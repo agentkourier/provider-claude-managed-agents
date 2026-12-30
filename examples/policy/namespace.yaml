@@ -1,11 +1,13 @@
-# A tenant namespace bound by agent-models.yaml and tenant-providerconfig.yaml: its Agents may use only the models
-# listed in the annotation, and its managed resources must use a namespaced ProviderConfig.
+# A tenant namespace bound by agent-models.yaml, agent-governance.yaml, and tenant-providerconfig.yaml: its Agents
+# may use only the models listed in the annotation, disallow inline agents and non-standard model speeds by default,
+# and its managed resources must use a namespaced ProviderConfig.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: team-agents
   labels:
     managedagents.agentkourier.dev/bound-models: "true"
+    managedagents.agentkourier.dev/bound-governance: "true"
     managedagents.agentkourier.dev/bound-providerconfig: "true"
   annotations:
     managedagents.agentkourier.dev/allowed-models: claude-opus-5-5, claude-sonnet-4-5

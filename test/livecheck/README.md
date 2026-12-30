@@ -11,7 +11,7 @@ the Terraform provider, and the provider's tests import it.
 
 ## What it costs
 
-API calls only. It starts no session and runs no model, so it spends no tokens. It makes up to 16 objects (3 agents,
+API calls only. It starts no session and runs no model, so it spends no tokens. It makes up to 17 objects (4 agents,
 1 environment, 4 vaults, 6 vault credentials, 1 skill, 1 memory store), changes a few of them, and reads them on every
 poll of the provider and every look of its own (every 2 seconds while it waits). A run takes about 5 to 10 minutes at
 the default 15s poll.
@@ -41,6 +41,7 @@ What the fake only guessed:
 |-------|----------------------------------|
 | `agent-mcp-url` | An agent whose MCP server URL comes from a Secret (with the `mcp_toolset` that uses the server) is created, settles and keeps the server. Records whether a GET returns the URL. |
 | `agent-mcp-undeclared` | An agent made through the SDK with an MCP server, adopted by a resource that declares no `mcpServers`, is refused with Synced=False naming `mcpServers`, and is not written across a poll. Deleting the refused resource leaves the agent. Records the message. |
+| `agent-multiagent` | An agent with `multiagent.multiagent20261001` (`subagents.enabled` and `workflows.enabled`, each with `inlineAgents: "disabled"`) is created, settles across three polls with zero updates, and is archived on delete. Records the returned `multiagent` shape. |
 | `credential-auth-types` | A `static_bearer`, an `mcp_oauth` and an `environment_variable` credential are each created, settle and are deleted. Records each `auth` as returned (sensitive values shown as `<set>`), so `injection_location` when the spec leaves it out. For `environment_variable` it also drops `networking` from the spec, which passes only when the provider refuses the change (Synced=False, its message naming `networking`) and writes nothing across a poll; an update, no refusal or a loop fails, and is recorded with the networking the API then holds. It also creates one without `networking` and records what that does. Every credential the run makes in its vault has an MCP server URL, or an environment variable name, of its own. |
 | `deletion-protection` | A vault with `deletionProtection: true` is refused on delete with Synced=False and keeps its finalizer and its object across a poll; with Delete dropped from its `managementPolicies` the resource goes and the object stays. Records the message. |
 | `forced-replacement` | Moving a credential to another vault is refused with Synced=False; across a poll the credential is not written, stays in its vault, and none is made in the other vault. Records the message, and what deleting the refused resource does to the credential. |
