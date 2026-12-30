@@ -65,6 +65,8 @@ func messages(diags []*tfprotov6.Diagnostic) []string {
 func TestEmptyIDReadsAsNotFound(t *testing.T) {
 	vc := named(&v1alpha1.VaultCredential{})
 	vc.Spec.ForProvider.VaultID = new("vlt_fake1")
+	mem := named(&v1alpha1.Memory{})
+	mem.Spec.ForProvider.MemoryStoreID = new("memstore_fake1")
 	// Observe plans after Read, and upstream refuses a plan for a skill with
 	// no SKILL.md.
 	skill := named(&v1alpha1.Skill{})
@@ -81,6 +83,7 @@ func TestEmptyIDReadsAsNotFound(t *testing.T) {
 		{"anthropic_beta_vault_credential", vc, "missing required credential_id parameter"},
 		{"anthropic_beta_skill", skill, "missing required skill_id parameter"},
 		{"anthropic_beta_memory_store", named(&v1alpha1.MemoryStore{}), "missing required memory_store_id parameter"},
+		{"anthropic_beta_memory", mem, "missing required memory_id parameter"},
 	} {
 		t.Run(tc.tfName, func(t *testing.T) {
 			exists, diags, err := observeEmptyID(t, tc.tfName, tc.mg)
@@ -112,5 +115,21 @@ func TestMissingVaultIDIsNotNotFound(t *testing.T) {
 	}
 	if err == nil {
 		t.Errorf("Observe() error = nil (exists %t), want the missing vault_id reported", exists)
+	}
+}
+
+// TestMissingMemoryStoreIDIsNotNotFound observes a Memory with neither an
+// external name nor a memory_store_id. The SDK refuses the missing
+// memory_store_id first; that is a missing argument, not a missing object, so
+// Observe must fail rather than report "does not exist".
+func TestMissingMemoryStoreIDIsNotNotFound(t *testing.T) {
+	exists, diags, err := observeEmptyID(t, "anthropic_beta_memory", named(&v1alpha1.Memory{}))
+	got := messages(diags)
+	t.Logf("Read's errors: %q", got)
+	if len(got) != 1 || !strings.Contains(got[0], "missing required memory_store_id parameter") {
+		t.Fatalf("Read's errors = %q, want one saying memory_store_id is missing", got)
+	}
+	if err == nil {
+		t.Errorf("Observe() error = nil (exists %t), want the missing memory_store_id reported", exists)
 	}
 }

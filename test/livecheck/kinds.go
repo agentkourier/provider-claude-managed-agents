@@ -114,6 +114,22 @@ func (l *livecheck) newVault(mrName, apiName string) *v1alpha1.Vault {
 		ForProvider: v1alpha1.VaultParameters{DisplayName: str(apiName)}}}
 }
 
+// newMemoryStore returns a memory store.
+func (l *livecheck) newMemoryStore(mrName, apiName string) *v1alpha1.MemoryStore {
+	return &v1alpha1.MemoryStore{ObjectMeta: l.meta(mrName), Spec: v1alpha1.MemoryStoreSpec{ManagedResourceSpec: l.spec(),
+		ForProvider: v1alpha1.MemoryStoreParameters{Name: str(apiName), Description: str(promptOne)}}}
+}
+
+// newMemory returns a memory in the run's parent memory store.
+func (l *livecheck) newMemory(mrName, apiName string) *v1alpha1.Memory {
+	return &v1alpha1.Memory{ObjectMeta: l.meta(mrName), Spec: v1alpha1.MemorySpec{ManagedResourceSpec: l.spec(),
+		ForProvider: v1alpha1.MemoryParameters{
+			MemoryStoreIDRef: &xpv2.NamespacedReference{Name: l.parentMemoryStoreMR},
+			Path:             str("/" + apiName + ".md"),
+			Content:          str(promptOne),
+		}}}
+}
+
 // newCredential returns a credential in the run's parent vault with auth.
 func (l *livecheck) newCredential(mrName, apiName string, auth *v1alpha1.AuthParameters) *v1alpha1.VaultCredential {
 	return &v1alpha1.VaultCredential{ObjectMeta: l.meta(mrName), Spec: v1alpha1.VaultCredentialSpec{ManagedResourceSpec: l.spec(),
@@ -198,10 +214,17 @@ var kindCases = []kindCase{
 	{
 		kind: kMemoryStore,
 		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
-			return &v1alpha1.MemoryStore{ObjectMeta: l.meta(mrName), Spec: v1alpha1.MemoryStoreSpec{ManagedResourceSpec: l.spec(),
-				ForProvider: v1alpha1.MemoryStoreParameters{Name: str(apiName), Description: str(promptOne)}}}
+			return l.newMemoryStore(mrName, apiName)
 		},
 		edit:   func(mg xpresource.Managed) { mg.(*v1alpha1.MemoryStore).Spec.ForProvider.Description = str(promptTwo) },
 		edited: fieldIs("description", promptTwo),
+	},
+	{
+		kind: kMemory,
+		newMR: func(l *livecheck, mrName, apiName string) xpresource.Managed {
+			return l.newMemory(mrName, apiName)
+		},
+		edit:   func(mg xpresource.Managed) { mg.(*v1alpha1.Memory).Spec.ForProvider.Content = str(promptTwo) },
+		edited: fieldIs("content", promptTwo),
 	},
 }

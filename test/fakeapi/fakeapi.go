@@ -3,8 +3,8 @@
 
 // Package fakeapi is a stateful stand-in for the Claude Managed Agents
 // endpoints the provider calls: agents, environments, vaults, vault
-// credentials, skills and memory stores, and the lists of them the livecheck's
-// cleanup reads (test/livecheck). It keeps every object in memory,
+// credentials, skills, memory stores and memories, and the lists of them the
+// livecheck's cleanup reads (test/livecheck). It keeps every object in memory,
 // answers with the fields the API computes, never returns a write-only value,
 // and counts and logs every request. The request log records each sensitive
 // body field as <set> or <unset>, never its value.
@@ -41,14 +41,16 @@ const (
 	Credentials  Kind = "credentials"
 	Skills       Kind = "skills"
 	MemoryStores Kind = "memory_stores"
+	Memories     Kind = "memories"
 )
 
 // Kinds lists every kind the fake serves.
-var Kinds = []Kind{Agents, Environments, Vaults, Credentials, Skills, MemoryStores}
+var Kinds = []Kind{Agents, Environments, Vaults, Credentials, Skills, MemoryStores, Memories}
 
 // idPrefix is each kind's ID prefix.
 var idPrefix = map[Kind]string{
 	Agents: "agent", Environments: "env", Vaults: "vlt", Credentials: "vcrd", Skills: "skill", MemoryStores: "memstore",
+	Memories: "mem",
 }
 
 // typeName is each kind's `type` field.
@@ -56,7 +58,7 @@ var idPrefix = map[Kind]string{
 //nolint:gosec // G101 reads "credential" in a type name as a hard-coded credential
 var typeName = map[Kind]string{
 	Agents: "agent", Environments: "environment", Vaults: "vault", Credentials: "vault_credential", Skills: "skill",
-	MemoryStores: "memory_store",
+	MemoryStores: "memory_store", Memories: "memory",
 }
 
 // ErrNotFound is returned by the controls for an ID the fake does not hold.
@@ -134,6 +136,11 @@ func (s *Server) newID(k Kind) string {
 	return fmt.Sprintf("%s_fake%d", idPrefix[k], s.seq)
 }
 
+func (s *Server) newMemoryVersionID() string {
+	s.seq++
+	return fmt.Sprintf("memver_fake%d", s.seq)
+}
+
 // apiError is a response in the API's error shape.
 type apiError struct {
 	code int
@@ -167,9 +174,12 @@ func parse(path string) (route, bool) {
 	}
 	p = p[1:]
 	var r route
-	if p[0] == "vaults" && len(p) >= 3 && p[2] == "credentials" {
+	switch {
+	case p[0] == "vaults" && len(p) >= 3 && p[2] == "credentials":
 		r.kind, r.parent, p = Credentials, p[1], p[2:]
-	} else {
+	case p[0] == "memory_stores" && len(p) >= 3 && p[2] == "memories":
+		r.kind, r.parent, p = Memories, p[1], p[2:]
+	default:
 		r.kind = Kind(p[0])
 	}
 	if _, ok := idPrefix[r.kind]; !ok {
@@ -390,12 +400,17 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, rec *Request, rt
 
 // newObject stores a new non-skill object. Callers hold s.mu.
 func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) {
-	if rt.kind == Credentials {
+	switch rt.kind {
+	case Credentials:
 		if v := s.objs[rt.parent]; v == nil || v.deleted || v.kind != Vaults {
 			return nil, notFound("vault")
 		}
 		if err := s.mcpServerURLTaken(rt.parent, in); err != nil {
 			return nil, err
+		}
+	case Memories:
+		if ms := s.objs[rt.parent]; ms == nil || ms.deleted || ms.kind != MemoryStores {
+			return nil, notFound("memory_store")
 		}
 	}
 	id := s.newID(rt.kind)
@@ -413,6 +428,9 @@ func (s *Server) newObject(rt route, in map[string]any) (map[string]any, error) 
 		o.data["version"] = int64(1)
 	case Credentials:
 		o.data["vault_id"] = rt.parent
+	case Memories:
+		o.data["memory_store_id"] = rt.parent
+		o.data["memory_version_id"] = s.newMemoryVersionID()
 	}
 	fillDefaults(o)
 	s.objs[id] = o
@@ -472,9 +490,14 @@ func (s *Server) read(rt route) (map[string]any, error) {
 func (s *Server) list(rt route, q url.Values) (map[string]any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if rt.kind == Credentials {
+	switch rt.kind {
+	case Credentials:
 		if v := s.objs[rt.parent]; v == nil || v.deleted || v.kind != Vaults {
 			return nil, notFound("vault")
+		}
+	case Memories:
+		if ms := s.objs[rt.parent]; ms == nil || ms.deleted || ms.kind != MemoryStores {
+			return nil, notFound("memory_store")
 		}
 	}
 	size := s.pageSize
@@ -540,6 +563,17 @@ func (s *Server) update(rt route, in map[string]any) (map[string]any, error) {
 		}
 		delete(in, "version")
 	}
+	if o.kind == Memories {
+		if pre, ok := in["precondition"].(map[string]any); ok {
+			if want, ok := pre["content_sha256"].(string); ok && want != "" {
+				if got, _ := o.data["content_sha256"].(string); got != want {
+					return nil, &apiError{http.StatusConflict, "memory_precondition_failed_error",
+						fmt.Sprintf("memory %s content_sha256 is %s, not %s", rt.id, got, want)}
+				}
+			}
+		}
+		delete(in, "precondition")
+	}
 	if err := applyBody(o, in, false); err != nil {
 		return nil, err
 	}
@@ -548,12 +582,15 @@ func (s *Server) update(rt route, in map[string]any) (map[string]any, error) {
 	return deepCopy(o.data), nil
 }
 
-// touch marks o changed: a new updated_at, and an agent's next version.
-// Callers hold s.mu.
+// touch marks o changed: a new updated_at, an agent's next version, or a
+// memory's next version ID. Callers hold s.mu.
 func (s *Server) touch(o *object) {
 	o.data["updated_at"] = s.timestamp()
-	if o.kind == Agents {
+	switch o.kind {
+	case Agents:
 		o.data["version"] = o.data["version"].(int64) + 1
+	case Memories:
+		o.data["memory_version_id"] = s.newMemoryVersionID()
 	}
 }
 

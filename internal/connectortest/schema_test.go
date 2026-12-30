@@ -241,7 +241,7 @@ func TestLateInitSensitiveRefused(t *testing.T) {
 	mappings := map[string]map[string]string{}
 	for _, mg := range []resource.Terraformed{
 		&v1alpha1.Agent{}, &v1alpha1.Environment{}, &v1alpha1.Vault{},
-		&v1alpha1.VaultCredential{}, &v1alpha1.Skill{}, &v1alpha1.MemoryStore{},
+		&v1alpha1.VaultCredential{}, &v1alpha1.Skill{}, &v1alpha1.MemoryStore{}, &v1alpha1.Memory{},
 	} {
 		mappings[mg.GetTerraformResourceType()] = mg.GetConnectionDetailsMapping()
 	}
@@ -353,7 +353,7 @@ func TestLateInitIgnoresAreSafe(t *testing.T) {
 	mappings := map[string]map[string]string{}
 	for _, mg := range []resource.Terraformed{
 		&v1alpha1.Agent{}, &v1alpha1.Environment{}, &v1alpha1.Vault{},
-		&v1alpha1.VaultCredential{}, &v1alpha1.Skill{}, &v1alpha1.MemoryStore{},
+		&v1alpha1.VaultCredential{}, &v1alpha1.Skill{}, &v1alpha1.MemoryStore{}, &v1alpha1.Memory{},
 	} {
 		mappings[mg.GetTerraformResourceType()] = mg.GetConnectionDetailsMapping()
 	}

@@ -49,6 +49,7 @@ var Kinds = map[string]string{
 	"anthropic_beta_vault_credential": "VaultCredential",
 	"anthropic_beta_skill":            "Skill",
 	"anthropic_beta_memory_store":     "MemoryStore",
+	"anthropic_beta_memory":           "Memory",
 }
 
 // frameworkIncludeList is the Terraform Plugin Framework include list: every
@@ -166,5 +167,11 @@ func configure(p *ujconfig.Provider) {
 			TerraformName: "anthropic_beta_vault",
 		}
 		r.LateInitializer.IgnoredFields = append(r.LateInitializer.IgnoredFields, "auth")
+	})
+
+	p.AddResourceConfigurator("anthropic_beta_memory", func(r *ujconfig.Resource) {
+		r.References["memory_store_id"] = ujconfig.Reference{
+			TerraformName: "anthropic_beta_memory_store",
+		}
 	})
 }

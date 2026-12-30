@@ -41,6 +41,7 @@ func kinds() map[string]func() ujresource.Terraformed {
 		"VaultCredential": func() ujresource.Terraformed { return &v1alpha1.VaultCredential{} },
 		"Skill":           func() ujresource.Terraformed { return &v1alpha1.Skill{} },
 		"MemoryStore":     func() ujresource.Terraformed { return &v1alpha1.MemoryStore{} },
+		"Memory":          func() ujresource.Terraformed { return &v1alpha1.Memory{} },
 	}
 }
 

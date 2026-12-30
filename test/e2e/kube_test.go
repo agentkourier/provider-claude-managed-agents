@@ -32,7 +32,7 @@ import (
 func managedLists() []client.ObjectList {
 	return []client.ObjectList{
 		&v1alpha1.AgentList{}, &v1alpha1.EnvironmentList{}, &v1alpha1.VaultList{},
-		&v1alpha1.VaultCredentialList{}, &v1alpha1.SkillList{}, &v1alpha1.MemoryStoreList{},
+		&v1alpha1.VaultCredentialList{}, &v1alpha1.SkillList{}, &v1alpha1.MemoryStoreList{}, &v1alpha1.MemoryList{},
 	}
 }
 
@@ -61,6 +61,10 @@ func items(l client.ObjectList) []xpresource.Managed {
 			out = append(out, &l.Items[i])
 		}
 	case *v1alpha1.MemoryStoreList:
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	case *v1alpha1.MemoryList:
 		for i := range l.Items {
 			out = append(out, &l.Items[i])
 		}

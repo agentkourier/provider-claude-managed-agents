@@ -438,8 +438,8 @@ func TestLoadCRDsAgainstCurrentRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadCRDsDir() error = %v", err)
 	}
-	if len(headCRDs) != 9 {
-		t.Fatalf("loaded %d CRDs, want 9", len(headCRDs))
+	if len(headCRDs) != 10 {
+		t.Fatalf("loaded %d CRDs, want 10", len(headCRDs))
 	}
 	if changes := CompareCRDs(headCRDs, headCRDs); len(changes) != 0 {
 		t.Fatalf("self-comparison reported changes: %v", changes)

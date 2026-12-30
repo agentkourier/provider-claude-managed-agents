@@ -401,6 +401,9 @@ func TestExampleSetsPassThePreflightChecks(t *testing.T) {
 				if name, ok := nested(specObj, "forProvider", "vaultIdRef", "name").(string); ok && !has("Vault", e.namespace(), name) {
 					t.Errorf("%s: vaultIdRef names Vault %s, which the set does not make", e, name)
 				}
+				if name, ok := nested(specObj, "forProvider", "memoryStoreIdRef", "name").(string); ok && !has("MemoryStore", e.namespace(), name) {
+					t.Errorf("%s: memoryStoreIdRef names MemoryStore %s, which the set does not make", e, name)
+				}
 				if e.kind() == "Skill" {
 					for _, at := range []string{"forProvider", "initProvider"} {
 						files, _ := nested(specObj, at, "file").([]any)

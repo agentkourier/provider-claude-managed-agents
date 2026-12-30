@@ -331,9 +331,9 @@ down() {
     die "cannot read the namespace ${NAMESPACE}; the cluster is kept, so its resources can still remove their objects from the workspace: run make demo-down again"
   if [ -n "${ns}" ]; then
     say "deleting the workspace's objects through the provider"
-    # Credentials and agents first, then the vaults and environments they may refer to.
-    delete_managed agents vaultcredentials skills memorystores
-    delete_managed vaults environments
+    # Credentials, agents, and memories first, then the vaults, environments, and memory stores they may refer to.
+    delete_managed agents vaultcredentials skills memories
+    delete_managed vaults environments memorystores
   fi
   say "deleting kind cluster ${CLUSTER}"
   kind delete cluster --name "${CLUSTER}" --kubeconfig "${KUBECONFIG_FILE}"

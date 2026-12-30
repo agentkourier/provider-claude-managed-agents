@@ -1,0 +1,18 @@
+# A memory document at a path inside the MemoryStore of memorystore.yaml (memoryStoreIdRef).
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Memory
+metadata:
+  name: example-memory
+  namespace: default
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    memoryStoreIdRef:
+      name: example-memory-store
+    path: /runbooks/triage.md
+    content: |
+      # Alert triage
+
+      Check service health and recent deployments before escalating.

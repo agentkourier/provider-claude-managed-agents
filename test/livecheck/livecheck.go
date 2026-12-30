@@ -42,6 +42,9 @@ type livecheck struct {
 	// parentVaultMR names the Vault the credential checks put their
 	// credentials in; parentVaultID is its object's ID.
 	parentVaultMR, parentVaultID string
+	// parentMemoryStoreMR names the MemoryStore the memory check puts its
+	// memories in; parentMemoryStoreID is its object's ID.
+	parentMemoryStoreMR, parentMemoryStoreID string
 }
 
 // check is one named check; group is the kind it belongs to, or its own name.
@@ -85,6 +88,11 @@ func (l *livecheck) run(ctx context.Context) (err error) {
 	if l.needsParentVault(checks) {
 		if err := l.makeParentVault(ctx); err != nil {
 			return fmt.Errorf("the credentials' vault: %w", err)
+		}
+	}
+	if l.needsParentMemoryStore(checks) {
+		if err := l.makeParentMemoryStore(ctx); err != nil {
+			return fmt.Errorf("the memories' memory store: %w", err)
 		}
 	}
 	var wg sync.WaitGroup
@@ -192,6 +200,28 @@ func (l *livecheck) makeParentVault(ctx context.Context) error {
 	}
 	id, _, err := l.ready(ctx, mg, kVault, "")
 	l.parentVaultID = id
+	return err
+}
+
+// needsParentMemoryStore reports whether a check makes memories.
+func (l *livecheck) needsParentMemoryStore(checks []check) bool {
+	for _, c := range checks {
+		if c.group == string(kMemory) {
+			return true
+		}
+	}
+	return false
+}
+
+// makeParentMemoryStore makes the MemoryStore the memory check uses.
+func (l *livecheck) makeParentMemoryStore(ctx context.Context) error {
+	l.parentMemoryStoreMR = l.prefix + "-parent-memorystore"
+	mg := l.newMemoryStore(l.parentMemoryStoreMR, l.parentMemoryStoreMR)
+	if err := l.kube.Create(ctx, mg); err != nil {
+		return fmt.Errorf("create %s: %w", mg.Name, err)
+	}
+	id, _, err := l.ready(ctx, mg, kMemoryStore, "")
+	l.parentMemoryStoreID = id
 	return err
 }
 
@@ -364,8 +394,11 @@ func (l *livecheck) kindSteps(ctx context.Context, kc kindCase) {
 	name := l.prefix + "-" + string(kc.kind)
 	mg := kc.newMR(l, name, name)
 	parent := ""
-	if kc.kind == kCredential {
+	switch kc.kind {
+	case kCredential:
 		parent = l.parentVaultID
+	case kMemory:
+		parent = l.parentMemoryStoreID
 	}
 	obs := l.observer(mg, kc.kind, parent)
 	var id string
